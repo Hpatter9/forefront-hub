@@ -214,6 +214,207 @@
       return { text: lines.join("\n") + (found.length > 3 ? `\n…and ${found.length - 3} more. Say a bit more of the name.` : "") };
     }
 
+    // ------------------------------------------------------------------ Answered on the phone, without the AI
+    /*
+     * Plain questions and simple bookings are handled right here, straight from Homebase, the calendar and the phone's
+     * own copy of the contacts: one or two quick lookups instead of several AI round trips. `quick(text)` returns
+     * { text } when it handled it, or null when it isn't sure: then the AI gets the request, exactly as before.
+     */
+    const DOW = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+    const MON = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    const localDate = (d = new Date()) => d.toLocaleDateString("en-CA", { timeZone: TZ });
+    const addDays = (ymd, n) => { const d = new Date(`${ymd}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+    /** Denver's UTC offset on that day, as "-07:00" / "-06:00". */
+    function offsetOn(ymd) {
+      const part = new Intl.DateTimeFormat("en-US", { timeZone: TZ, timeZoneName: "shortOffset" }).formatToParts(new Date(`${ymd}T18:00:00Z`)).find((x) => x.type === "timeZoneName")?.value || "GMT-7";
+      const m = part.match(/GMT([+-])(\d{1,2})(?::(\d\d))?/);
+      return m ? `${m[1]}${m[2].padStart(2, "0")}:${m[3] || "00"}` : "-07:00";
+    }
+    const dayName = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" });
+    const clock = (iso) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: TZ });
+    /** The day a phrase names ("today", "tomorrow", "Thursday", "next Tuesday", "12/4", "Dec 4", "the 4th"), or null. */
+    function parseDay(t, now = new Date()) {
+      const today = localDate(now);
+      if (/\btoday\b|\btonight\b|\bthis (morning|afternoon|evening)\b/i.test(t)) return today;
+      if (/\btomorrow\b/i.test(t)) return addDays(today, 1);
+      const w = t.match(/\b(next\s+)?(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(?:day|nesday|sday|urday)?\b/i);
+      if (w) {
+        const want = DOW.findIndex((d) => d.startsWith(w[2].toLowerCase().slice(0, 3)));
+        const cur = new Date(`${today}T12:00:00Z`).getUTCDay();
+        let n = (want - cur + 7) % 7;
+        if (n === 0) n = w[1] ? 7 : 0;
+        else if (w[1] && n < 7 && /\bnext\s+week\b/i.test(t)) n += 7;
+        return addDays(today, n);
+      }
+      const yr = Number(today.slice(0, 4));
+      const pick = (mo, da) => { const d = `${yr}-${String(mo).padStart(2, "0")}-${String(da).padStart(2, "0")}`; return d < addDays(today, -30) ? `${yr + 1}${d.slice(4)}` : d; };
+      const num = t.match(/\b(1[0-2]|0?[1-9])\/([12]\d|3[01]|0?[1-9])\b/);
+      if (num) return pick(Number(num[1]), Number(num[2]));
+      const nm = t.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/i);
+      if (nm) return pick(MON.indexOf(nm[1].toLowerCase().slice(0, 3)) + 1, Number(nm[2]));
+      const th = t.match(/\bthe\s+(\d{1,2})(?:st|nd|rd|th)\b/i);
+      if (th) { const d = pick(Number(today.slice(5, 7)), Number(th[1])); return d < today ? pick(Number(today.slice(5, 7)) % 12 + 1, Number(th[1])) : d; }
+      return null;
+    }
+    /** "10", "10am", "10:30", "2 pm", "noon" -> "HH:MM" (a bare 1-6 is the afternoon), or null. */
+    function parseTime(t) {
+      if (/\bnoon\b/i.test(t)) return "12:00";
+      const m = t.match(/\b(?:at|@|from)\s*(\d{1,2})(?::(\d\d))?\s*(a\.?m\.?|p\.?m\.?)?(?!\s*\/)(?!\d)/i) || t.match(/\b(\d{1,2})(?::(\d\d))?\s*(a\.?m\.?|p\.?m\.?)/i);
+      if (!m) return null;
+      let h = Number(m[1]);
+      const min = Number(m[2] || 0);
+      if (h > 23 || min > 59) return null;
+      const ap = (m[3] || "").toLowerCase();
+      if (ap.startsWith("p") && h < 12) h += 12;
+      else if (ap.startsWith("a") && h === 12) h = 0;
+      else if (!ap && h >= 1 && h <= 6) h += 12;
+      return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+    }
+    function parseLength(t) {
+      const h = t.match(/\bfor\s+(an?|one|two|three|\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b/i);
+      if (h) return Math.round(({ a: 1, an: 1, one: 1, two: 2, three: 3 }[h[1].toLowerCase()] ?? Number(h[1])) * 60);
+      const m = t.match(/\bfor\s+(\d+)\s*(?:minutes?|mins?)\b/i);
+      if (m) return Number(m[1]);
+      if (/\bhalf an? hour\b/i.test(t)) return 30;
+      return 60;
+    }
+
+    /** Words that name a job ("the Forbes job", "5925 Evans", "3212") matched to one job, a few, or none. */
+    const JOB_FILLER = new Set("the a an at on for of to in job jobs house home property project place unit what's whats what is are it there their them his her code number please me my tell give get find look up pull do you have i need know".split(" "));
+    async function jobsMatching(phrase) {
+      const words = String(phrase || "").toLowerCase().replace(/['’]s\b/g, "").replace(/[^\w#\s-]/g, " ").split(/\s+/).map((w) => w.replace(/^#/, "")).filter((w) => w && !JOB_FILLER.has(w));
+      if (!words.length) return [];
+      let pool = [];
+      try { pool = JSON.parse(io.get("myJobs") || "null")?.jobs || []; } catch { pool = []; }
+      const hit = (j) => { const hay = `${j.jobNumber} ${j.name} ${j.address}`.toLowerCase(); return words.every((w) => hay.includes(w)); };
+      let found = pool.filter(hit);
+      if (!found.length) {
+        const key = words.find((w) => /^\d{4}$/.test(w)) || [...words].sort((a, b) => b.length - a.length)[0];
+        found = (await findJobs(key).catch(() => [])).filter(hit);
+      }
+      // A customer's name and a street both matching is the best sign; an exact job number wins outright.
+      const exact = found.filter((j) => words.includes(String(j.jobNumber)));
+      return exact.length ? exact : found;
+    }
+    const whichOne = (list) => `Which one?\n${list.slice(0, 5).map((j) => `• ${j.name}: ${j.address || "no address"} (${j.stage || "?"})`).join("\n")}${list.length > 5 ? `\n…and ${list.length - 5} more. Say a bit more.` : ""}`;
+
+    /** What a question about a job is asking for. */
+    const JOB_FACTS = [
+      { rx: /\b(lock ?box|key ?box|combo|combination)\b/i, keys: ["lockboxCode"], label: "Lockbox" },
+      { rx: /\bgate\b/i, keys: ["gateCode"], label: "Gate code" },
+      { rx: /\balarm\b/i, keys: ["alarm"], label: "Alarm" },
+      { rx: /\bpark(ing)?\b/i, keys: ["parking"], label: "Parking" },
+      { rx: /\b(pets?|dogs?|cats?)\b/i, keys: ["pets"], label: "Pets" },
+      { rx: /\b(access|get in|entry|codes)\b/i, keys: ["lockboxCode", "gateCode", "alarm", "parking", "pets"], label: "Access" },
+      { rx: /\b(address|where is|where's|wheres|location|directions)\b/i, keys: ["address"], label: "Address" },
+      { rx: /\b(stage|status)\b/i, keys: ["stage"], label: "Stage" },
+      { rx: /\bclaim\b/i, keys: ["claimNumber", "carrier"], label: "Claim" },
+      { rx: /\b(carrier|insurance company|insurance)\b/i, keys: ["carrier", "claimNumber"], label: "Insurance" },
+      { rx: /\b(proposal|bid|estimate (?:amount|total)|how much)\b/i, keys: ["proposalAmount"], label: "Proposal" },
+      { rx: /\bcontract\b/i, keys: ["contractAmount"], label: "Contract" },
+      { rx: /\b(pm|project manager)\b/i, keys: ["projectManager"], label: "Project manager" },
+      { rx: /\badjuster\b/i, keys: ["adjuster"], label: "Adjuster" },
+      { rx: /\b(homeowner|customer|owner)\b/i, keys: ["homeowner"], label: "Homeowner" },
+    ];
+    const ACTION = /\b(add|note|log|move|change|update|set|draft|e-?mail|text|send|tell homebase|remind|create|cancel|delete|remove|mark|order|call)\b/i;
+    const usd = (n) => (n == null ? "" : `$${Number(n).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`);
+    async function jobFacts(n) {
+      const id = await projectId(Number(n));
+      const r = await hb("GET", `/projects/${id}`);
+      return r.project || r;
+    }
+    const pickField = (raw, key) => { for (const p of [raw, raw.brief, raw.money, raw.loss, raw.platform, raw.platform?.access, raw.people]) if (p && p[key] != null && p[key] !== "") return p[key]; return null; };
+    async function quickJobFact(t) {
+      if (ACTION.test(t.replace(/\b(e-?mail|phone|number|text)\b(?=.*\b(for|of)\b)/gi, ""))) return null;
+      const fact = JOB_FACTS.find((f) => f.rx.test(t));
+      if (!fact) return null;
+      // The rest of the sentence names the job.
+      let rest = t;
+      for (const f of JOB_FACTS) rest = rest.replace(new RegExp(f.rx.source, "gi"), " ");
+      rest = rest.replace(/\b(what'?s|whats|what|is|are|was|where|who'?s|who|which|how|do|we|have|has|the|code|number|amount|total|phone|cell|e-?mail|info|information|name|on file|again|for|at|on|of)\b/gi, " ");
+      const jobs = await jobsMatching(rest);
+      if (!jobs.length) return null;
+      if (jobs.length > 1) return { text: whichOne(jobs) };
+      const j = jobs[0];
+      const raw = await jobFacts(j.jobNumber);
+      const people = (raw.contacts || []).map((c) => ({ name: c.name || "", roles: (c.roles || []).join(", ") || (c.isPrimary ? "Primary" : ""), phone: fmtPhone(c.mobile || c.phone || ""), email: c.email || "" }));
+      for (const a of [raw.brief?.adjuster1, raw.brief?.adjuster2]) if (a && typeof a === "object" && a.name && !people.some((c) => c.name === a.name)) people.push({ name: a.name, roles: "Adjuster", phone: fmtPhone(a.mobile || a.phone || ""), email: a.email || "" });
+      const person = (p) => [p.name, p.phone, p.email].filter(Boolean).join(" · ");
+      const lines = [];
+      for (const k of fact.keys) {
+        if (k === "address") { const a = addressText(raw.address) || j.address; if (a) lines.push(`${a}\nhttps://maps.google.com/?q=${encodeURIComponent(a)}`); continue; }
+        if (k === "stage") { lines.push(`${raw.stage || j.stage}${raw.dates?.stageChanged ? ` since ${new Date(raw.dates.stageChanged).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : ""}`); continue; }
+        if (k === "adjuster" || k === "homeowner") {
+          const rx = k === "adjuster" ? /adjuster/i : /homeowner|owner|customer|primary|insured/i;
+          const ps = people.filter((p) => rx.test(p.roles));
+          lines.push(...(ps.length ? ps.map(person) : [`No ${k} on the job in Homebase.`]));
+          continue;
+        }
+        if (k === "projectManager") { lines.push(raw.people?.projectManager || raw.projectManager || "No project manager on the job yet."); continue; }
+        const v = pickField(raw, k);
+        const label = { lockboxCode: "Lockbox", gateCode: "Gate code", alarm: "Alarm", parking: "Parking", pets: "Pets", claimNumber: "Claim #", carrier: "Carrier", proposalAmount: "Proposal", contractAmount: "Contract" }[k] || k;
+        const shown = v == null ? null : /Amount$/.test(k) ? usd(v) : typeof v === "object" ? v.name || "" : String(v);
+        if (shown) lines.push(fact.keys.length > 1 ? `${label}: ${shown}` : shown);
+        else if (fact.keys.length === 1) lines.push(`No ${label.toLowerCase()} in Homebase for this job.`);
+      }
+      return { text: `${j.name}${j.address ? ` (${j.address.split(",")[0]})` : ""}\n${lines.join("\n") || "Nothing about that in Homebase."}` };
+    }
+
+    async function quickCalendar(t) {
+      const asks = /\b(calendar|schedule|agenda|appointments?|meetings?|booked|busy|free)\b|\bwhat (do|have) i (got|have)\b|\bwhat'?s (on )?(for |my )?(today|tomorrow)\b/i;
+      if (!asks.test(t) || /^\s*(schedule|book|put|add|set up|make|create|move|cancel)\b/i.test(t)) return null;
+      const day = parseDay(t) || localDate();
+      const off = offsetOn(day);
+      const ev = await calendarList(`${day}T00:00:00${off}`, `${addDays(day, 1)}T00:00:00${off}`);
+      const head = day === localDate() ? "Today" : day === addDays(localDate(), 1) ? "Tomorrow" : dayName(day);
+      if (!ev.length) return { text: `${head}: nothing on your calendar.` };
+      return { text: `${head}:\n${ev.map((e) => `• ${String(e.start).length === 10 ? "All day" : `${clock(e.start)}–${clock(e.end)}`} ${e.title}${e.location ? ` (${e.location.split(",")[0]})` : ""}`).join("\n")}` };
+    }
+
+    async function quickBook(t) {
+      const m = t.match(/^\s*(?:please\s+)?(?:schedule|book|put|add|set up|make)\s+(?:me\s+)?(?:an?\s+|the\s+)?(.+)$/i);
+      if (!m || /\b(note|task|reminder to|to (?:my )?(?:list|tasks))\b/i.test(t) || /\b(invite|with\s+[\w.+-]+@)/i.test(t)) return null;
+      const day = parseDay(t), time = parseTime(t);
+      if (!day || !time) return null;
+      // What it is and who/where it's for: the words before the day and time.
+      const body = m[1].replace(/\b(on|this|next)\s+(sun|mon|tue|wed|thu|fri|sat)\w*\b|\b(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(day|nesday|sday|urday)?\b|\btoday\b|\btomorrow\b|\b\d{1,2}\/\d{1,2}\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(st|nd|rd|th)?\b|\bthe\s+\d{1,2}(st|nd|rd|th)\b|\b(at|@|from)\s*\d{1,2}(:\d\d)?\s*(a\.?m\.?|p\.?m\.?)?|\b\d{1,2}(:\d\d)?\s*(a\.?m\.?|p\.?m\.?)|\bnoon\b|\bfor\s+(an?|one|two|three|\d+(\.\d+)?)\s*(hours?|hrs?|minutes?|mins?)\b|\bhalf an? hour\b|\bon (my|the) calendar\b|\bon\s*$/gi, " ").replace(/\s+/g, " ").trim();
+      const split = body.match(/^(.*?)\s+(?:with|for|at|on)\s+(.+)$/i);
+      const what = (split ? split[1] : body).replace(/^(an?|the)\s+/i, "").trim() || "Appointment";
+      const who = split ? split[2].trim() : "";
+      let job = null;
+      if (who) { const js = await jobsMatching(who); if (js.length > 1) return { text: whichOne(js) }; job = js[0] || null; }
+      const title = `${what.charAt(0).toUpperCase()}${what.slice(1)}${job ? ` - ${job.name}` : who ? ` with ${who}` : ""}`;
+      const mins = parseLength(t);
+      const start = `${day}T${time}:00`;
+      const endD = new Date(`${start}Z`); endD.setUTCMinutes(endD.getUTCMinutes() + mins);
+      const end = endD.toISOString().slice(0, 19);
+      const location = job?.address || "";
+      const when = `${dayName(day)}, ${clock(`${start}${offsetOn(day)}`)}–${clock(`${end}${offsetOn(end.slice(0, 10))}`)}`;
+      if (!(await io.confirm("Add this to your calendar?", [title, when, location, "No invites"].filter(Boolean)))) return { text: "Okay, I didn't add it." };
+      await calendarCreate({ title, start, end, location, description: job ? `Job #${job.jobNumber}` : undefined, attendees: [] });
+      return { text: `Added: ${title}, ${when}${location ? ` at ${location.split(",")[0]}` : ""}.` };
+    }
+
+    async function quickTasks(t) {
+      if (!/\b(my )?(tasks|to-?dos?|to do list|todo list)\b|\bwhat'?s on my list\b/i.test(t) || /^\s*(add|create|mark|check off|finish|close|delete)\b/i.test(t)) return null;
+      const all = await tasks();
+      const today = localDate();
+      const due = all.filter((x) => x.due && x.due <= today);
+      const list = due.length ? due : all.slice(0, 10);
+      if (!list.length) return { text: "No open tasks." };
+      return { text: `${due.length ? "Due today or overdue" : "Your open tasks"}:\n${list.map((x) => `• ${x.title}${x.due && x.due < today ? " (overdue)" : ""}`).join("\n")}` };
+    }
+
+    /** Tries each quick answer in turn; null means "let the AI do it". Never throws. */
+    async function quick(text) {
+      const t = String(text || "").trim().replace(/[?!.]+$/, "");
+      if (!t || t.length > 160) return null;
+      for (const f of [quickBook, quickCalendar, quickTasks, quickContact, quickJobFact]) {
+        try { const r = await f(t); if (r) return r; } catch { /* the AI gets it */ }
+      }
+      return null;
+    }
+
     // ------------------------------------------------------------------ Google (Calendar, Gmail drafts)
     let token = { value: "", until: 0 };
     async function googleToken() {
@@ -472,7 +673,7 @@ How to answer:
       return { text: "That took more steps than I could finish. Try asking for one thing at a time.", history: trim(contents) };
     }
 
-    return { paired, setup, ask, quickContact, lookupQuery, findJobs, getJob, photoTarget, findContact, addNote, logCall, calendarList, calendarCreate, gmailDraft, tools, fmtPhone, stages, setStage, myJobs, tasks, setTaskDone, emailWaiting, today, dayList, markDone, findStock };
+    return { paired, setup, ask, quick, quickContact, lookupQuery, parseDay, parseTime, findJobs, getJob, photoTarget, findContact, addNote, logCall, calendarList, calendarCreate, gmailDraft, tools, fmtPhone, stages, setStage, myJobs, tasks, setTaskDone, emailWaiting, today, dayList, markDone, findStock };
   }
 
   const api = { create, fmtPhone };

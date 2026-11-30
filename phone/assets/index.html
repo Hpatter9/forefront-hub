@@ -270,8 +270,9 @@ async function send(text) {
   const status = add("note", "", `<span class="busy"></span>Thinking…`);
   let answer = "";
   try {
-    // A plain "what's so-and-so's number" is answered from the contacts on the phone at once, without the AI.
-    const quick = !about ? await K.quickContact(text).catch(() => null) : null;
+    // Anything the phone can answer itself (numbers, lockbox codes, addresses, the calendar, booking a time, tasks) is
+    // answered at once; the AI only gets what that can't handle.
+    const quick = !about ? await K.quick(text).catch(() => null) : null;
     if (quick) {
       status.remove(); add("ai", "", linkify(quick.text)); answer = quick.text;
       busy = false; $("#mic").disabled = false;

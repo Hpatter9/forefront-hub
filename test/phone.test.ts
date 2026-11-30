@@ -208,3 +208,88 @@ describe("the phone's instant contact lookups", () => {
     expect(await k.quickContact("what's Zed's number")).toBeNull(); // no one by that name: the AI gets a go
   });
 });
+
+describe("the phone answers what it can before asking the AI", () => {
+  const setup = { homebase: { url: "https://hb.example", token: "tok" }, me: { name: "Hunter Patterson", email: "hunter@example.com" }, google: { clientId: "id", clientSecret: "sec", refreshToken: "ref" }, gemini: { key: "k", model: "m1" }, contacts: [] };
+  const projects = [
+    { id: "p1", jobNumber: 6001, name: "Forbes", address: { street: "412 Maple St", city: "Denver", state: "CO", zip: "80211" }, stage: "Estimating" },
+    { id: "p2", jobNumber: 6002, name: "LCP Development", address: { street: "5925 E Evans Ave", unit: "#302", city: "Denver", state: "CO" }, stage: "Proposal Submitted" },
+    { id: "p3", jobNumber: 6003, name: "LCP Development", address: { street: "5925 E Evans Ave", unit: "#114", city: "Denver", state: "CO" }, stage: "Estimating" },
+  ];
+  function make(yes = true) {
+    const sent: any[] = [];
+    const asked: { title: string; lines: string[] }[] = [];
+    const io = {
+      get: (k: string) => (k === "setup" ? JSON.stringify(setup) : ""),
+      set: () => {},
+      confirm: async (title: string, lines: string[]) => (asked.push({ title, lines }), yes),
+      http: async (r: any) => {
+        sent.push(r);
+        const ok = (o: unknown) => ({ status: 200, body: JSON.stringify(o) });
+        if (r.url.includes("generativelanguage")) throw new Error("the AI shouldn't be asked");
+        if (r.url.includes("oauth2.googleapis.com")) return ok({ access_token: "at", expires_in: 3600 });
+        if (r.url.includes("/calendar/v3/") && r.method === "GET") return ok({ items: [{ summary: "Scope walk - Forbes", start: { dateTime: "2026-12-03T10:00:00-07:00" }, end: { dateTime: "2026-12-03T11:00:00-07:00" }, location: "412 Maple St, Denver" }] });
+        if (r.url.includes("/calendar/v3/")) return ok({ htmlLink: "https://cal/x" });
+        if (r.url.includes("tasks.googleapis.com") && r.url.includes("/lists?")) return ok({ items: [{ id: "L" }] });
+        if (r.url.includes("tasks.googleapis.com")) return ok({ items: [{ id: "t1", title: "Forbes - order tile", due: "2020-01-01T00:00:00Z" }] });
+        if (r.url.includes("/projects?")) { const q = new URL(r.url).searchParams.get("q")?.toLowerCase() ?? ""; return ok({ projects: projects.filter((p) => !q || JSON.stringify(p).toLowerCase().includes(q)) }); }
+        if (r.url.endsWith("/projects/p1")) return ok({ project: { ...projects[0], platform: { access: { lockboxCode: "4471", gateCode: null } }, brief: { claimNumber: "CL-9", carrier: { name: "Example Mutual" }, adjuster1: { name: "Alex Adjuster", phone: "3035550100", email: "alex@carrier.example" } }, contacts: [{ name: "Dana Forbes", roles: ["Homeowner"], mobile: "3035550199", email: "dana@example.com" }], people: { projectManager: "Shannon Hoag" } } });
+        return ok({ contacts: [] });
+      },
+    };
+    return { k: K.create(io), sent, asked };
+  }
+
+  it("reads dates and times the way Hunter says them", () => {
+    const { k } = make();
+    const now = new Date("2026-11-30T17:00:00Z"); // a Monday in Denver
+    expect(k.parseDay("today", now)).toBe("2026-11-30");
+    expect(k.parseDay("tomorrow", now)).toBe("2026-12-01");
+    expect(k.parseDay("thursday at 10", now)).toBe("2026-12-03");
+    expect(k.parseDay("next monday", now)).toBe("2026-12-07");
+    expect(k.parseDay("12/4", now)).toBe("2026-12-04");
+    expect(k.parseDay("Jan 5", now)).toBe("2027-01-05");
+    expect(k.parseTime("at 10")).toBe("10:00");
+    expect(k.parseTime("at 2")).toBe("14:00");
+    expect(k.parseTime("at 9:30 am")).toBe("09:30");
+    expect(k.parseTime("3pm")).toBe("15:00");
+    expect(k.parseTime("noon")).toBe("12:00");
+  });
+
+  it("answers job questions straight from Homebase", async () => {
+    const { k } = make();
+    expect((await k.quick("What's the lockbox code at Forbes?"))!.text).toBe("Forbes (412 Maple St)\n4471");
+    expect((await k.quick("gate code for forbes"))!.text).toContain("No gate code in Homebase");
+    expect((await k.quick("address for the Forbes job"))!.text).toContain("412 Maple St, Denver, CO 80211\nhttps://maps.google.com/?q=");
+    expect((await k.quick("who's the adjuster on Forbes"))!.text).toContain("Alex Adjuster · (303) 555-0100 · alex@carrier.example");
+    expect((await k.quick("claim number for 6001"))!.text).toContain("Claim #: CL-9");
+    expect((await k.quick("who's the PM on Forbes"))!.text).toContain("Shannon Hoag");
+    // Two jobs fit: it asks which, instead of guessing.
+    expect((await k.quick("lockbox code for LCP Evans"))!.text).toMatch(/^Which one\?\n• LCP Development: 5925 E Evans Ave #302/);
+  });
+
+  it("reads the calendar and tasks, and books a time after a yes", async () => {
+    const { k, sent, asked } = make();
+    expect((await k.quick("what's on my calendar thursday"))!.text).toMatch(/Scope walk - Forbes \(412 Maple St\)/);
+    expect((await k.quick("my tasks"))!.text).toContain("Forbes - order tile (overdue)");
+    const r = await k.quick("schedule a scope walk with Forbes thursday at 10");
+    expect(asked.at(-1)!.title).toBe("Add this to your calendar?");
+    expect(asked.at(-1)!.lines[0]).toBe("Scope walk - Forbes");
+    expect(r!.text).toMatch(/^Added: Scope walk - Forbes, Thursday/);
+    const post = sent.find((x) => x.method === "POST" && x.url.includes("/calendar/v3/"));
+    const ev = JSON.parse(post.body);
+    expect(ev).toMatchObject({ summary: "Scope walk - Forbes", location: "412 Maple St, Denver, CO 80211", start: { timeZone: "America/Denver" } });
+    expect(ev.start.dateTime).toMatch(/T10:00:00$/);
+    expect(ev.end.dateTime).toMatch(/T11:00:00$/);
+  });
+
+  it("writes nothing on a no, and leaves actions and anything unclear to the AI", async () => {
+    const { k, sent } = make(false);
+    expect((await k.quick("book a walk with Forbes tomorrow at 2"))!.text).toBe("Okay, I didn't add it.");
+    expect(sent.some((x) => x.method === "POST")).toBe(false);
+    expect(await k.quick("add a note to Forbes that the lockbox code changed to 1234")).toBeNull();
+    expect(await k.quick("email the Forbes adjuster for an update")).toBeNull();
+    expect(await k.quick("schedule a walk with Forbes")).toBeNull(); // no day or time: the AI asks
+    expect(await k.quick("lockbox code for Zebulon")).toBeNull(); // no such job
+  });
+});
