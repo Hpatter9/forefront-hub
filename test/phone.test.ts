@@ -179,3 +179,32 @@ describe("the phone app's logic", () => {
     expect((await k.dayList(false)).items).toHaveLength(3);
   });
 });
+
+describe("the phone's instant contact lookups", () => {
+  const setup = { homebase: { url: "https://hb.example", token: "tok" }, me: { email: "hunter@example.com" }, contacts: [
+    { name: "Heather Hanley", company: "Westwind HOA", emails: ["heather@example.com"], phones: ["7205550142"], jobs: [{ jobNumber: 6001, name: "Forbes", role: "Property manager" }] },
+    { name: "Dana Forbes", emails: ["dana@example.com"], phones: ["3035550199"], jobs: [{ jobNumber: 6001, name: "Forbes", role: "Homeowner" }] },
+    { name: "Alex Adjuster", company: "Example Mutual", emails: ["alex@carrier.example"], phones: [], jobs: [{ jobNumber: 6001, name: "Forbes", role: "Adjuster" }] },
+  ] };
+  const make = () => {
+    const sent: string[] = [];
+    const k = K.create({ get: (key: string) => (key === "setup" ? JSON.stringify(setup) : ""), set: () => {}, confirm: async () => true, http: async (r: any) => (sent.push(r.url), { status: 200, body: JSON.stringify({ contacts: [] }) }) });
+    return { k, sent };
+  };
+
+  it("answers number and email questions from the phone's contacts, with no AI", async () => {
+    const { k, sent } = make();
+    expect((await k.quickContact("What's Heather's number?"))!.text).toBe("Heather Hanley (Westwind HOA, Property manager on Forbes): (720) 555-0142");
+    expect((await k.quickContact("phone number for the Forbes homeowner"))!.text).toBe("Dana Forbes (Homeowner on Forbes): (303) 555-0199");
+    expect((await k.quickContact("email for the forbes adjuster"))!.text).toBe("Alex Adjuster (Example Mutual, Adjuster on Forbes): alex@carrier.example");
+    expect((await k.quickContact("how do I reach Dana"))!.text).toContain("(303) 555-0199 · dana@example.com");
+    expect(sent.some((u) => u.includes("generativelanguage"))).toBe(false);
+  });
+
+  it("leaves everything else to the AI", async () => {
+    const { k } = make();
+    expect(await k.quickContact("tell homebase the forbes homeowner approved the tile")).toBeNull();
+    expect(await k.quickContact("email Dana about the tile")).toBeNull();
+    expect(await k.quickContact("what's Zed's number")).toBeNull(); // no one by that name: the AI gets a go
+  });
+});

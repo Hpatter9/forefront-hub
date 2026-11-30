@@ -270,6 +270,15 @@ async function send(text) {
   const status = add("note", "", `<span class="busy"></span>Thinking…`);
   let answer = "";
   try {
+    // A plain "what's so-and-so's number" is answered from the contacts on the phone at once, without the AI.
+    const quick = !about ? await K.quickContact(text).catch(() => null) : null;
+    if (quick) {
+      status.remove(); add("ai", "", linkify(quick.text)); answer = quick.text;
+      busy = false; $("#mic").disabled = false;
+      await say(answer);
+      if (handsFree() && view === "talk" && !busy) listen();
+      return;
+    }
     const r = await K.ask(full, history, (name) => { status.innerHTML = `<span class="busy"></span>${esc(STEP[name] || "Working")}…`; scrollDown(); });
     history = r.history; answer = r.text;
     status.remove();

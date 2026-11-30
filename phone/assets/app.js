@@ -175,6 +175,45 @@
       return [...mine, ...theirs.filter((p) => !seen.has(p.name.toLowerCase()))];
     }
 
+    /**
+     * "What's Heather's number?", "phone number for the Forbes homeowner", "email for Dana": answered straight from
+     * the contacts on the phone (then one Homebase search), with no AI round trip, so it's instant. Anything that
+     * isn't plainly a lookup returns null and goes to the AI as before.
+     */
+    const ROLE_WORDS = { homeowner: "homeowner|owner|customer|primary|insured", owner: "homeowner|owner|customer|primary|insured", customer: "homeowner|owner|customer|primary|insured", adjuster: "adjuster", pm: "property manager|manager", manager: "manager", tenant: "tenant|occupant" };
+    const FILLER = new Set("the a an on for of at from job jobs's s please number numbers phone cell mobile email e-mail contact info information address".split(" "));
+    function lookupQuery(text) {
+      let t = String(text || "").trim().replace(/[?.!]+$/, "").replace(/^(hey |ok |okay )?(keystone,? )?/i, "")
+        .replace(/^(what'?s|what is|whats|give me|get me|find|look up|lookup|pull up|send me|i need|do you have|can you (?:find|get|give me))\s+/i, "");
+      const want = /e-?mail/i.test(t) && !/phone|number|cell|mobile/i.test(t) ? "email" : /phone|number|cell|mobile/i.test(t) && !/e-?mail/i.test(t) ? "phone" : "both";
+      let m = t.match(/^(?:the\s+)?(?:phone\s+number|cell(?:\s+number)?|mobile(?:\s+number)?|number|phone|e-?mail(?:\s+address)?|contact(?:\s+info(?:rmation)?)?)\s+(?:for|of)\s+(.+)$/i)
+        || t.match(/^(.+?)['’]s?\s+(?:phone\s+number|cell(?:\s+number)?|mobile(?:\s+number)?|number|phone|e-?mail(?:\s+address)?|contact(?:\s+info(?:rmation)?)?)$/i)
+        || t.match(/^how (?:do|can) i (?:reach|get (?:a )?hold of|contact)\s+(.+)$/i);
+      return m ? { q: m[1].trim(), want } : null;
+    }
+    async function quickContact(text) {
+      const L = lookupQuery(text);
+      if (!L) return null;
+      const words = L.q.toLowerCase().replace(/['’]s\b/g, "").split(/\s+/).filter((w) => w && !FILLER.has(w));
+      const roles = words.filter((w) => ROLE_WORDS[w]).map((w) => new RegExp(ROLE_WORDS[w], "i"));
+      const names = words.filter((w) => !ROLE_WORDS[w]);
+      if (!names.length) return null;
+      const hits = (setup()?.contacts || []).filter((p) => {
+        const hay = `${p.name} ${p.company || ""} ${(p.jobs || []).map((j) => `${j.jobNumber} ${j.name}`).join(" ")}`.toLowerCase();
+        const role = `${p.title || ""} ${(p.jobs || []).map((j) => j.role).join(" ")}`;
+        return names.every((w) => hay.includes(w)) && roles.every((r) => r.test(role));
+      }).map((p) => ({ name: p.name, company: p.company || "", phones: (p.phones || []).map(fmtPhone), emails: p.emails || [], jobs: (p.jobs || []).map((j) => `${j.role ? `${j.role} on ` : ""}${j.name}`) }));
+      let found = hits;
+      if (!found.length && !roles.length) found = (await findContact(names.join(" ")).catch(() => [])).map((p) => ({ ...p, jobs: p.jobs || [] }));
+      if (!found.length) return null; // the AI gets a go (it can read the job's own contacts)
+      const lines = found.slice(0, 3).map((p) => {
+        const what = [L.want !== "email" && p.phones.length ? p.phones.join(", ") : "", L.want !== "phone" && p.emails.length ? p.emails.join(", ") : ""].filter(Boolean).join(" · ") || (L.want === "email" ? "no email on file" : "no number on file");
+        const who = [p.company, p.jobs.slice(0, 2).join("; ")].filter(Boolean).join(", ");
+        return `${p.name}${who ? ` (${who})` : ""}: ${what}`;
+      });
+      return { text: lines.join("\n") + (found.length > 3 ? `\n…and ${found.length - 3} more. Say a bit more of the name.` : "") };
+    }
+
     // ------------------------------------------------------------------ Google (Calendar, Gmail drafts)
     let token = { value: "", until: 0 };
     async function googleToken() {
@@ -433,7 +472,7 @@ How to answer:
       return { text: "That took more steps than I could finish. Try asking for one thing at a time.", history: trim(contents) };
     }
 
-    return { paired, setup, ask, findJobs, getJob, photoTarget, findContact, addNote, logCall, calendarList, calendarCreate, gmailDraft, tools, fmtPhone, stages, setStage, myJobs, tasks, setTaskDone, emailWaiting, today, dayList, markDone, findStock };
+    return { paired, setup, ask, quickContact, lookupQuery, findJobs, getJob, photoTarget, findContact, addNote, logCall, calendarList, calendarCreate, gmailDraft, tools, fmtPhone, stages, setStage, myJobs, tasks, setTaskDone, emailWaiting, today, dayList, markDone, findStock };
   }
 
   const api = { create, fmtPhone };
