@@ -123,6 +123,7 @@ export class ApiHomebase implements HomebaseClient {
       notes: notes.map((n: any) => ({ at: n.postedAt, body: `${n.author ? `${n.author}: ` : ""}${n.body}` })),
       noteFeed: notes.map(toNote),
       picturesLink: p.brief?.picturesLink ?? p.picturesLink ?? undefined,
+      access: accessOf(p),
     };
   }
 
@@ -323,6 +324,18 @@ export function jobAccount(p: any): any | null {
   const primaryCo = contacts.find((c) => c.isPrimary)?.accountName;
   if (primaryCo && PM_RX.test(primaryCo) && !/claim|risk|waste|insurance/i.test(primaryCo)) return { name: primaryCo, id: contacts.find((c) => c.isPrimary)?.accountId, isPropertyManager: true, subtype: "Property manager (from the contact's company)" };
   return null;
+}
+
+/** The Property & access fields, wherever this Homebase keeps them on the job read. */
+export function accessOf(p: any): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of ["lockboxCode", "gateCode", "alarm", "parking", "pets"]) {
+    for (const where of [p, p.brief, p.platform, p.platform?.access, p.access]) {
+      const v = where?.[k];
+      if (v !== undefined && v !== null && String(v).trim()) { out[k] = String(v).trim(); break; }
+    }
+  }
+  return out;
 }
 
 function toSummary(base: string) {

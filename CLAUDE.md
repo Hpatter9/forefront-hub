@@ -199,6 +199,14 @@
   failures and it doesn't switch). Every file/folder name Keystone makes goes through `safeFileName`
   (`src/core/fileName.ts`) for the same reason. `src/workflows/inUse.ts` stamps
   keystone-in-use.json so a second PC opening Keystone on the same data gets a warning (one PC at a time).
+- Drive as the shared job database (`src/workflows/jobCards.ts`): each pull saves the job's access codes, team, money
+  and people into job.json (`accessOf` in the Homebase API connector); after every sync `writeJobCards` writes
+  <Jobs>/keystone-jobs.json (every open job's card in one file) and <job>/job-card.md (for Claude), only when changed,
+  and `readPhoneInbox` logs each new <job>/phone/*.json once. The phone (1.5.0) reads keystone-jobs.json from Drive
+  with its Google login (`driveCards`, kept 10 min), answers from the card first and asks Homebase only when the card
+  lacks it, and saves every note and call it makes as a new file in <job>/phone/ (`phoneSave`), never editing.
+  Needs the Keystone folder shared with Keystone's Google account (it is) and the token's drive scope; without
+  them the phone quietly uses Homebase. Homebase stays the official record.
 - Gemini runs on ONE key, the free one (GEMINI_FREE_API_KEY; GEMINI_API_KEY only when there's no free one, flagged in
   the status line). `FreeGemini` (`src/connectors/gemini`) reads Google's model list for the key once a day, ranks it
   best first (`rankGeminiModels`: Gemini 4 / Pro class, then Flash newest first, then Flash-Lite; no speech, image or

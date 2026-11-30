@@ -54,12 +54,16 @@ export interface JobDetail extends JobSummary {
   dateOfLoss?: string;
   /** The CompanyCam link on the job, when Homebase has one. */
   picturesLink?: string;
+  /** How to get in (the job page's Property & access fields), when the driver has them. */
+  access?: JobAccess;
   notes: { at: string; body: string }[];
   /** The Notes tab as Homebase has it: newest first, replies under each note (drivers that can). */
   noteFeed?: HbNote[];
   /** The job page as text, for the agent to read anything the parser missed. */
   text?: string;
 }
+
+export interface JobAccess { lockboxCode?: string; gateCode?: string; alarm?: string; parking?: string; pets?: string }
 
 /** One post on a job's Notes tab: Forefront's internal conversation about the job. */
 export interface HbNote {

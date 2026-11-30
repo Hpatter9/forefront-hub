@@ -70,6 +70,10 @@ export async function pullJob(hub: Hub, jobNumber: number, opts: { quiet?: boole
     dateOfLoss: keep(hb.dateOfLoss, prior?.dateOfLoss) ?? "",
     companycamProjectId: prior?.companycamProjectId || hb.picturesLink?.match(/companycam\.com\/projects\/(\d+)/)?.[1] || undefined,
     insurance: prior?.insurance !== "unknown" && prior?.insurance ? prior.insurance : hb.claimNumber || adjuster ? "claim" : "unknown",
+    ...(hb.access ? { access: hb.access } : {}),
+    team: { estimator: hb.people?.estimator ?? prior?.team.estimator ?? "", projectManager: hb.people?.projectManager ?? prior?.team.projectManager ?? "", owner: hb.people?.owner ?? prior?.team.owner ?? "" },
+    money: { proposal: hb.proposalAmount ?? null, proposalAt: hb.proposalSubmittedAt ?? "", contract: hb.contractAmount ?? null },
+    people: hb.contacts.filter((c) => c.name || c.email || c.phone).map((c) => ({ name: c.name, role: (c.roles?.length ? c.roles.join(", ") : c.role === "customer" ? "Homeowner" : c.role === "adjuster" ? "Adjuster" : "") || "", phone: c.phone ?? "", email: c.email ?? "", company: c.company ?? "" })),
   });
 
   // Everyone on the job goes into the contacts list, with their role on it.

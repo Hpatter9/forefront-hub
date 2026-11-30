@@ -286,10 +286,78 @@ describe("the phone answers what it can before asking the AI", () => {
   it("writes nothing on a no, and leaves actions and anything unclear to the AI", async () => {
     const { k, sent } = make(false);
     expect((await k.quick("book a walk with Forbes tomorrow at 2"))!.text).toBe("Okay, I didn't add it.");
-    expect(sent.some((x) => x.method === "POST")).toBe(false);
+    expect(sent.some((x) => x.method === "POST" && !x.url.includes("oauth2.googleapis.com"))).toBe(false); // signing in to Google isn't a write
     expect(await k.quick("add a note to Forbes that the lockbox code changed to 1234")).toBeNull();
     expect(await k.quick("email the Forbes adjuster for an update")).toBeNull();
     expect(await k.quick("schedule a walk with Forbes")).toBeNull(); // no day or time: the AI asks
     expect(await k.quick("lockbox code for Zebulon")).toBeNull(); // no such job
+  });
+});
+
+describe("the phone works from the job cards in Google Drive", () => {
+  const setup = { homebase: { url: "https://hb.example", token: "tok" }, me: { name: "Hunter Patterson", email: "hunter@example.com" }, google: { clientId: "id", clientSecret: "sec", refreshToken: "ref" }, contacts: [] };
+  const index = { jobs: [
+    { jobNumber: 6001, name: "Forbes", label: "Forbes", folder: "6001 Forbes", address: "412 Maple St, Denver, CO 80211", stage: "Estimating", access: { lockboxCode: "4471" }, team: { projectManager: "Shannon Hoag" }, money: { proposal: 18450, contract: null }, insurance: { carrier: "Example Mutual", claimNumber: "CL-9" },
+      people: [{ name: "Dana Forbes", role: "Homeowner", phone: "3035550199", email: "dana@example.com", company: "" }] },
+  ] };
+  function make(o: { gate?: string } = {}) {
+    const sent: any[] = [];
+    const store: Record<string, string> = { setup: JSON.stringify(setup) };
+    const io = {
+      get: (k: string) => store[k] ?? "",
+      set: (k: string, v: string) => void (store[k] = v),
+      confirm: async () => true,
+      http: async (r: any) => {
+        sent.push(r);
+        const ok = (x: unknown) => ({ status: 200, body: JSON.stringify(x) });
+        if (r.url.includes("oauth2.googleapis.com")) return ok({ access_token: "at", expires_in: 3600 });
+        if (r.url.includes("/drive/v3/files?") && r.method === "GET") {
+          const q = new URL(r.url).searchParams.get("q") ?? "";
+          if (q.includes("keystone-jobs.json")) return ok({ files: [{ id: "IDX", parents: ["JOBS"] }] });
+          if (q.includes("name = '6001 Forbes'") && q.includes("'JOBS' in parents")) return ok({ files: [{ id: "F6001" }] });
+          if (q.includes("name = 'phone'")) return ok({ files: [] });
+          return ok({ files: [] });
+        }
+        if (r.url.includes("/drive/v3/files/IDX?alt=media")) return ok(index);
+        if (r.url.includes("/drive/v3/files?") && r.method === "POST") return ok({ id: "PHONE6001" });
+        if (r.url.includes("/upload/drive/v3/files")) return ok({ id: "NEWFILE" });
+        if (r.url.includes("/projects?")) return ok({ projects: [{ id: "p1", jobNumber: 6001, name: "Forbes", address: "412 Maple St", stage: "Estimating" }] });
+        if (r.url.endsWith("/projects/p1")) return ok({ project: { jobNumber: 6001, name: "Forbes", platform: { access: { gateCode: o.gate ?? null } } } });
+        if (r.url.includes("generativelanguage")) throw new Error("the AI shouldn't be asked");
+        return ok({ ok: true, contacts: [] });
+      },
+    };
+    return { k: K.create(io), sent };
+  }
+
+  it("answers from Drive without asking Homebase", async () => {
+    const { k, sent } = make();
+    expect((await k.quick("lockbox code at Forbes"))!.text).toBe("Forbes (412 Maple St)\n4471");
+    expect((await k.quick("who's the PM on Forbes"))!.text).toContain("Shannon Hoag");
+    expect((await k.quick("what's Dana's number"))!.text).toContain("Dana Forbes (Homeowner on Forbes): (303) 555-0199");
+    expect(sent.some((x) => x.url.startsWith("https://hb.example"))).toBe(false);
+    // The cards are kept on the phone for a while: asking again doesn't read Drive again.
+    const reads = sent.filter((x) => x.url.includes("IDX?alt=media")).length;
+    await k.quick("lockbox code at Forbes");
+    expect(sent.filter((x) => x.url.includes("IDX?alt=media")).length).toBe(reads);
+  });
+
+  it("asks Homebase when the card hasn't got the answer", async () => {
+    const { k, sent } = make({ gate: "#9911" });
+    expect((await k.quick("gate code for Forbes"))!.text).toBe("Forbes (412 Maple St)\n#9911");
+    expect(sent.some((x) => x.url === "https://hb.example/api/v1/projects/p1")).toBe(true);
+  });
+
+  it("saves a note in the job's Drive folder as well as Homebase", async () => {
+    const { k, sent } = make();
+    const t = k.tools.find((x: any) => x.decl.name === "add_note");
+    const r = await t.run({ jobNumber: 6001, body: "Homeowner picked the gray LVP." });
+    expect(r).not.toMatchObject({ done: false });
+    expect(sent.some((x) => x.method === "POST" && x.url === "https://hb.example/api/v1/projects/p1/notes")).toBe(true);
+    const mk = sent.find((x) => x.method === "POST" && x.url.includes("/drive/v3/files?"));
+    expect(JSON.parse(mk.body)).toMatchObject({ name: "phone", parents: ["F6001"] });
+    const up = sent.find((x) => x.url.includes("/upload/drive/v3/files"));
+    expect(up.body).toContain('"parents":["PHONE6001"]');
+    expect(up.body).toContain('"kind":"note","text":"Homeowner picked the gray LVP."');
   });
 });

@@ -88,6 +88,7 @@
     async function addNote(n, body) {
       const id = await projectId(Number(n));
       await hb("POST", `/projects/${id}/notes`, { body, prefix: NOTE_PREFIX });
+      await phoneSave(n, { kind: "note", text: String(body) });
     }
     let stagesCache = null;
     /** Where a photo for job n goes: Homebase's Documents for that job, with this phone's sign-in. */
@@ -149,6 +150,7 @@
 
     async function logCall(n, o) {
       const id = await projectId(Number(n));
+      await phoneSave(n, { kind: "call", who: o.who || "", direction: o.direction === "Inbound" ? "Inbound" : "Outbound", text: [o.subject, o.details].filter(Boolean).join(": ") });
       await hb("POST", `/projects/${id}/activity`, { kind: "call", direction: o.direction === "Inbound" ? "Inbound" : "Outbound", who: o.who || undefined, subject: String(o.subject || "Call").slice(0, 250), details: o.details || undefined });
     }
 
@@ -198,7 +200,10 @@
       const roles = words.filter((w) => ROLE_WORDS[w]).map((w) => new RegExp(ROLE_WORDS[w], "i"));
       const names = words.filter((w) => !ROLE_WORDS[w]);
       if (!names.length) return null;
-      const hits = (setup()?.contacts || []).filter((p) => {
+      const fromCards = ((await driveCards(false).catch(() => null))?.jobs || []).flatMap((c) => (c.people || []).map((p) => ({ name: p.name, company: p.company || "", title: "", emails: p.email ? [p.email] : [], phones: p.phone ? [p.phone] : [], jobs: [{ jobNumber: c.jobNumber, name: c.label || c.name, role: p.role }] })));
+      const book = [...(setup()?.contacts || [])];
+      for (const p of fromCards) if (!book.some((x) => x.name.toLowerCase() === p.name.toLowerCase())) book.push(p);
+      const hits = book.filter((p) => {
         const hay = `${p.name} ${p.company || ""} ${(p.jobs || []).map((j) => `${j.jobNumber} ${j.name}`).join(" ")}`.toLowerCase();
         const role = `${p.title || ""} ${(p.jobs || []).map((j) => j.role).join(" ")}`;
         return names.every((w) => hay.includes(w)) && roles.every((r) => r.test(role));
@@ -212,6 +217,70 @@
         return `${p.name}${who ? ` (${who})` : ""}: ${what}`;
       });
       return { text: lines.join("\n") + (found.length > 3 ? `\n…and ${found.length - 3} more. Say a bit more of the name.` : "") };
+    }
+
+    // ------------------------------------------------------------------ Google Drive: the job cards, and the phone's saves
+    /*
+     * Keystone on the laptop keeps every open job's card in one Drive file (keystone-jobs.json in the Jobs folder):
+     * lockbox and gate codes, address, people and numbers, stage, money, the estimate. The phone reads it (kept here
+     * for 10 minutes), so answers come from Drive even with the laptop off. What the phone writes in Homebase (notes,
+     * calls) is also saved as a new file in the job's folder (<job>/phone/), which the laptop and Claude read.
+     * Anything Drive can't do (not shared, no permission) quietly falls back to Homebase.
+     */
+    const DRIVE = "https://www.googleapis.com/drive/v3";
+    const qq = (s) => String(s).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    async function driveList(q) {
+      return (await google("GET", `${DRIVE}/files?${new URLSearchParams({ q, fields: "files(id,name,parents,modifiedTime)", orderBy: "modifiedTime desc", pageSize: "10", supportsAllDrives: "true", includeItemsFromAllDrives: "true" })}`)).files || [];
+    }
+    let cardsMem = null;
+    /** The job cards from Drive: { at, jobsFolder, jobs }, or null when Drive can't be read. */
+    async function driveCards(force) {
+      if (!cardsMem) { try { cardsMem = JSON.parse(io.get("jobCards") || "null"); } catch { cardsMem = null; } }
+      if (!force && cardsMem && Date.now() - cardsMem.at < 10 * 60e3) return cardsMem;
+      try {
+        const f = (await driveList(`name = 'keystone-jobs.json' and trashed = false`))[0];
+        if (!f) return cardsMem;
+        const data = await google("GET", `${DRIVE}/files/${encodeURIComponent(f.id)}?alt=media&supportsAllDrives=true`);
+        cardsMem = { at: Date.now(), jobsFolder: (f.parents || [])[0] || "", jobs: data.jobs || [] };
+        io.set("jobCards", JSON.stringify(cardsMem));
+      } catch { /* not shared or no Drive permission: Homebase answers instead */ }
+      return cardsMem;
+    }
+    async function cardFor(n) { return ((await driveCards(false))?.jobs || []).find((c) => c.jobNumber === Number(n)) || null; }
+    /** A card in the shape Homebase's job read has, so the same answers work from either. */
+    const cardAsRaw = (c) => ({
+      address: c.address, stage: c.stage, dates: { stageChanged: c.stageSince || "" },
+      platform: { access: c.access || {} }, brief: { claimNumber: c.insurance?.claimNumber || "", carrier: c.insurance?.carrier || "" },
+      money: { proposalAmount: c.money?.proposal ?? null, contractAmount: c.money?.contract ?? null },
+      people: { projectManager: c.team?.projectManager || "", estimator: c.team?.estimator || "" },
+      contacts: (c.people || []).map((p) => ({ name: p.name, roles: p.role ? [p.role] : [], mobile: p.phone, email: p.email, accountName: p.company })),
+    });
+    const folderIds = new Map();
+    async function phoneFolder(n) {
+      if (folderIds.has(n)) return folderIds.get(n);
+      const cards = await driveCards(false);
+      const c = (cards?.jobs || []).find((x) => x.jobNumber === Number(n));
+      if (!c || !cards.jobsFolder) return null;
+      const job = (await driveList(`name = '${qq(c.folder)}' and '${qq(cards.jobsFolder)}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`))[0];
+      if (!job) return null;
+      let ph = (await driveList(`name = 'phone' and '${qq(job.id)}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`))[0];
+      if (!ph) ph = await google("POST", `${DRIVE}/files?supportsAllDrives=true&fields=id`, { name: "phone", mimeType: "application/vnd.google-apps.folder", parents: [job.id] });
+      folderIds.set(n, ph.id);
+      return ph.id;
+    }
+    /** Saves one note or call as a new file in the job's Drive folder. Returns true when it's there. */
+    async function phoneSave(n, entry) {
+      try {
+        const folder = await phoneFolder(Number(n));
+        if (!folder) return false;
+        const at = new Date();
+        const stamp = `${localDate(at)} ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: TZ }).replace(":", "")}`;
+        const meta = { name: `${stamp} ${entry.kind}-${Math.random().toString(36).slice(2, 6)}.json`, parents: [folder], mimeType: "application/json" };
+        const b = `ks${Date.now()}`;
+        const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify({ ...entry, at: at.toISOString() })}\r\n--${b}--`;
+        const r = await json({ method: "POST", url: "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id", headers: { Authorization: `Bearer ${await googleToken()}`, "Content-Type": `multipart/related; boundary=${b}` }, body });
+        return r.ok;
+      } catch { return false; }
     }
 
     // ------------------------------------------------------------------ Answered on the phone, without the AI
@@ -286,6 +355,8 @@
       if (!words.length) return [];
       let pool = [];
       try { pool = JSON.parse(io.get("myJobs") || "null")?.jobs || []; } catch { pool = []; }
+      const cards = (await driveCards(false).catch(() => null))?.jobs || [];
+      pool = [...cards.map((c) => ({ jobNumber: c.jobNumber, name: c.label || c.name, address: c.address, stage: c.stage })), ...pool.filter((j) => !cards.some((c) => c.jobNumber === j.jobNumber))];
       const hit = (j) => { const hay = `${j.jobNumber} ${j.name} ${j.address}`.toLowerCase(); return words.every((w) => hay.includes(w)); };
       let found = pool.filter(hit);
       if (!found.length) {
@@ -336,28 +407,36 @@
       if (!jobs.length) return null;
       if (jobs.length > 1) return { text: whichOne(jobs) };
       const j = jobs[0];
-      const raw = await jobFacts(j.jobNumber);
+      const card = await cardFor(j.jobNumber).catch(() => null);
+      let out = render(card ? cardAsRaw(card) : await jobFacts(j.jobNumber), fact, j);
+      // The card is as of the laptop's last sync: if it hasn't got the answer, Homebase gets asked.
+      if (card && out.missing) out = render(await jobFacts(j.jobNumber), fact, j);
+      return { text: `${j.name}${j.address ? ` (${j.address.split(",")[0]})` : ""}\n${out.lines.join("\n") || "Nothing about that in Homebase."}` };
+    }
+    function render(raw, fact, j) {
       const people = (raw.contacts || []).map((c) => ({ name: c.name || "", roles: (c.roles || []).join(", ") || (c.isPrimary ? "Primary" : ""), phone: fmtPhone(c.mobile || c.phone || ""), email: c.email || "" }));
       for (const a of [raw.brief?.adjuster1, raw.brief?.adjuster2]) if (a && typeof a === "object" && a.name && !people.some((c) => c.name === a.name)) people.push({ name: a.name, roles: "Adjuster", phone: fmtPhone(a.mobile || a.phone || ""), email: a.email || "" });
       const person = (p) => [p.name, p.phone, p.email].filter(Boolean).join(" · ");
       const lines = [];
+      let missing = false;
       for (const k of fact.keys) {
-        if (k === "address") { const a = addressText(raw.address) || j.address; if (a) lines.push(`${a}\nhttps://maps.google.com/?q=${encodeURIComponent(a)}`); continue; }
+        if (k === "address") { const a = addressText(raw.address) || j.address; if (a) lines.push(`${a}\nhttps://maps.google.com/?q=${encodeURIComponent(a)}`); else missing = true; continue; }
         if (k === "stage") { lines.push(`${raw.stage || j.stage}${raw.dates?.stageChanged ? ` since ${new Date(raw.dates.stageChanged).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : ""}`); continue; }
         if (k === "adjuster" || k === "homeowner") {
           const rx = k === "adjuster" ? /adjuster/i : /homeowner|owner|customer|primary|insured/i;
           const ps = people.filter((p) => rx.test(p.roles));
+          if (!ps.length) missing = true;
           lines.push(...(ps.length ? ps.map(person) : [`No ${k} on the job in Homebase.`]));
           continue;
         }
-        if (k === "projectManager") { lines.push(raw.people?.projectManager || raw.projectManager || "No project manager on the job yet."); continue; }
+        if (k === "projectManager") { const pm = raw.people?.projectManager || raw.projectManager; if (!pm) missing = true; lines.push(pm || "No project manager on the job yet."); continue; }
         const v = pickField(raw, k);
         const label = { lockboxCode: "Lockbox", gateCode: "Gate code", alarm: "Alarm", parking: "Parking", pets: "Pets", claimNumber: "Claim #", carrier: "Carrier", proposalAmount: "Proposal", contractAmount: "Contract" }[k] || k;
         const shown = v == null ? null : /Amount$/.test(k) ? usd(v) : typeof v === "object" ? v.name || "" : String(v);
         if (shown) lines.push(fact.keys.length > 1 ? `${label}: ${shown}` : shown);
-        else if (fact.keys.length === 1) lines.push(`No ${label.toLowerCase()} in Homebase for this job.`);
+        else { missing = true; if (fact.keys.length === 1) lines.push(`No ${label.toLowerCase()} in Homebase for this job.`); }
       }
-      return { text: `${j.name}${j.address ? ` (${j.address.split(",")[0]})` : ""}\n${lines.join("\n") || "Nothing about that in Homebase."}` };
+      return { lines, missing };
     }
 
     async function quickCalendar(t) {
@@ -673,7 +752,7 @@ How to answer:
       return { text: "That took more steps than I could finish. Try asking for one thing at a time.", history: trim(contents) };
     }
 
-    return { paired, setup, ask, quick, quickContact, lookupQuery, parseDay, parseTime, findJobs, getJob, photoTarget, findContact, addNote, logCall, calendarList, calendarCreate, gmailDraft, tools, fmtPhone, stages, setStage, myJobs, tasks, setTaskDone, emailWaiting, today, dayList, markDone, findStock };
+    return { paired, setup, ask, quick, quickContact, driveCards, phoneSave, lookupQuery, parseDay, parseTime, findJobs, getJob, photoTarget, findContact, addNote, logCall, calendarList, calendarCreate, gmailDraft, tools, fmtPhone, stages, setStage, myJobs, tasks, setTaskDone, emailWaiting, today, dayList, markDone, findStock };
   }
 
   const api = { create, fmtPhone };

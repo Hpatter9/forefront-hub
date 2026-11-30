@@ -35,14 +35,14 @@
       {
         "id": "note-2",
         "body": "@Hunter Patterson homeowner asked if we can start the bathroom first. Can you check with the adjuster?",
-        "author": "Recon Desk — Sam Office",
+        "author": "Recon Desk \u2014 Sam Office",
         "authorId": "t-1",
         "postedAt": "2026-11-04T16:20:00Z",
         "replies": [
           {
             "id": "note-2-r1",
             "body": "Will do, calling Alex this afternoon.",
-            "author": "🧮 Estimating hub — Hunter Patterson",
+            "author": "\ud83e\uddee Estimating hub \u2014 Hunter Patterson",
             "authorId": "t-2",
             "postedAt": "2026-11-04T17:05:00Z",
             "replies": []
@@ -57,7 +57,16 @@
         "postedAt": "2026-10-30T15:00:00Z",
         "replies": []
       }
-    ]
+    ],
+    "access": {
+      "lockboxCode": "4471",
+      "gateCode": "#1234"
+    },
+    "people": {
+      "estimator": "Hunter Patterson",
+      "projectManager": "Shannon Hoag",
+      "owner": ""
+    }
   },
   {
     "id": "00000000-0000-4000-8000-000000009002",

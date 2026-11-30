@@ -66,6 +66,14 @@ export async function syncAll(hub: Hub, opts: { mine?: boolean; concurrency?: nu
     }
   };
   await Promise.all(Array.from({ length: opts.concurrency ?? 3 }, worker));
+  // Job cards for the phone and Claude (Drive is the shared place), and anything the phone saved into the folders.
+  try {
+    const { readPhoneInbox, writeJobCards } = await import("./jobCards.js");
+    readPhoneInbox(hub);
+    writeJobCards(hub);
+  } catch (e) {
+    out.errors.push({ jobNumber: 0, error: `Job cards: ${(e as Error).message}` });
+  }
   // Texts from the iPhone backup, when that's turned on: filed to their jobs after the jobs are fresh.
   if (hub.texts.kind !== "off") await syncTexts(hub).catch((e) => out.errors.push({ jobNumber: 0, error: `Texts: ${(e as Error).message}` }));
   return out;
