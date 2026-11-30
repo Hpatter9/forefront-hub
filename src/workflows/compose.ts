@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { safeFileName } from "../core/fileName.js";
 import path from "node:path";
 import type { Hub } from "../hub.js";
 import { htmlToText } from "../connectors/gmail/mime.js";
@@ -32,7 +33,7 @@ export interface ComposeBody {
 export interface ComposeSaved { draftId: string; messageId: string; header: string; threadId?: string }
 
 const split = (s: unknown) => String(s ?? "").split(/[,;]/).map((x) => x.trim()).filter(Boolean);
-const safeName = (n: string) => path.basename(n).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 180) || "file";
+const safeName = (n: string) => safeFileName(path.basename(n));
 const inside = (file: string, dir: string) => { const r = path.relative(dir, file); return !!r && !r.startsWith("..") && !path.isAbsolute(r); };
 export const uploadsDir = (hub: Hub) => path.join(hub.cfg.stateDir, "mail-uploads");
 

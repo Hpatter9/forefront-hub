@@ -1,4 +1,5 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { safeFileName } from "../core/fileName.js";
 import path from "node:path";
 import type { DocumentKind } from "../connectors/homebase/types.js";
 import { unzip } from "../core/zip.js";
@@ -32,13 +33,13 @@ const IMAGE = /\.(jpe?g|png|heic|webp|gif)$/i;
  */
 export function unpackPhotos(hub: Hub, jobNumber: number, zipFile: string): number {
   if (statSync(zipFile).size > 1.5 * 1024 ** 3) throw new Error("That zip is too big to open here (over 1.5 GB). Unzip it on the PC and drag the pictures in.");
-  const dir = hub.jobs.path(jobNumber, "photos", path.basename(zipFile, path.extname(zipFile)).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 80));
+  const dir = hub.jobs.path(jobNumber, "photos", safeFileName(path.basename(zipFile, path.extname(zipFile)), "photos", 80));
   let n = 0;
   for (const [name, bytes] of unzip(readFileSync(zipFile))) {
     const base = path.basename(name.replace(/\\/g, "/"));
     if (!IMAGE.test(base) || base.startsWith("._") || /(^|\/)__MACOSX\//.test(name) || !bytes.length) continue;
     mkdirSync(dir, { recursive: true });
-    let out = path.join(dir, base.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_"));
+    let out = path.join(dir, safeFileName(base));
     for (let i = 2; existsSync(out); i++) out = path.join(dir, `${path.basename(base, path.extname(base))} (${i})${path.extname(base)}`);
     writeFileSync(out, bytes);
     n++;
@@ -48,7 +49,7 @@ export function unpackPhotos(hub: Hub, jobNumber: number, zipFile: string): numb
 
 /** `data` is the file's bytes, or a temporary file it was saved to as it arrived (big files never sit in memory). */
 export async function addFile(hub: Hub, jobNumber: number, name: string, data: Buffer | { tmp: string }, o: { toHomebase?: boolean } = {}) {
-  const safe = path.basename(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_") || "file";
+  const safe = safeFileName(path.basename(name));
   const { sub, kind } = placeFor(safe);
   const dir = hub.jobs.path(jobNumber, sub);
   mkdirSync(dir, { recursive: true });

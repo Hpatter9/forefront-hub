@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { safeFileName } from "../core/fileName.js";
 import path from "node:path";
 import { intakeAddress } from "../connectors/homebase/types.js";
 import type { Message } from "../connectors/gmail/types.js";
@@ -94,12 +95,12 @@ export async function fileMessage(hub: Hub, threadId: string, messageId: string,
   const t = await hub.gmail.getThread(threadId);
   const m = t.messages.find((x) => x.id === messageId);
   if (!m) throw new Error("That email isn't in the thread any more.");
-  const dir = hub.jobs.path(jobNumber, "email", "attachments", `${m.date.slice(0, 10)} ${m.subject.replace(/[<>:"/\\|?*]/g, "").slice(0, 60).trim() || "email"}`);
+  const dir = hub.jobs.path(jobNumber, "email", "attachments", safeFileName(`${m.date.slice(0, 10)} ${m.subject.replace(/[<>:"/\\|?*]/g, "").slice(0, 60)}`, "email"));
   const files: string[] = [];
   if (m.attachments.length && hub.gmail.attachment) {
     mkdirSync(dir, { recursive: true });
     for (const a of m.attachments) {
-      const f = path.join(dir, a.filename.replace(/[<>:"/\\|?*]/g, "_"));
+      const f = path.join(dir, safeFileName(a.filename));
       if (!existsSync(f)) writeFileSync(f, await hub.gmail.attachment(m.id, a.id));
       files.push(f);
     }

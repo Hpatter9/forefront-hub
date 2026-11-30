@@ -1,4 +1,5 @@
-import { cpSync, existsSync, readdirSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { safeFileName } from "../core/fileName.js";
 import { hostname } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -34,23 +35,38 @@ async function ask(q: string): Promise<string> {
   try { return (await rl.question(q)).trim(); } finally { rl.close(); }
 }
 
-/** Copies `from` into `to`, never replacing a file that's already there (a second PC adding to the same Drive). */
-export function copyInto(from: string, to: string, skip: Set<string> = new Set()): number {
-  let n = 0;
-  if (!existsSync(from)) return 0;
-  cpSync(from, to, {
-    recursive: true,
-    force: false,
-    errorOnExist: false,
-    filter: (src) => {
-      const rel = path.relative(from, src);
-      const top = rel.split(path.sep)[0];
-      if (skip.has(top)) return false;
-      try { if (statSync(src).isFile()) n++; } catch { /* gone */ }
-      return true;
-    },
-  });
-  return n;
+export interface CopyReport { copied: number; renamed: { from: string; to: string }[]; failed: { file: string; why: string }[] }
+
+/**
+ * Copies `from` into `to`, one file at a time, never replacing a file that's already there (a second PC adding to the
+ * same Drive, or running the move again after it stopped). A name Google Drive's drive refuses (ending in a dot, a
+ * Windows device name, ...) is given a safe one; a file that still can't be copied is listed and the rest carry on.
+ */
+export function copyInto(from: string, to: string, skip: Set<string> = new Set()): CopyReport {
+  const r: CopyReport = { copied: 0, renamed: [], failed: [] };
+  if (!existsSync(from)) return r;
+  const walk = (src: string, dest: string, top: boolean) => {
+    let names: string[];
+    try { names = readdirSync(src); } catch (e) { r.failed.push({ file: src, why: (e as Error).message }); return; }
+    try { mkdirSync(dest, { recursive: true }); } catch (e) { r.failed.push({ file: src, why: (e as Error).message }); return; }
+    for (const name of names) {
+      if (top && skip.has(name)) continue;
+      const s = path.join(src, name);
+      const safe = safeFileName(name);
+      if (safe !== name) r.renamed.push({ from: s, to: safe });
+      const d = path.join(dest, safe);
+      try {
+        if (statSync(s).isDirectory()) { walk(s, d, false); continue; }
+        if (existsSync(d)) continue;
+        copyFileSync(s, d);
+        r.copied++;
+      } catch (e) {
+        r.failed.push({ file: s, why: (e as Error).message });
+      }
+    }
+  };
+  walk(from, to, true);
+  return r;
 }
 
 async function keystoneRunning(): Promise<boolean> {
@@ -89,10 +105,28 @@ export async function moveToDrive(given?: string) {
   const fromJobs = cfg.jobsRoot, fromData = cfg.stateDir;
   const sameJobs = path.resolve(fromJobs) === path.resolve(jobs), sameData = path.resolve(fromData) === path.resolve(data);
   console.log("\nCopying (Google Drive uploads in the background; big job folders can take a while to finish uploading)...");
-  const nJobs = sameJobs ? 0 : copyInto(fromJobs, jobs);
-  const nData = sameData ? 0 : copyInto(fromData, data, LOCAL_ONLY);
+  const none: CopyReport = { copied: 0, renamed: [], failed: [] };
+  const rJobs = sameJobs ? none : copyInto(fromJobs, jobs);
+  const rData = sameData ? none : copyInto(fromData, data, LOCAL_ONLY);
+  const renamed = [...rJobs.renamed, ...rData.renamed], failed = [...rJobs.failed, ...rData.failed];
+  if (renamed.length) {
+    console.log(`\n${renamed.length} name${renamed.length === 1 ? "" : "s"} Google Drive won't take ${renamed.length === 1 ? "was" : "were"} changed slightly in the Drive copy:`);
+    for (const x of renamed.slice(0, 15)) console.log(`  ${path.basename(x.from)}  ->  ${x.to}`);
+    if (renamed.length > 15) console.log(`  ...and ${renamed.length - 15} more`);
+  }
+  if (failed.length) {
+    console.log(`\n${failed.length} file${failed.length === 1 ? "" : "s"} couldn't be copied (still safe in the old folder):`);
+    for (const x of failed.slice(0, 15)) console.log(`  ${x.file}\n    ${x.why}`);
+    if (failed.length > 15) console.log(`  ...and ${failed.length - 15} more`);
+    // A few odd files don't hold the move up; many failing means something's wrong with Drive, so don't switch.
+    if (failed.length > 20) {
+      console.log("\nThat's too many to switch over safely. Nothing was changed in Keystone's settings: it still uses the old folders.");
+      console.log("Check that Google Drive for desktop is running and has space, then run Move data to Google Drive again (it picks up where it stopped).");
+      return;
+    }
+  }
   setEnv({ JOBS_ROOT: jobs, HUB_DATA_DIR: data });
-  console.log(`\nDone: ${nJobs} job files and ${nData} data files copied. Keystone now uses the Google Drive folders.`);
+  console.log(`\nDone: ${rJobs.copied} job files and ${rData.copied} data files copied. Keystone now uses the Google Drive folders.`);
   console.log(`The old copies are still in ${fromJobs} and ${fromData} as a backup; delete them yourself once you're happy.`);
   console.log("Open Keystone as usual. Only run Keystone on one PC at a time: two at once would both write the same files.");
   console.log(`(This PC: ${hostname()}.)`);

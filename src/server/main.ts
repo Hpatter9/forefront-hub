@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { jobLabels } from "../core/jobLabel.js";
+import { safeFileName } from "../core/fileName.js";
 import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
@@ -810,7 +811,7 @@ const server = http.createServer(async (req, res) => {
         const split = (v: unknown) => String(v ?? "").split(/[,;]/).map((x) => x.trim()).filter(Boolean);
         const files: string[] = [];
         for (const a of m?.attachments ?? []) {
-          const f = path.join(cfg.stateDir, "draft-attachments", draftId, a.filename.replace(/[<>:"/\\|?*]/g, "_"));
+          const f = path.join(cfg.stateDir, "draft-attachments", draftId, safeFileName(a.filename));
           if (!existsSync(f) && hub.gmail.attachment) {
             mkdirSync(path.dirname(f), { recursive: true });
             writeFileSync(f, await hub.gmail.attachment(m!.id, a.id));

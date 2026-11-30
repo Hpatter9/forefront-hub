@@ -1,4 +1,5 @@
 import { recordClaude } from "../workflows/spend.js";
+import { safeFileName } from "../core/fileName.js";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { aiProvider, aiReady, claudeOnlyReady, complete } from "./llm.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -215,7 +216,7 @@ ${m.body.slice(0, 6000)}`;
     let image: string | undefined;
     const att = p.attachment ? m.attachments.find((a) => a.filename === p.attachment) : m.attachments.find((a) => /^image\//i.test(a.mimeType));
     if (att && hub.gmail.attachment) {
-      const rel = path.join("selections", `${m.date.slice(0, 10)} ${att.filename.replace(/[<>:"/\\|?*]/g, "_")}`);
+      const rel = path.join("selections", safeFileName(`${m.date.slice(0, 10)} ${att.filename}`));
       const f = hub.jobs.path(n, rel);
       mkdirSync(path.dirname(f), { recursive: true });
       if (!existsSync(f)) writeFileSync(f, await hub.gmail.attachment(m.id, att.id));

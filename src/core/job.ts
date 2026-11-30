@@ -1,4 +1,5 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { safeFileName } from "./fileName.js";
 import path from "node:path";
 import { z } from "zod";
 
@@ -134,7 +135,7 @@ export class JobStore {
       const hit = readdirSync(this.root).find((d) => d === String(jobNumber) || d.startsWith(`${jobNumber} `));
       if (hit) return path.join(this.root, hit);
     }
-    const clean = name.replace(/[<>:"/\\|?*]/g, "").trim();
+    const clean = name.trim() ? safeFileName(name.replace(/[<>:"/\\|?*]/g, ""), "") : "";
     return path.join(this.root, clean ? `${jobNumber} ${clean}` : String(jobNumber));
   }
 

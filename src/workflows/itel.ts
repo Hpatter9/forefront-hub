@@ -1,4 +1,5 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { safeFileName } from "../core/fileName.js";
 import path from "node:path";
 import { runPython } from "../agent/geminiEstimator.js";
 import { aiProvider, complete } from "../agent/llm.js";
@@ -40,7 +41,7 @@ export interface ItelReport {
 
 const ITEL_RX = /\bitel\b|itel lab|itelinc|itel\.com/i;
 const isPdf = (name: string) => /\.pdf$/i.test(name);
-const safe = (s: string) => s.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim();
+const safe = (s: string) => safeFileName(s);
 
 function dirOf(hub: Hub, n: number) {
   return hub.jobs.path(n, "files", "ITEL");

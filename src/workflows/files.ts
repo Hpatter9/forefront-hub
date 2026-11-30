@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { safeFileName } from "../core/fileName.js";
 import { copyFileSync, mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { DocumentKind, HomebaseDocument } from "../connectors/homebase/types.js";
@@ -114,5 +115,5 @@ export async function uploadToHomebase(hub: Hub, jobNumber: number, names?: stri
 }
 
 function safeName(s: string) {
-  return s.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim() || "document";
+  return safeFileName(s, "document");
 }

@@ -1,4 +1,5 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { safeFileName } from "../core/fileName.js";
 import path from "node:path";
 import { FOLDER, type DriveFile } from "../connectors/drive/index.js";
 import type { Hub } from "../hub.js";
@@ -93,7 +94,7 @@ export async function sendToDrive(hub: Hub, n: number, action: HandoffAction = "
   return { folder: `${DRIVE_ROOT}/${name}`, files: local, skipped: pkg.skipped };
 }
 
-const safe = (name: string) => path.basename(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
+const safe = (name: string) => safeFileName(path.basename(name));
 const isEstimateDoc = (name: string) => /^estimate\.json$/i.test(name) || / - (Reconstruction Estimate|Reconstruction Agreement|Xactimate Estimate)\.pdf$/i.test(name);
 
 /**
