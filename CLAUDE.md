@@ -27,10 +27,10 @@
   in the Keychain), and http / pair / listen (Speech framework, `Listen.swift`) / speak (AVSpeechSynthesizer) /
   addPhotos (camera or PHPicker, 2000px JPEG to Homebase Documents) / open / scan answer through nativeDone like the
   Java bridge did, plus JS alert/confirm. `Native.scan(job)` (the job page's "Measure rooms", shown only when
-  `Native.scan` exists) opens `ScanViews.swift`: rooms list, whole-job totals, menu (floor plan, copy/share text,
+  `Native.scan` exists) opens `ScanViews.swift`: rooms list, whole-job totals, menu (copy/share text,
   ft-in or decimal, remove all; no floor plan screen, Hunter uses the 3D model), room detail (every wall, doors/windows with their wall, fixtures, baseboard, drywall,
   volume, editable ceiling height via `RoomScan.setCeiling`, notes), the room's 3D model (USDZ from
-  `CapturedRoom.export`, QuickLook with AR), and `FloorPlan` drawn like a sketch (1 ft grid, door swings, windows,
+  `CapturedRoom.export`, QuickLook with AR), and `FloorPlan` (only for the sketch png sent to Homebase) drawn like a sketch (1 ft grid, door swings, windows,
   fixtures to size). Send uploads json + png + each room's usdz; the laptop files all three into <job>/sketch.
   While scanning (`Capture.swift`), the controller is also the RoomCaptureSession delegate: a live card (timer, walls /
   doors / windows / fixtures found with a haptic tap on each new one, floor SF and ceiling as they fill in via
