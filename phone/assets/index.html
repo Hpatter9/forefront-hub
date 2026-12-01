@@ -163,7 +163,7 @@
 <script src="app.js"></script>
 <script>
 "use strict";
-// ---- the bridge to the Android app (window.Native); results come back through window.nativeDone
+// ---- the bridge to the phone app (window.Native: the iPhone app or the old Android one); results come back through window.nativeDone
 const waiting = new Map();
 let seq = 0;
 window.nativeDone = (id, result) => { const w = waiting.get(id); if (w) { waiting.delete(id); w(result); } };
@@ -430,6 +430,7 @@ async function openJob(n) {
       <button class="big" type="button" data-act="sched">Schedule</button>
       <button class="big" type="button" data-act="stage">Change stage</button>
     </div>
+    ${Native.scan ? `<button class="btn line" type="button" data-act="measure" style="flex:none">📐 Measure rooms (LiDAR)</button><p class="note" id="measure-state" hidden></p>` : ""}
     <button class="btn line" type="button" data-act="photos" style="flex:none">📷 Add photos (camera or gallery)</button>
     <p class="note" id="photo-state" hidden></p>
     <details><summary>People <span>${j.contacts.length}</span></summary><div>${j.contacts.map(person).join("") || `<span class="muted">Nobody on this job in Homebase.</span>`}</div></details>
@@ -445,7 +446,18 @@ $("#job").addEventListener("click", (e) => {
   if (a === "talk") { startTalk({ label: `About ${tag}`, prefix: `About job ${j.jobNumber} (${j.name}): ` }, true); show("talk"); }
   if (a === "stage") pickStage(j);
   if (a === "photos") addPhotos(j);
+  if (a === "measure") measure(j);
 });
+/** iPhone only: measure the job's rooms with the LiDAR scanner. The scanner keeps the rooms on the phone until
+ *  they're sent to the job's Documents in Homebase (Keystone on the laptop puts them in the job for the estimate). */
+async function measure(j) {
+  const st = $("#measure-state");
+  const r = await call("scan", { jobNumber: j.jobNumber, name: j.name, address: j.address || "", stage: j.stage || "" });
+  if (!st) return;
+  if (r.error) { st.hidden = false; st.innerHTML = `<span class="err">${esc(r.error)}</span>`; return; }
+  st.hidden = !r.rooms;
+  st.textContent = r.sent ? `✓ ${r.rooms} room${r.rooms === 1 ? "" : "s"} measured and sent to Homebase.` : `${r.rooms} room${r.rooms === 1 ? "" : "s"} measured on this phone (not sent yet).`;
+}
 /** Take or pick photos; the phone shrinks them and puts them in the job's Documents in Homebase (Keystone then
  *  brings them into the job folder on the laptop). */
 async function addPhotos(j) {
@@ -480,7 +492,7 @@ async function pickStage(j) {
 function drawMenu() {
   $("#s-hands").checked = handsFree(); $("#s-voice").checked = readAloud();
   const s = K.setup();
-  $("#s-about").textContent = `Keystone for Android ${Native.version ? Native.version() : ""}${s?.madeAt ? ` · connected ${new Date(s.madeAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })} · ${s.contacts?.length || 0} contacts, ${s.stock?.length || 0} shop items` : ""}`;
+  $("#s-about").textContent = `Keystone for ${Native.platform === "ios" ? "iPhone" : "Android"} ${Native.version ? Native.version() : ""}${s?.madeAt ? ` · connected ${new Date(s.madeAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })} · ${s.contacts?.length || 0} contacts, ${s.stock?.length || 0} shop items` : ""}`;
 }
 $("#s-hands").onchange = (e) => Native.set("handsFree", e.target.checked ? "on" : "off");
 $("#s-voice").onchange = (e) => { Native.set("readAloud", e.target.checked ? "on" : "off"); if (!e.target.checked) hush(); };

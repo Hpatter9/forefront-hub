@@ -7,10 +7,10 @@
 #   APPLE_TEAM_ID         the 10-character Team ID (developer.apple.com > Membership)
 #   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8   an App Store Connect API key (Users and Access > Integrations > Keys,
 #                         role Admin), its Issuer ID, and the .p8 file's whole text
-name: Keystone Scan (iPhone)
+name: Keystone for iPhone
 on:
   push:
-    paths: ["ios/**", ".github/workflows/ios-scan.yml"]
+    paths: ["ios/**", "phone/assets/**", ".github/workflows/ios-scan.yml"]
   workflow_dispatch:
     inputs:
       testflight:

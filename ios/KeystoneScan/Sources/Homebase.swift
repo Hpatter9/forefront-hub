@@ -59,6 +59,15 @@ struct HomebaseClient {
     return found.sorted { $0.jobNumber > $1.jobNumber }
   }
 
+  /// The job with its Homebase id, from its number (the Keystone screens only know the number).
+  func resolve(_ job: Job) async throws -> Job {
+    if !job.id.isEmpty { return job }
+    guard let hit = try await jobs(search: String(job.jobNumber)).first(where: { $0.jobNumber == job.jobNumber }) else {
+      throw NSError(domain: "Homebase", code: 404, userInfo: [NSLocalizedDescriptionKey: "Homebase has no job #\(job.jobNumber)."])
+    }
+    return hit
+  }
+
   /// Puts one file in the job's Documents tab (kind "scope": these are the job's measurements).
   func upload(job: Job, fileName: String, mime: String, data: Data, title: String) async throws {
     var r = request("/projects/\(job.id)/documents", method: "POST")

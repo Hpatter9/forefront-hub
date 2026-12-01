@@ -29,12 +29,18 @@ enum SetupError: LocalizedError {
 enum SetupStore {
   private static let account = "keystone-setup"
 
-  /// The setup, kept in the iPhone's Keychain (never in a plain file).
-  static func load() -> Setup? {
+  /// The whole setup from the laptop as it came (keys, contacts, shop stock...), kept in the iPhone's Keychain
+  /// (never in a plain file). The Keystone screens read it as text; the scanner reads the part it needs.
+  static func raw() -> String? {
     let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
     var out: CFTypeRef?
     guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-    return try? JSONDecoder().decode(Setup.self, from: data)
+    return String(data: data, encoding: .utf8)
+  }
+
+  static func load() -> Setup? {
+    guard let s = raw() else { return nil }
+    return try? JSONDecoder().decode(Setup.self, from: Data(s.utf8))
   }
 
   static func save(_ data: Data) {
@@ -47,8 +53,8 @@ enum SetupStore {
     SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: account] as CFDictionary)
   }
 
-  /// Fetches the locked setup from the laptop and opens it with the code.
-  static func pair(address: String, code: String) async throws -> Setup {
+  /// Fetches the locked setup from the laptop and opens it with the code. Returns it as text.
+  static func pair(address: String, code: String) async throws -> String {
     let host = address.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "http://", with: "").replacingOccurrences(of: "https://", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     guard host.range(of: "^[0-9A-Za-z.\\-]+(:\\d+)?$", options: .regularExpression) != nil, let url = URL(string: "http://\(host)/pair") else { throw SetupError.address }
     let data: Data, response: URLResponse
@@ -64,10 +70,9 @@ enum SetupStore {
       let box = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: iv), ciphertext: sealed.prefix(sealed.count - 16), tag: sealed.suffix(16))
       plain = try AES.GCM.open(box, using: SymmetricKey(data: key))
     } catch { throw SetupError.wrongCode }
-    guard let setup = try? JSONDecoder().decode(Setup.self, from: plain), !setup.homebase.token.isEmpty else { throw SetupError.bad }
-    // Only what this app needs is kept (the laptop's setup also carries contacts and other keys).
-    save(try JSONEncoder().encode(setup))
-    return setup
+    guard let setup = try? JSONDecoder().decode(Setup.self, from: plain), !setup.homebase.token.isEmpty, let text = String(data: plain, encoding: .utf8) else { throw SetupError.bad }
+    save(plain)
+    return text
   }
 
   private static func pbkdf2(password: String, salt: Data, rounds: Int) throws -> Data {
@@ -83,5 +88,26 @@ enum SetupStore {
     }
     guard status == kCCSuccess else { throw SetupError.bad }
     return key
+  }
+}
+
+/// The Keystone screens' own small settings (hands-free, recent jobs, the day's cache...), as text by name, like the
+/// Android app keeps them. "setup" is the exception: it lives in the Keychain.
+enum KV {
+  private static let prefix = "kv."
+  static func all() -> [String: String] {
+    var out: [String: String] = [:]
+    for (k, v) in UserDefaults.standard.dictionaryRepresentation() where k.hasPrefix(prefix) {
+      if let s = v as? String { out[String(k.dropFirst(prefix.count))] = s }
+    }
+    if let s = SetupStore.raw() { out["setup"] = s }
+    return out
+  }
+  static func set(_ key: String, _ value: String) {
+    if key == "setup" {
+      if value.isEmpty { SetupStore.forget() } else { SetupStore.save(Data(value.utf8)) }
+      return
+    }
+    if value.isEmpty { UserDefaults.standard.removeObject(forKey: prefix + key) } else { UserDefaults.standard.set(value, forKey: prefix + key) }
   }
 }

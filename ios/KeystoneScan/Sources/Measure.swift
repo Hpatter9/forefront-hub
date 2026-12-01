@@ -7,7 +7,12 @@ import simd
 struct RoomScan: Codable, Identifiable {
   struct Wall: Codable { var lengthFt: Double; var heightFt: Double; var start: [Double]; var end: [Double] }
   struct Opening: Codable { var kind: String; var widthFt: Double; var heightFt: Double; var center: [Double]; var along: [Double] }
-  struct Thing: Codable { var kind: String; var widthFt: Double; var depthFt: Double; var heightFt: Double }
+  struct Thing: Codable {
+    var kind: String; var widthFt: Double; var depthFt: Double; var heightFt: Double
+    /// Where it sits seen from above (feet) and the way it faces, for the floor plan. Older scans don't have them.
+    var center: [Double]? = nil
+    var along: [Double]? = nil
+  }
 
   var id = UUID()
   var name: String
@@ -27,6 +32,81 @@ struct RoomScan: Codable, Identifiable {
   var objects: [Thing]
   /// The floor's outline, in feet, seen from above (x across, y down the page).
   var outline: [[Double]]
+  /// Hunter's notes on the room, and the ceiling height the scanner measured when he has typed a different one.
+  var notes: String? = nil
+  var measuredCeilingFt: Double? = nil
+  /// The room's 3D model file on the phone (Documents/scans/<job>/<id>.usdz), when it was saved.
+  var model: String? = nil
+}
+
+extension RoomScan {
+  private func r1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
+  /// Door and opening widths: where there's no baseboard.
+  var doorwaysLF: Double { (doors + openings).reduce(0) { $0 + $1.widthFt } }
+  /// Baseboard / shoe: the floor's edge less the doorways.
+  var baseboardLF: Double { r1(max(0, perimeterLF - doorwaysLF)) }
+  /// Crown / ceiling edge: the whole way around.
+  var crownLF: Double { perimeterLF }
+  var openingsSF: Double { r1((doors + windows + openings).reduce(0) { $0 + $1.widthFt * $1.heightFt }) }
+  /// Walls with the openings out, plus the ceiling: the drywall and paint area.
+  var drywallSF: Double { r1(netWallAreaSF + ceilingAreaSF) }
+  var volumeCF: Double { (floorAreaSF * ceilingHeightFt).rounded() }
+
+  /// Hunter knows better: every wall gets this height and the wall areas are worked out again.
+  mutating func setCeiling(_ ft: Double) {
+    guard ft > 0 else { return }
+    if measuredCeilingFt == nil { measuredCeilingFt = ceilingHeightFt }
+    ceilingHeightFt = r1(ft)
+    walls = walls.map { var w = $0; w.heightFt = r1(ft); return w }
+    wallAreaSF = r1(walls.reduce(0) { $0 + $1.lengthFt * ft })
+    netWallAreaSF = r1(max(0, wallAreaSF - openingsSF))
+  }
+
+  /// Which wall (1-based) an opening is in: the one its middle is closest to.
+  func wallNumber(of o: Opening) -> Int? {
+    guard o.center.count == 2 else { return nil }
+    let p = SIMD2(o.center[0], o.center[1])
+    var best: (Int, Double)?
+    for (i, w) in walls.enumerated() where w.start.count == 2 && w.end.count == 2 {
+      let a = SIMD2(w.start[0], w.start[1]), b = SIMD2(w.end[0], w.end[1]), ab = b - a
+      let t = max(0, min(1, simd_dot(p - a, ab) / max(1e-9, simd_dot(ab, ab))))
+      let d = simd_length(p - (a + ab * t))
+      if best == nil || d < best!.1 { best = (i + 1, d) }
+    }
+    return best?.0
+  }
+}
+
+extension JobScan {
+  var floorSF: Double { rooms.reduce(0) { $0 + $1.floorAreaSF } }
+  var wallsNetSF: Double { rooms.reduce(0) { $0 + $1.netWallAreaSF } }
+  var ceilingSF: Double { rooms.reduce(0) { $0 + $1.ceilingAreaSF } }
+  var baseboardLF: Double { rooms.reduce(0) { $0 + $1.baseboardLF } }
+  var drywallSF: Double { rooms.reduce(0) { $0 + $1.drywallSF } }
+
+  /// The measurements as plain text, to copy into a note, a text or an email.
+  func summary(_ units: String) -> String {
+    var out = ["\(jobName) (#\(jobNumber))\(address.isEmpty ? "" : " · \(address)")", "Measured with Keystone (iPhone LiDAR)", ""]
+    for r in rooms {
+      out.append(r.name)
+      out.append("  Floor \(Fmt.sf(r.floorAreaSF)) · ceiling \(Fmt.len(r.ceilingHeightFt, units)) · walls \(Fmt.sf(r.netWallAreaSF)) net (\(Fmt.sf(r.wallAreaSF)) gross)")
+      out.append("  Ceiling \(Fmt.sf(r.ceilingAreaSF)) · baseboard \(Fmt.lf(r.baseboardLF)) · perimeter \(Fmt.lf(r.perimeterLF))")
+      let ow = (r.doors + r.windows + r.openings).map { "\($0.kind) \(Fmt.len($0.widthFt, units)) × \(Fmt.len($0.heightFt, units))" }
+      if !ow.isEmpty { out.append("  " + ow.joined(separator: "; ")) }
+      if !r.objects.isEmpty { out.append("  Fixtures: " + r.objects.map { $0.kind }.joined(separator: ", ")) }
+      if let n = r.notes, !n.isEmpty { out.append("  Notes: \(n)") }
+    }
+    out.append("")
+    out.append("Total: \(rooms.count) rooms · floor \(Fmt.sf(floorSF)) · walls \(Fmt.sf(wallsNetSF)) net · ceiling \(Fmt.sf(ceilingSF)) · baseboard \(Fmt.lf(baseboardLF))")
+    return out.joined(separator: "\n")
+  }
+}
+
+/// How lengths and areas are shown: feet and inches (12' 6") or decimal feet (12.5 ft), Hunter's choice in the menu.
+enum Fmt {
+  static func len(_ ft: Double, _ units: String) -> String { units == "decimal" ? String(format: "%.1f ft", ft) : Measure.feetInches(ft) }
+  static func sf(_ v: Double) -> String { "\(Int(v.rounded()).formatted()) SF" }
+  static func lf(_ v: Double) -> String { "\(Int(v.rounded()).formatted()) LF" }
 }
 
 /// Everything scanned on one job, as it's saved on the phone and uploaded.
@@ -124,7 +204,10 @@ enum Measure {
       doors: openings(room.doors, "door"),
       windows: openings(room.windows, "window"),
       openings: openings(room.openings, "opening"),
-      objects: room.objects.map { .init(kind: name($0.category), widthFt: r1(Double($0.dimensions.x) * ft), depthFt: r1(Double($0.dimensions.z) * ft), heightFt: r1(Double($0.dimensions.y) * ft)) },
+      objects: room.objects.map { o in
+        let (c, d) = plan(o.transform)
+        return .init(kind: name(o.category), widthFt: r1(Double(o.dimensions.x) * ft), depthFt: r1(Double(o.dimensions.z) * ft), heightFt: r1(Double(o.dimensions.y) * ft), center: [r2(c.x * ft), r2(c.y * ft)], along: [r2(d.x), r2(d.y)])
+      },
       outline: outlineM.map { [r2($0.x * ft), r2($0.y * ft)] }
     )
   }

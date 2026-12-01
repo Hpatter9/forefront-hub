@@ -1,4 +1,5 @@
-# Keystone Scan: measures rooms with the iPhone's LiDAR (Apple RoomPlan) and sends them to the job in Homebase.
+# Keystone for iPhone: the Keystone phone screens (phone/assets, shared with the old Android app) in a web view, with
+# room measuring (the iPhone's LiDAR, Apple RoomPlan) built in. Still built as "KeystoneScan" so it installs over it.
 # The Xcode project is generated from this file (xcodegen generate); it isn't kept in the repo.
 name: KeystoneScan
 options:
@@ -15,24 +16,30 @@ targets:
     sources:
       - Sources
       - Assets.xcassets
+      - path: ../../phone/assets
+        type: folder
+        buildPhase: resources
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: Keystone Scan
+        CFBundleDisplayName: Keystone
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UIRequiredDeviceCapabilities: [arkit]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSCameraUsageDescription: Keystone Scan uses the camera and LiDAR scanner to measure rooms.
-        NSLocalNetworkUsageDescription: Keystone Scan connects to Keystone on your laptop once, over your Wi-Fi, to get its settings.
+        NSCameraUsageDescription: Keystone uses the camera and LiDAR scanner to measure rooms and take job photos.
+        NSMicrophoneUsageDescription: Keystone listens when you tap Talk, to turn what you say into a note, a question or a calendar invite.
+        NSSpeechRecognitionUsageDescription: Keystone turns what you say into text when you tap Talk.
+        NSPhotoLibraryUsageDescription: Keystone adds the photos you pick to the job in Homebase.
+        NSLocalNetworkUsageDescription: Keystone connects to Keystone on your laptop once, over your Wi-Fi, to get its settings.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.forefront.keystonescan
-        MARKETING_VERSION: "0.1.0"
+        MARKETING_VERSION: "1.0.0"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
