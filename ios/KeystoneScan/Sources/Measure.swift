@@ -117,6 +117,8 @@ struct JobScan: Codable {
   var jobName: String
   var address: String
   var rooms: [RoomScan]
+  /// The whole house stitched together (a whole-house scan), on the phone in Documents/scans/<job>/.
+  var houseModel: String? = nil
 }
 
 enum Measure {
@@ -210,6 +212,21 @@ enum Measure {
       },
       outline: outlineM.map { [r2($0.x * ft), r2($0.y * ft)] }
     )
+  }
+
+  /// The kind of room Apple thinks it is (iOS 17 room sections), as a name to start from.
+  static func roomType(_ room: CapturedRoom) -> String? {
+    for section in room.sections {
+      switch section.label {
+      case .kitchen: return "Kitchen"
+      case .bathroom: return "Bathroom"
+      case .bedroom: return "Bedroom"
+      case .livingRoom: return "Living Room"
+      case .diningRoom: return "Dining Room"
+      default: continue
+      }
+    }
+    return nil
   }
 
   /// 12.5 -> 12' 6"

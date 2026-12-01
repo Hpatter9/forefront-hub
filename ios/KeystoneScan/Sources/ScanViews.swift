@@ -53,7 +53,9 @@ struct JobScanView: View {
 
   @State private var scan: JobScan?
   @State private var capturing = false
-  @State private var pending: CapturedRoom?
+  @State private var captureMode = CaptureMode.room
+  @State private var pending: CapturedPiece?
+  @State private var preview: URL?
   @State private var naming = false
   @State private var roomName = ""
   @State private var sending = false
@@ -68,19 +70,31 @@ struct JobScanView: View {
           Text(job.address.isEmpty ? "No address in Homebase" : job.address).font(.subheadline)
           if !job.stage.isEmpty { Text(job.stage).font(.caption).foregroundStyle(.secondary) }
         }
-        Button { capturing = true } label: {
-          Label("Scan a room", systemImage: "camera.metering.matrix").font(.title3.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 50)
+        Button { captureMode = .house; capturing = true } label: {
+          Label("Scan the whole house", systemImage: "house.fill").font(.title3.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 50)
         }
         .buttonStyle(.borderedProminent)
         .disabled(!RoomCaptureSession.isSupported)
-        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
+        Button { captureMode = .room; capturing = true } label: {
+          Label("Scan one room", systemImage: "camera.metering.matrix").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+        }
+        .buttonStyle(.bordered)
+        .disabled(!RoomCaptureSession.isSupported)
+        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
       } footer: {
         Text(RoomCaptureSession.isSupported
-          ? "Stand in the doorway, aim at the walls and walk slowly around the room. Keep the floor and the tops of the walls in view. Open closet doors you want measured."
+          ? "Whole house: start in one room and tap Next room as you walk into each new one; Finish puts the house together. Walk slowly, keep the floor and the tops of the walls in view, and say what you see (damage, materials): it goes in that room's notes."
           : "This iPhone has no LiDAR scanner, so it can't measure rooms.")
       }
 
       if let scan, !scan.rooms.isEmpty {
+        if let house = houseURL {
+          Section {
+            Button { preview = house } label: { Label("Whole house in 3D", systemImage: "cube.transparent").font(.headline).frame(maxWidth: .infinity, minHeight: 40) }
+              .buttonStyle(.borderedProminent)
+          }
+        }
         Section("Rooms") {
           ForEach(scan.rooms) { r in
             NavigationLink(value: r.id) {
@@ -155,10 +169,16 @@ struct JobScanView: View {
       Button("Remove all", role: .destructive) { guard var s = scan else { return }; s.rooms = []; store.save(s); scan = s }
     }
     .onAppear { if scan == nil { scan = store.scan(for: job) } }
+    .quickLookPreview($preview)
     .fullScreenCover(isPresented: $capturing) {
-      CaptureScreen { room in
+      CaptureScreen(mode: captureMode) { result in
         capturing = false
-        if let room { pending = room; roomName = ""; naming = true }
+        guard let result, !result.pieces.isEmpty else { return }
+        if captureMode == .room, let piece = result.pieces.first {
+          pending = piece; roomName = piece.suggestedName.map(numbered) ?? ""; naming = true
+        } else {
+          keepHouse(result)
+        }
       }
       .ignoresSafeArea()
     }
@@ -202,18 +222,46 @@ struct JobScanView: View {
     return "\(s) \(i)"
   }
 
-  private func keep() {
-    guard let captured = pending else { return }
-    var s = scan ?? store.scan(for: job)
-    var room = Measure.room(captured, name: roomName.trimmingCharacters(in: .whitespaces))
-    // The 3D model, as Apple builds it: walls, doors, windows and fixtures, to look around or place in AR.
+  private var houseURL: URL? {
+    guard let m = scan?.houseModel else { return nil }
+    let u = store.modelFolder(job.jobNumber).appendingPathComponent(m)
+    return FileManager.default.fileExists(atPath: u.path) ? u : nil
+  }
+
+  /// A measured room with its notes and its 3D model (as Apple builds it: walls, doors, windows and fixtures).
+  private func measured(_ piece: CapturedPiece, name: String) -> RoomScan {
+    var room = Measure.room(piece.room, name: name)
+    if !piece.notes.isEmpty { room.notes = piece.notes }
     let dir = store.modelFolder(job.jobNumber)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let name = "\(room.id.uuidString).usdz"
-    if (try? captured.export(to: dir.appendingPathComponent(name))) != nil { room.model = name }
-    s.rooms.append(room)
+    let file = "\(room.id.uuidString).usdz"
+    if (try? piece.room.export(to: dir.appendingPathComponent(file))) != nil { room.model = file }
+    return room
+  }
+
+  private func keep() {
+    guard let piece = pending else { return }
+    var s = scan ?? store.scan(for: job)
+    s.rooms.append(measured(piece, name: roomName.trimmingCharacters(in: .whitespaces)))
     store.save(s); scan = s
     pending = nil; naming = false; status = nil
+  }
+
+  /// A whole-house scan: every room named from what Apple thought it was (rename any of them), and the house model.
+  private func keepHouse(_ result: CaptureResult) {
+    var s = scan ?? store.scan(for: job)
+    for (i, piece) in result.pieces.enumerated() {
+      let taken = Set(s.rooms.map(\.name))
+      var name = piece.suggestedName ?? "Room \(i + 1)"
+      if taken.contains(name) { var n = 2; while taken.contains("\(name) \(n)") { n += 1 }; name = "\(name) \(n)" }
+      s.rooms.append(measured(piece, name: name))
+    }
+    if let house = result.house {
+      let file = "house-\(Int(Date().timeIntervalSince1970)).usdz"
+      if (try? house.export(to: store.modelFolder(job.jobNumber).appendingPathComponent(file))) != nil { s.houseModel = file }
+    }
+    store.save(s); scan = s
+    status = "✓ \(result.pieces.count) room\(result.pieces.count == 1 ? "" : "s") added\(result.house != nil ? " and the whole house in 3D" : ""). Tap a room to rename it or check its notes."
   }
 
   private func send() async {
@@ -236,6 +284,8 @@ struct JobScanView: View {
         let safe = r.name.replacingOccurrences(of: "[^A-Za-z0-9]+", with: "-", options: .regularExpression)
         if (try? await hb.upload(job: target, fileName: "\(base)-\(safe).usdz", mime: "model/vnd.usdz+zip", data: d, title: "\(r.name) in 3D (Keystone)")) != nil { models += 1 }
       }
+      if let house = houseURL, let d = try? Data(contentsOf: house),
+         (try? await hb.upload(job: target, fileName: "\(base)-whole-house.usdz", mime: "model/vnd.usdz+zip", data: d, title: "Whole house in 3D (Keystone)")) != nil { models += 1 }
       sent = true
       status = "✓ Sent \(scan.rooms.count) room\(scan.rooms.count == 1 ? "" : "s")\(models > 0 ? " and \(models) 3D model\(models == 1 ? "" : "s")" : "") to \(job.name) in Homebase."
     } catch {
