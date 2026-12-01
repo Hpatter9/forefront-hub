@@ -39,8 +39,8 @@
   Whole house (`CaptureMode.house`, "Scan the whole house"): one ARSession through `RoomCaptureView(frame:arSession:)`,
   "Next room" = `captureSession.stop(pauseARSession: false)` then run again, "Finish" stitches the rooms with
   `StructureBuilder` into `JobScan.houseModel` (usdz, "Whole house in 3D", sent too); rooms are named from Apple's
-  room sections (`Measure.roomType`). Talk while you scan (`Narrator.swift`): on-device speech recognition, restarted
-  whenever Apple ends a stretch, with a live caption and a mic toggle; each room's words become its `notes`.
+  room sections (`Measure.roomType`). No microphone in the scanner: Hunter records the whole walk separately (he
+  turned "talk while you scan" down).
 - `phone/` is the Android app (a WebView shell in Java plus `assets/index.html` and `assets/app.js`; no Gradle, built
   by `phone/build.sh` with Google's build-tools). It works without the laptop: it calls Homebase, Google and Gemini
   itself with keys handed over once by `Connect phone` (`src/workflows/phone.ts`). Same rules as here: writes ask

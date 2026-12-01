@@ -84,7 +84,7 @@ struct JobScanView: View {
         .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
       } footer: {
         Text(RoomCaptureSession.isSupported
-          ? "Whole house: start in one room and tap Next room as you walk into each new one; Finish puts the house together. Walk slowly, keep the floor and the tops of the walls in view, and say what you see (damage, materials): it goes in that room's notes."
+          ? "Whole house: start in one room and tap Next room as you walk into each new one; Finish puts the house together. Walk slowly and keep the floor and the tops of the walls in view."
           : "This iPhone has no LiDAR scanner, so it can't measure rooms.")
       }
 

@@ -3,7 +3,7 @@ import RoomPlan
 import SwiftUI
 import UIKit
 
-/// What a scan brought back: each room (with what was said during it, and the room type Apple guessed), and for a
+/// What a scan brought back: each room (with the room type Apple guessed, and notes if any), and for a
 /// whole-house scan the house stitched together from the rooms.
 struct CapturedPiece {
   let room: CapturedRoom
@@ -20,7 +20,7 @@ enum CaptureMode { case room, house }
 /// Apple's room scanner (RoomPlan) with Keystone's live display around it: a card at the top with the time and what's
 /// been found so far (walls, doors, windows, fixtures, the floor area and ceiling height as they fill in), a coaching
 /// line when the scanner needs something, a mini floor plan that draws itself, a tap on the phone each time something
-/// new is found, and "talk while you scan" (what Hunter says goes in that room's notes, with a live caption).
+/// new is found. (What Hunter says goes in his walk recording, not here.)
 ///
 /// Whole-house mode keeps one AR session running from room to room ("Next room" ends a room without losing where the
 /// phone is), so Apple can stitch every room into one model in the right places when he taps Finish.
@@ -35,18 +35,6 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   private var phase = Phase.scanning
   private var pieces: [CapturedPiece] = []
   private var lastRoom: CapturedPiece?
-
-  // Talk while you scan.
-  private let narrator = Narrator()
-  private var talking = true
-  private lazy var micButton: UIButton = {
-    var c = UIButton.Configuration.filled()
-    c.cornerStyle = .capsule
-    c.baseBackgroundColor = UIColor(white: 1, alpha: 0.18)
-    let b = UIButton(configuration: c, primaryAction: UIAction { [weak self] _ in self?.toggleTalk() })
-    return b
-  }()
-  private let caption = UILabel()
 
   // The live display.
   private let card = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
@@ -80,7 +68,6 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     view.addSubview(captureView)
     buildDisplay()
     tap.prepare()
-    narrator.onCaption = { [weak self] t in self?.showCaption(t) }
   }
 
   private func buildDisplay() {
@@ -93,17 +80,11 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     countsLabel.attributedText = countsText()
     sizeLabel.font = .monospacedDigitSystemFont(ofSize: 17, weight: .regular); sizeLabel.textColor = UIColor(white: 1, alpha: 0.9); sizeLabel.numberOfLines = 2
     sizeLabel.text = mode == .house ? "Start in one room. Tap Next room as you walk into each new one." : "Walk slowly around the edge of the room"
-    caption.font = .italicSystemFont(ofSize: 16); caption.textColor = UIColor(red: 1, green: 0.92, blue: 0.6, alpha: 1); caption.numberOfLines = 2
-    caption.lineBreakMode = .byTruncatingHead
-    caption.text = "🎙 Say what you see: damage, materials, what's being replaced"
-    let top = UIStackView(arrangedSubviews: [titleLabel, micButton])
-    top.axis = .horizontal; top.alignment = .center
-    let stack = UIStackView(arrangedSubviews: [top, countsLabel, sizeLabel, caption])
+    let stack = UIStackView(arrangedSubviews: [titleLabel, countsLabel, sizeLabel])
     stack.axis = .vertical; stack.spacing = 4
     stack.translatesAutoresizingMaskIntoConstraints = false
     card.contentView.addSubview(stack)
     view.addSubview(card)
-    updateMic()
 
     coach.font = .systemFont(ofSize: 17, weight: .bold); coach.textColor = .black; coach.backgroundColor = UIColor.systemYellow
     coach.layer.cornerRadius = 16; coach.clipsToBounds = true; coach.textAlignment = .center; coach.alpha = 0
@@ -135,7 +116,6 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
       stack.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor, constant: -14),
       stack.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: 10),
       stack.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor, constant: -14),
-      micButton.widthAnchor.constraint(equalToConstant: 44), micButton.heightAnchor.constraint(equalToConstant: 34),
 
       coach.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 10),
       coach.centerXAnchor.constraint(equalTo: view.centerXAnchor),
@@ -166,13 +146,11 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     super.viewDidAppear(animated)
     startRoom()
     clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
-    if talking { narrator.start { [weak self] problem in if let problem { self?.talking = false; self?.updateMic(); self?.showCaption(problem) } } }
   }
 
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
     clock?.invalidate()
-    _ = narrator.stop()
     if phase == .scanning { captureView.captureSession.stop() }
   }
 
@@ -226,39 +204,6 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     doneButton.isEnabled = enabled
   }
 
-  // MARK: - Talk while you scan
-
-  private func toggleTalk() {
-    talking.toggle()
-    updateMic()
-    if talking {
-      narrator.start { [weak self] problem in if let problem { self?.talking = false; self?.updateMic(); self?.showCaption(problem) } }
-      showCaption("🎙 Listening. Say what you see.")
-    } else {
-      // Anything said so far stays for this room.
-      pendingNotes = [pendingNotes, narrator.stop()].filter { !$0.isEmpty }.joined(separator: " ")
-      showCaption("🎙 Off. Tap the microphone to talk again.")
-    }
-  }
-
-  /// Words said for the current room while the microphone was turned off and on again.
-  private var pendingNotes = ""
-
-  private func takeNotes() -> String {
-    let t = [pendingNotes, narrator.take()].filter { !$0.isEmpty }.joined(separator: " ")
-    pendingNotes = ""
-    return t
-  }
-
-  private func updateMic() {
-    micButton.configuration?.image = UIImage(systemName: talking ? "mic.fill" : "mic.slash.fill")
-    micButton.configuration?.baseForegroundColor = talking ? .systemRed : UIColor(white: 1, alpha: 0.7)
-  }
-
-  private func showCaption(_ text: String) {
-    caption.text = text.isEmpty ? (talking ? "🎙 Listening…" : "") : (text.hasPrefix("🎙") || !talking ? text : "“\(text)”")
-  }
-
   // MARK: - Buttons
 
   /// Whole house: this room is done, keep walking into the next one.
@@ -306,7 +251,6 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     if phase == .scanning { captureView.captureSession.stop() }
     phase = .done
     clock?.invalidate()
-    _ = narrator.stop()
     onFinish?(nil)
   }
 
@@ -363,7 +307,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   func captureView(shouldPresent roomDataForProcessing: CapturedRoomData, error: Error?) -> Bool { true }
 
   func captureView(didPresent processedResult: CapturedRoom, error: Error?) {
-    let piece = CapturedPiece(room: processedResult, notes: takeNotes(), suggestedName: Measure.roomType(processedResult))
+    let piece = CapturedPiece(room: processedResult, notes: "", suggestedName: Measure.roomType(processedResult))
     let measured = Measure.room(processedResult, name: "")
     success.notificationOccurred(.success)
     switch mode {
@@ -394,7 +338,6 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     cancelButton.isEnabled = false
     doneButton.configuration?.title = "Putting the house together…"
     tick()
-    _ = narrator.stop()
     arSession.pause()
     let rooms = pieces.map(\.room)
     let done = pieces
