@@ -84,7 +84,7 @@ const addr = (s: string) => s.match(/[\w.+-]+@[\w.-]+/)?.[0]?.toLowerCase() ?? "
 const nameOf = (s: string) => s.replace(/<.*>/, "").replace(/"/g, "").trim() || addr(s);
 
 /** The Gmail threads that belong to a job (jobMail.ts decides: an address shared with other jobs isn't enough), newest first. */
-async function jobThreads(hub: Hub, n: number): Promise<{ id: string; messages: Message[] }[]> {
+export async function jobThreads(hub: Hub, n: number): Promise<{ id: string; messages: Message[] }[]> {
   const all = allSigns(hub);
   let candidates: { id: string; messages: Message[] }[] = [];
   if (hub.gmail.kind === "google") {

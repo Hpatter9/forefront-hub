@@ -27,6 +27,8 @@ export interface Reminder {
   nudgedAt?: string;
   /** For a "Fix in Homebase" item: the stage the job should be in (the brief offers a one-click move, which asks first). */
   toStage?: string;
+  /** For a "Fix in Homebase" item Keystone can fix itself ("adjuster": find them in the job's emails). */
+  fix?: "adjuster";
   /** For a reply: why it's on the list, in a sentence (who wrote, when, what they said). */
   why?: string;
 }
@@ -129,7 +131,7 @@ export function reminders(hub: Hub, extras: { needsUpload?: Set<number> } = {}):
       out.push({ ...base, kind: "stale", title: p.lastTouch ? `Last: ${p.lastTouch}` : "No activity on record", detail: j.stage, days: quiet });
     }
     if (extras.needsUpload?.has(j.jobNumber)) out.push({ ...base, kind: "upload", title: "Estimate files not in Homebase", detail: "", days: 0 });
-    for (const f of homebaseFixes(j)) out.push({ ...base, kind: "fix", title: f.title, detail: f.detail, days: f.days, ...(f.toStage ? { toStage: f.toStage } : {}) });
+    for (const f of homebaseFixes(j)) out.push({ ...base, kind: "fix", title: f.title, detail: f.detail, days: f.days, ...(f.toStage ? { toStage: f.toStage } : {}), ...(f.fix ? { fix: f.fix } : {}) });
   }
   // Signed and deposit paid: the hand-off to the project manager (drafted by contractSigned.ts) waits on Hunter.
   for (const h of handoffReview(hub)) {
@@ -148,13 +150,13 @@ export function reminders(hub: Hub, extras: { needsUpload?: Set<number> } = {}):
  * agreement): an insurance job with no adjuster email, a proposal that went out while the stage still says it hasn't,
  * a signed agreement on a job not yet marked won. Listed in the brief under "Fix in Homebase".
  */
-export function homebaseFixes(j: Job): { title: string; detail: string; days: number; toStage?: string }[] {
-  const out: { title: string; detail: string; days: number; toStage?: string }[] = [];
+export function homebaseFixes(j: Job): { title: string; detail: string; days: number; toStage?: string; fix?: "adjuster" }[] {
+  const out: { title: string; detail: string; days: number; toStage?: string; fix?: "adjuster" }[] = [];
   const claim = j.insurance === "claim" || !!j.claimNumber || !!j.carrier;
   const guess = j.pulse.adjusterGuess;
   if (claim && !DONE.has(j.stage) && j.stage !== "Job Won") {
-    if (!j.adjuster.email) out.push({ title: "Adjuster email missing", detail: `${j.carrier || "Insurance"}${j.claimNumber ? ` claim ${j.claimNumber}` : ""}: add the adjuster on the job's contacts`, days: days(j.stageSince) });
-    else if (guess && guess.email.toLowerCase() === j.adjuster.email.toLowerCase()) out.push({ title: "Adjuster isn't in Homebase", detail: `Keystone found ${guess.name || guess.email} <${guess.email}> in the emails (${guess.why}); add them to the job's contacts`, days: days(j.stageSince) });
+    if (!j.adjuster.email) out.push({ title: "Adjuster email missing", detail: `${j.carrier || "Insurance"}${j.claimNumber ? ` claim ${j.claimNumber}` : ""}: add the adjuster on the job's contacts`, days: days(j.stageSince), fix: "adjuster" });
+    else if (guess && guess.email.toLowerCase() === j.adjuster.email.toLowerCase()) out.push({ title: "Adjuster isn't in Homebase", detail: `Keystone found ${guess.name || guess.email} <${guess.email}> in the emails (${guess.why}); add them to the job's contacts`, days: days(j.stageSince), fix: "adjuster" });
   }
   if (j.calendar?.walkedAt && ["Qualify", "Lead", "FDA", "Scope Walk"].includes(j.stage)) {
     const day = new Date(j.calendar.walkedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Denver" });
@@ -366,6 +368,8 @@ export async function pulse(hub: Hub, j: Job): Promise<Job["pulse"]> {
   return { lastTouchAt: touches[0]?.at ?? "", lastTouch: touches[0]?.what ?? "", waiting, proposalAmount: detail?.proposalAmount ?? null, checkedAt: new Date().toISOString(), gmailCheckedAt, adjusterTouchAt: adjNow.at ?? "", adjusterTouch: adjNow.what ?? "", adjusterGuess };
 }
 
+/** Insurers' and independent adjusting firms' mail domains (an adjuster writing from one of these is evidence enough). */
+const INSURER = /(statefarm|allstate|usaa|farmers|libertymutual|safeco|travelers|amfam|americanfamily|nationwide|progressive|chubb|thehartford|hartford|cinfin|auto-owners|autoowners|erie|homesite|assurant|metlife|kemper|mercury|amica|countryfinancial|shelter|westfield|acuity|grange|pemco|encompass|plymouthrock|hanover|selective|qbe|aig|zurich|crawco|crawford|sedgwick|seibels|eberl|pilotcat|alacrity|cunningham|lindsey|ncaclaims|claimsolutions|claims|adjust|insurance|ins\.)/i;
 const PERSONAL = /@(gmail|yahoo|hotmail|outlook|icloud|me|aol|comcast|msn|live|att|protonmail|mac)\./i;
 /**
  * The job's adjuster, worked out from the people on its emails: someone outside Forefront who isn't the customer,
@@ -386,6 +390,7 @@ export function guessAdjuster(j: Job, people: { addr: string; name: string; text
     x.s += 1;
     if (claim && norm(p.text).includes(claim)) { x.s += 3; x.why.add("writes about the claim number"); }
     if (carrier.length >= 4 && email.split("@")[1].replace(/\W/g, "").includes(carrier.slice(0, 8))) { x.s += 3; x.why.add(`${j.carrier} address`); }
+    else if (INSURER.test(email.split("@")[1])) { x.s += 3; x.why.add("an insurance or adjusting company's address"); }
     if (/\b(adjust|claim|estimate|supplement|xactimate|scope)/i.test(p.text)) x.s += 1;
     if (PERSONAL.test(email)) x.s -= 3; // homeowners and family write from personal addresses
     score.set(email, x);

@@ -1383,7 +1383,7 @@ const ACTIONS = {
   followup: (r) => `<button class="btn small" data-do="claude" data-p="Draft a short follow-up email for job #${r.jobNumber}'s proposal in my voice (Gmail draft only), to whoever is waiting on it.">Draft follow-up</button>`,
   draft: () => `<a class="btn small" href="https://mail.google.com/mail/u/0/#drafts" target="_blank" rel="noopener">Open Gmail drafts</a>`,
   upload: (r) => `<button class="btn small primary" data-do="upload" data-n="${r.jobNumber}">Upload</button>`,
-  fix: (r) => r.toStage ? `<button class="btn small primary" data-do="tostage" data-n="${r.jobNumber}" data-stage="${esc(r.toStage)}">Move to ${esc(r.toStage)}</button>` : `<button class="btn small" data-do="open" data-n="${r.jobNumber}">Open job</button>`,
+  fix: (r) => r.toStage ? `<button class="btn small primary" data-do="tostage" data-n="${r.jobNumber}" data-stage="${esc(r.toStage)}" title="Moves the job to ${esc(r.toStage)} in Homebase (asks first)">Fix it</button>` : r.fix === "adjuster" ? `<button class="btn small primary" data-do="fixadjuster" data-n="${r.jobNumber}" title="Finds the adjuster in this job's emails and adds them in Homebase (asks first)">Fix it</button>` : `<button class="btn small" data-do="open" data-n="${r.jobNumber}">Open job</button>`,
   stale: (r) => `<button class="btn small" data-do="claude" data-p="Job #${r.jobNumber} hasn't been touched in a week. Look at where it stands and tell me the next step; draft any email that's needed (draft only).">What's next?</button>`,
 };
 function remRow(r) {
@@ -1503,6 +1503,7 @@ document.addEventListener("click", async (e) => {
     if (b.dataset.do === "logsent") await api(`/api/jobs/${n}/sync`, { method: "POST" });
     if (b.dataset.do === "upload") await api(`/api/jobs/${n}/files-upload`, { method: "POST", body: {} });
     if (b.dataset.do === "tostage") await api(`/api/jobs/${n}/stage`, { method: "POST", body: { stage: b.dataset.stage } });
+    if (b.dataset.do === "fixadjuster") await api(`/api/jobs/${n}/fix-adjuster`, { method: "POST", body: {} });
     if (b.dataset.do === "dismiss") {
       const row = b.closest(".rem"), key = b.dataset.key;
       await api("/api/dismiss", { method: "POST", body: { key } });

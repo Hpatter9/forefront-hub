@@ -46,7 +46,7 @@ describe("working out the adjuster from the job's emails", () => {
       { addr: "Designer <alyssa@studio.example>", name: "", text: "more tile", at: "" },
       { addr: "Reseigh, Anngelica <areseigh@aoins.com>", name: "", text: "Claim 3000123456 2026 estimate review", at: "" },
     ];
-    expect(guessAdjuster(j, people, "hunter@forefrontteam.com")).toMatchObject({ email: "areseigh@aoins.com", why: "writes about the claim number" });
+    expect(guessAdjuster(j, people, "hunter@forefrontteam.com")).toMatchObject({ email: "areseigh@aoins.com", why: expect.stringContaining("writes about the claim number") });
     expect(guessAdjuster(j, people.slice(0, 4), "hunter@forefrontteam.com")).toBeNull();
   });
 });

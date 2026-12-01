@@ -180,8 +180,11 @@
   job, places, travel, inbox matching) leaves retired ones out. The folder stays; `jobs.list()` still has them.
 - "Fix in Homebase" (`homebaseFixes` in `src/workflows/reminders.ts`, reminder kind `fix`): an insurance job with no
   adjuster email (or one only Keystone found in the emails), a proposal sent while the stage is still pre-proposal,
-  a signed agreement on a job not yet Job Won. Wrong-stage items carry `toStage` and the brief offers "Move to ..."
-  (the stage route, which asks first).
+  a signed agreement on a job not yet Job Won. Every item has a "Fix it" button: wrong-stage items carry `toStage` (the
+  stage route, which asks first); adjuster items carry `fix: "adjuster"` (POST /api/jobs/:n/fix-adjuster,
+  `src/workflows/adjusterFix.ts`: the job's threads plus emails naming the claim number, `guessAdjuster` (claim number,
+  carrier domain, or an insurer / adjusting-firm domain, `INSURER`), phone from their own signature
+  (`signaturePhone`), then `setAdjuster`'s Yes/No card). Not found: a notice says so and ✕ removes the item.
 - Pop-ups (question cards, the notice at the bottom left, game toasts) name the job, not its number: `jobNames` in
   `src/server/ui.html` turns "#3212 Gorrell" and a bare "#3212" into "Gorrell" (the number stays only when two jobs
   share a name or Keystone doesn't know the job). Write messages with `#<number>` as before; the page swaps it.

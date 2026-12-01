@@ -93,9 +93,9 @@ export async function editFields(hub: Hub, jobNumber: number, changes: Record<st
 }
 
 /** Adds (or adopts, by exact name) a person in Homebase and puts them on the job as adjuster 1 or 2. */
-export async function setAdjuster(hub: Hub, jobNumber: number, slot: 1 | 2, a: { first: string; last: string; email?: string; phone?: string }) {
+export async function setAdjuster(hub: Hub, jobNumber: number, slot: 1 | 2, a: { first: string; last: string; email?: string; phone?: string }, note?: string) {
   if (!hub.homebase.createContact || !hub.homebase.updateFields) throw new Error("This Homebase connection can't add contacts.");
-  const details = [`${a.first} ${a.last}`, a.email ?? "", a.phone ?? ""].filter(Boolean);
+  const details = [`${a.first} ${a.last}`, a.email ?? "", a.phone ?? "", note ?? "", "Wrong person? Say No and add them in Homebase yourself."].filter(Boolean);
   if (!(await hub.approver.confirm(`Make this person adjuster ${slot} on Homebase #${jobNumber}?`, details))) return null;
   const c = await hub.homebase.createContact(jobNumber, { ...a, title: "Adjuster" });
   if (c.adopted && c.ignored) hub.say(`Homebase already had ${a.first} ${a.last}; it kept their saved details (${Object.keys(c.ignored).join(", ")} differ). Edit the person in Homebase if those changed.`);

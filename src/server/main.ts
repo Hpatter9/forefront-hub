@@ -653,6 +653,8 @@ const server = http.createServer(async (req, res) => {
           return send(res, 202, task(`Save fields on #${n}`, n, () => editFields(hub, n, b.changes ?? {}, b.labels ?? {}), "job"));
         case "adjuster":
           return send(res, 202, task(`Set adjuster on #${n}`, n, () => setAdjuster(hub, n, b.slot === 2 ? 2 : 1, { first: b.first ?? "", last: b.last ?? "", email: b.email || undefined, phone: b.phone || undefined }), "job"));
+        case "fix-adjuster":
+          return send(res, 202, task(`Find the adjuster for #${n}`, n, async () => (await import("../workflows/adjusterFix.js")).fixAdjuster(hub, n), "job"));
         case "contact":
           return send(res, 202, task(`Update ${b.name ?? "contact"}`, n, () => editContact(hub, n, b.contactId, b.name ?? "contact", { first: b.first || undefined, last: b.last || undefined, email: b.email || undefined, phone: b.phone || undefined }), "job"));
         case "note":
