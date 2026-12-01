@@ -32,6 +32,10 @@
   volume, editable ceiling height via `RoomScan.setCeiling`, notes), the room's 3D model (USDZ from
   `CapturedRoom.export`, QuickLook with AR), and `FloorPlan` drawn like a sketch (1 ft grid, door swings, windows,
   fixtures to size). Send uploads json + png + each room's usdz; the laptop files all three into <job>/sketch.
+  While scanning (`Capture.swift`), the controller is also the RoomCaptureSession delegate: a live card (timer, walls /
+  doors / windows / fixtures found with a haptic tap on each new one, floor SF and ceiling as they fill in via
+  `Measure.room` on each update), coaching from the session's instructions, a `MiniPlanView` drawing itself, and a
+  summary with "Use this room" / "Throw away" once Apple has processed the room.
 - `phone/` is the Android app (a WebView shell in Java plus `assets/index.html` and `assets/app.js`; no Gradle, built
   by `phone/build.sh` with Google's build-tools). It works without the laptop: it calls Homebase, Google and Gemini
   itself with keys handed over once by `Connect phone` (`src/workflows/phone.ts`). Same rules as here: writes ask
