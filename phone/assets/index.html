@@ -440,12 +440,12 @@ async function openJob(n) {
   try { j = await K.getJob(n); } catch (e) { el.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; return; }
   jobOpen = j;
   const days = j.stageSince ? Math.max(0, Math.floor((Date.now() - Date.parse(j.stageSince)) / 864e5)) : null;
-  const first = j.contacts.find((c) => c.phone) || null;
+  const first = j.contacts.find((c) => c.phone) || j.contacts.find((c) => c.email) || null;
   const person = (c) => `<div><b>${esc(c.name)}</b>${c.roles ? ` <span class="muted small">· ${esc(c.roles)}</span>` : ""}${c.company ? `<div class="muted small">${esc(c.company)}</div>` : ""}<div class="acts">${c.phone ? `<a href="tel:${tel(c.phone)}">Call</a><a href="sms:${tel(c.phone)}">Text</a>` : ""}${c.email ? `<a href="mailto:${esc(c.email)}">Email</a>` : ""}</div></div>`;
   const facts = [["Carrier", j.carrier], ["Claim", j.claimNumber], ["Proposal", usd(j.proposalAmount)], ["Contract", usd(j.contractAmount)], ["Estimator", j.people?.estimator], ["Project manager", j.people?.projectManager]].filter(([, v]) => v);
   el.innerHTML = `<div style="flex:none"><h1 style="font-size:30px">#${j.jobNumber} ${esc(j.name)}</h1><p class="muted" style="margin:4px 0 0">${esc(j.stage)}${days != null ? ` · ${days} day${days === 1 ? "" : "s"}` : ""}</p>${j.address ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(j.address)}" style="display:inline-flex;align-items:center;min-height:44px">${esc(j.address)}</a>` : ""}</div>
     <div class="grid4">
-      ${first ? `<a class="big yes" href="tel:${tel(first.phone)}">Call ${esc(first.name.split(" ")[0])}<small>${esc(first.roles === "Primary" ? "main contact" : first.roles || "")}</small></a>` : `<button class="big" type="button" disabled style="opacity:.5">No phone number</button>`}
+      ${first ? `<button class="big yes" type="button" data-act="contact">Call · Text · Email<small>${esc(j.contacts.filter((c) => c.phone || c.email).length > 1 ? `${j.contacts.filter((c) => c.phone || c.email).length} people on this job` : first.name.split(" ")[0])}</small></button>` : `<button class="big" type="button" disabled style="opacity:.5">No phone or email</button>`}
       <button class="big" type="button" data-act="note">Add a note</button>
       <button class="big" type="button" data-act="sched">Schedule</button>
       <button class="big" type="button" data-act="stage">Change stage</button>
@@ -467,7 +467,22 @@ $("#job").addEventListener("click", (e) => {
   if (a === "stage") pickStage(j);
   if (a === "photos") addPhotos(j);
   if (a === "measure") measure(j);
+  if (a === "contact") contactMenu(j);
 });
+/** Call, text or email someone on the job: pick the person (when there's more than one), then how. */
+function contactMenu(j) {
+  const people = j.contacts.filter((c) => c.phone || c.email);
+  const role = (c) => (c.roles === "Primary" ? "main contact" : c.roles || c.company || "");
+  const ways = (c) => {
+    const first = c.name.split(" ")[0];
+    sheet(c.name, [role(c), c.phone, c.email].filter(Boolean).join(" · "), [
+      ...(c.phone ? [[`Call ${first}`, () => Native.open(`tel:${tel(c.phone)}`)], [`Text ${first}`, () => Native.open(`sms:${tel(c.phone)}`)]] : []),
+      ...(c.email ? [[`Email ${first}`, () => Native.open(`mailto:${c.email}`)], [`Have Keystone draft an email`, () => { startTalk({ label: `Email ${first} about #${j.jobNumber} ${j.name}`, prefix: `Draft an email to ${c.name} (${c.email}) about job ${j.jobNumber} (${j.name}). What I want to say: ` }, true); show("talk"); }]] : []),
+    ]);
+  };
+  if (people.length === 1) return ways(people[0]);
+  sheet("Who?", `#${j.jobNumber} ${j.name}`, people.map((c) => [`${c.name}${role(c) ? ` · ${role(c)}` : ""}`, () => ways(c)]));
+}
 /** iPhone only: measure the job's rooms with the LiDAR scanner. The scanner keeps the rooms on the phone until
  *  they're sent to the job's Documents in Homebase (Keystone on the laptop puts them in the job for the estimate). */
 // iPhone: scan a house before its job is in Homebase; the scanner keeps it until it's put on a job.
