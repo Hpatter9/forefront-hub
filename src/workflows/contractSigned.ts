@@ -207,7 +207,7 @@ export async function checkContractsSigned(hub: Hub): Promise<HandoffResult[]> {
       const sig = state.signed[String(j.jobNumber)];
       const name = sig?.name || j.customer.attention || j.customer.name || "";
       const first = name.trim().split(/\s+/)[0] ?? "";
-      await createGeneratedDraft(hub, {
+      const ref = await createGeneratedDraft(hub, {
         to: [name ? `${name} <${line.to}>` : line.to],
         cc: [`${pm.name} <${pm.email}>`],
         bcc: [`office+${j.jobNumber}@forefrontteam.com`],
@@ -216,7 +216,7 @@ export async function checkContractsSigned(hub: Hub): Promise<HandoffResult[]> {
         attachments: [],
       }, { jobNumber: j.jobNumber, source: "Signed and deposit paid" });
       state.drafted[String(j.jobNumber)] = new Date().toISOString();
-      state.handoffs[line.to] = { state: "draft", at: new Date().toISOString(), threadId: "" };
+      state.handoffs[line.to] = { state: "draft", at: new Date().toISOString(), threadId: ref.threadId ?? "" };
       hub.jobs.log(j.jobNumber, `Draft (handoff) "${HANDOFF_SUBJECT}" to ${line.to}: ${line.why}`);
       out.push({ jobNumber: j.jobNumber, result: "drafted", to: line.to, name });
     }

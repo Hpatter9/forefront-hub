@@ -233,6 +233,17 @@
   lacks it, and saves every note and call it makes as a new file in <job>/phone/ (`phoneSave`), never editing.
   Needs the Keystone folder shared with Keystone's Google account (it is) and the token's drive scope; without
   them the phone quietly uses Homebase. Homebase stays the official record.
+- Dashboard clean-up: "Needs you" is `dashboardItems` (the brief's own filter, minus "stale", "log" and "upload") minus
+  what Hunter took off with ✕ (`src/workflows/dismissed.ts`, key kind:job:title, also left out of the brief; a new
+  title is a new item), five rows a group with "Show more". Rows carry a doing button (Reply, Book the walk opens a
+  prefilled calendar event, Start estimate, Review & send opens a draft in the compose window via `reviewDraft`, Move
+  to ...). The calendar (`src/workflows/calendarJobs.ts`, after each sync) matches Hunter's events to jobs (#number,
+  street, name): a past walk sets `calendar.walkedAt` (logged once; no more "set up the walk"; "Fix in Homebase:
+  walked, stage still Lead → Estimating"), any past event counts as contact, a booked one is `calendar.nextAt`.
+  `src/workflows/replyCheck.ts` drops waiting emails that need no answer (thanks/OK, automatic and automated mail by
+  rule, the rest by the free AI once per email, kept in `job.replyCheck`). Tasks show overdue, today and this week;
+  later and undated fold away; tasks the task check flagged are left out. The Hand-offs card's rows have Review & send
+  / Draft it now.
 - Waiting on insurance (`waitingOnInsurance` in `src/workflows/reminders.ts`, dashboard card 03): every claim job whose
   estimate is with the adjuster (`adjusterReview`), quietest first, with the adjuster's phone/email. Nothing is drafted
   (the automatic adjuster check-in emails stay off). The job cards carry `insurance.waitDays` for the phone.

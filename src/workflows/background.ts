@@ -66,6 +66,9 @@ export async function syncAll(hub: Hub, opts: { mine?: boolean; concurrency?: nu
     }
   };
   await Promise.all(Array.from({ length: opts.concurrency ?? 3 }, worker));
+  // The calendar (walks done or booked) and whether each waiting email really needs an answer.
+  try { await (await import("./calendarJobs.js")).readCalendar(hub); } catch (e) { out.errors.push({ jobNumber: 0, error: `Calendar: ${(e as Error).message}` }); }
+  try { await (await import("./replyCheck.js")).checkReplies(hub); } catch (e) { out.errors.push({ jobNumber: 0, error: `Reply check: ${(e as Error).message}` }); }
   // Job cards for the phone and Claude (Drive is the shared place), and anything the phone saved into the folders.
   try {
     const { readPhoneInbox, writeJobCards } = await import("./jobCards.js");

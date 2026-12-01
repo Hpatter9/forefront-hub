@@ -77,6 +77,10 @@ export const JobSchema = z.object({
   team: z.object({ estimator: z.string().default(""), projectManager: z.string().default(""), owner: z.string().default("") }).default({ estimator: "", projectManager: "", owner: "" }),
   money: z.object({ proposal: z.number().nullable().default(null), proposalAt: z.string().default(""), contract: z.number().nullable().default(null) }).default({ proposal: null, proposalAt: "", contract: null }),
   people: z.array(z.object({ name: z.string(), role: z.string().default(""), phone: z.string().default(""), email: z.string().default(""), company: z.string().default("") })).default([]),
+  /** What Hunter's calendar says about the job (calendarJobs.ts): walked, last visit, next event booked. */
+  calendar: z.object({ walkedAt: z.string().default(""), lastVisitAt: z.string().default(""), nextAt: z.string().default(""), nextTitle: z.string().default(""), checkedAt: z.string().default("") }).default({ walkedAt: "", lastVisitAt: "", nextAt: "", nextTitle: "", checkedAt: "" }),
+  /** Whether the email waiting on Hunter actually needs an answer (a "thanks!" or a notice doesn't), for `key`. */
+  replyCheck: z.object({ key: z.string().default(""), needsReply: z.boolean().default(true), why: z.string().default("") }).default({ key: "", needsReply: true, why: "" }),
   /** Agreement signed and deposit paid, as the Homebase job read shows them (with the fields they came from). */
   contract: z.object({ signedAt: z.string().default(""), depositPaid: z.boolean().default(false), depositPaidAt: z.string().default(""), fields: z.array(z.string()).default([]) }).default({ signedAt: "", depositPaid: false, depositPaidAt: "", fields: [] }),
   /** Last background sync with Homebase, and the last CompanyCam/DocuSketch look-up (those run at most daily). */

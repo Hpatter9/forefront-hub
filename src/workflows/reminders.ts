@@ -40,7 +40,8 @@ const when = (iso: string) => new Date(iso).toLocaleString("en-US", { weekday: "
 export function waitingOn(j: Job): { email: NonNullable<Job["pulse"]["waiting"]> | null; text: NonNullable<Job["texts"]["waiting"]> | null } {
   const p = j.pulse, tx = j.texts, cleared = j.waitingCleared?.at || "";
   // An email waits on a reply unless you texted them after it; a text waits unless you emailed, called or noted after it.
-  const email = p.waiting && !(tx?.lastFromMeAt && tx.lastFromMeAt > p.waiting.at) && !(cleared && cleared >= p.waiting.at) ? p.waiting : null;
+  const noAnswerNeeded = !!p.waiting && j.replyCheck?.key === `${p.waiting.at}|${p.waiting.subject}` && j.replyCheck.needsReply === false;
+  const email = p.waiting && !noAnswerNeeded && !(tx?.lastFromMeAt && tx.lastFromMeAt > p.waiting.at) && !(cleared && cleared >= p.waiting.at) ? p.waiting : null;
   const text = tx?.waiting && days(tx.waiting.at) <= REPLY_DAYS && !(p.lastTouchAt && p.lastTouchAt > tx.waiting.at && !/^email from|^email:/.test(p.lastTouch)) && !(cleared && cleared >= tx.waiting.at) ? tx.waiting : null;
   return { email, text };
 }
@@ -108,10 +109,15 @@ export function reminders(hub: Hub, extras: { needsUpload?: Set<number> } = {}):
     // The clock for "quiet" starts at the last touch, else when the job entered its stage.
     // A follow-up you ticked off in the brief counts as contact too.
     // ...and so does a text either way.
-    const touchedAt = [p.lastTouchAt, j.followups?.doneAt, tx?.lastAt].filter(Boolean).sort().at(-1) ?? "";
+    // ...and so does a visit on his calendar.
+    const touchedAt = [p.lastTouchAt, j.followups?.doneAt, tx?.lastAt, j.calendar?.lastVisitAt].filter(Boolean).sort().at(-1) ?? "";
     const quiet = days(touchedAt || j.stageSince);
     const needsEstimate = PRE_ESTIMATE.has(j.stage) && !p.proposalAmount && !hasEstimate(hub, j);
-    if (needsEstimate && (j.stage === "Lead" || j.stage === "Qualify")) out.push({ ...base, kind: "walk", title: `${j.stage}: set up the scope walk`, detail: j.address, days: days(j.stageSince) });
+    const booked = !!j.calendar?.nextAt && Date.parse(j.calendar.nextAt) > Date.now();
+    const walked = !!j.calendar?.walkedAt;
+    if (needsEstimate && (j.stage === "Lead" || j.stage === "Qualify") && (walked || booked)) { /* walked or booked: nothing to set up */ }
+    else if (needsEstimate && ["FDA", "Scope Walk"].includes(j.stage) && booked && !walked) { /* the walk is booked: the estimate comes after it */ }
+    else if (needsEstimate && (j.stage === "Lead" || j.stage === "Qualify")) out.push({ ...base, kind: "walk", title: `${j.stage}: set up the scope walk`, detail: j.address, days: days(j.stageSince) });
     else if (needsEstimate) out.push({ ...base, kind: "estimate", title: `${j.stage}: ${stepFor(j.stage).toLowerCase()}`, detail: j.address, days: days(j.stageSince) });
     // The adjuster check-in: a claim whose estimate is with the adjuster, and a week since you were last in touch.
     const adj = adjusterReview(j);
@@ -150,6 +156,10 @@ export function homebaseFixes(j: Job): { title: string; detail: string; days: nu
     if (!j.adjuster.email) out.push({ title: "Adjuster email missing", detail: `${j.carrier || "Insurance"}${j.claimNumber ? ` claim ${j.claimNumber}` : ""}: add the adjuster on the job's contacts`, days: days(j.stageSince) });
     else if (guess && guess.email.toLowerCase() === j.adjuster.email.toLowerCase()) out.push({ title: "Adjuster isn't in Homebase", detail: `Keystone found ${guess.name || guess.email} <${guess.email}> in the emails (${guess.why}); add them to the job's contacts`, days: days(j.stageSince) });
   }
+  if (j.calendar?.walkedAt && ["Qualify", "Lead", "FDA", "Scope Walk"].includes(j.stage)) {
+    const day = new Date(j.calendar.walkedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Denver" });
+    out.push({ title: `Walked ${day}, stage still ${j.stage}`, detail: "the walk is on your calendar: move it to Estimating", days: days(j.calendar.walkedAt), toStage: "Estimating" });
+  }
   const sentAt = j.sendoff.sentAt || j.sendoff.drafts.find((d) => d.sentAt)?.sentAt || "";
   if (PRE_ESTIMATE.has(j.stage) && (sentAt || j.estimate.status === "sent" || j.pulse.proposalAmount)) {
     out.push({ title: `Stage says ${j.stage}, but the proposal went out`, detail: sentAt ? `sent ${sentAt.slice(0, 10)}: move it to Proposal Submitted` : "Homebase has a proposal amount: move it to Proposal Submitted", days: days(sentAt || j.stageSince), toStage: "Proposal Submitted" });
@@ -183,6 +193,15 @@ export const BRIEF_MAX_DAYS: Record<ReminderKind, number> = { reply: REPLY_DAYS,
  * are in someone else's stage (production, billing), and anything old enough that it's no longer today's work
  * (it still shows on the dashboard). Returns what was left out, so the brief can say so.
  */
+/**
+ * The dashboard's "Needs you": the brief's own filter (his stages, recent enough), without the things that aren't
+ * his to act on there: "not touched this week" (information, not a task) and the Homebase steps that already come as
+ * Yes/No cards (log the send-off, upload the files).
+ */
+export function dashboardItems(list: Reminder[], o: { coveringPm?: boolean } = {}): Reminder[] {
+  return briefItems(list, o).items.filter((r) => !["stale", "log", "upload"].includes(r.kind));
+}
+
 export function briefItems(list: Reminder[], o: { coveringPm?: boolean } = {}): { items: Reminder[]; left: Reminder[] } {
   const items: Reminder[] = [];
   const left: Reminder[] = [];

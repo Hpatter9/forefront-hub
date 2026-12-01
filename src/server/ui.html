@@ -628,6 +628,7 @@
   .mention.me { background: color-mix(in srgb, var(--link) 22%, transparent); border-radius: 4px; padding: 0 3px; }
   .nreply { margin-left: 44px; }
   .linkbtn { background: none; border: 0; color: var(--link); cursor: pointer; padding: 0; font: inherit; font-size: 13px; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); } .btn.ghost:hover { color: var(--ink); }
   .nrbox { display: grid; gap: 6px; }
   .mpop { position: absolute; z-index: 20; left: 8px; top: 100%; margin-top: 2px; min-width: 240px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px #0006; padding: 4px; display: grid; }
   .mpop button { display: flex; gap: 8px; align-items: center; background: none; border: 0; color: var(--ink); padding: 6px 8px; border-radius: 6px; cursor: pointer; font: inherit; text-align: left; }
@@ -1375,7 +1376,8 @@ $("#syncnow").addEventListener("click", async () => { try { await api("/api/sync
 const ACTIONS = {
   reply: (r) => `${r.threadId ? `<button class="btn small primary" data-do="thread" data-thread="${esc(r.threadId)}">Reply</button>` : ""}<button class="btn small" data-do="claude" data-p="Read the latest email on job #${r.jobNumber} and draft my reply in Gmail (draft only).">Draft reply with ${AI()}</button><button class="btn small" data-do="handled" data-n="${r.jobNumber}" title="You dealt with it (called, texted, talked in person). Takes it off your list.">Handled</button><button class="btn small" data-do="notmine" data-n="${r.jobNumber}" title="It isn't yours to answer. Takes it off your list.">Not for me</button>`,
   log: (r) => `<button class="btn small primary" data-do="logsent" data-n="${r.jobNumber}">Log in Homebase</button>`,
-  walk: (r) => `<button class="btn small" data-do="open" data-n="${r.jobNumber}">Open job to schedule the walk</button>`,
+  walk: (r) => `<button class="btn small primary" data-do="bookwalk" data-n="${r.jobNumber}" data-name="${esc(r.name)}" data-addr="${esc(r.detail || "")}">Book the walk</button>`,
+  handoff: (r) => r.threadId ? `<button class="btn small primary" data-do="reviewdraft" data-thread="${esc(r.threadId)}" data-n="${r.jobNumber}">Review &amp; send</button>` : `<button class="btn small primary" data-do="handoffcheck">Draft it now</button>`,
   estimate: (r) => `<button class="btn small" data-do="claude" data-p="Start the estimate for job #${r.jobNumber}: check what's in the job folder (DocuSketch files, photos, walk notes, emails and texts) and tell me what's missing before you price it.">Start estimate with Claude</button>`,
   adjuster: (r) => `<button class="btn small primary" data-do="claude" data-p="Draft a short check-in email to the adjuster on job #${r.jobNumber}, in my voice, asking where they are on their review of our estimate and whether they need anything else from us (photos, measurements, a call). Reply in the existing thread with them if there is one. Gmail draft only.">Draft check-in with ${AI()}</button>`,
   followup: (r) => `<button class="btn small" data-do="claude" data-p="Draft a short follow-up email for job #${r.jobNumber}'s proposal in my voice (Gmail draft only), to whoever is waiting on it.">Draft follow-up</button>`,
@@ -1385,7 +1387,27 @@ const ACTIONS = {
   stale: (r) => `<button class="btn small" data-do="claude" data-p="Job #${r.jobNumber} hasn't been touched in a week. Look at where it stands and tell me the next step; draft any email that's needed (draft only).">What's next?</button>`,
 };
 function remRow(r) {
-  return `<div class="rem"><div class="l"><div class="ttl"><a href="#" data-do="open" data-n="${r.jobNumber}">${esc(jobLabel(r.jobNumber, r.name))}</a> · ${esc(r.title)}</div><div class="small muted">${esc(r.detail)}${r.detail ? " · " : ""}<span class="stage">${esc(r.stage)}</span>${r.days && r.days < 999 ? ` · ${r.days} day${r.days === 1 ? "" : "s"}` : ""}</div>${r.why ? `<div class="small" style="margin-top:4px"><b>Why:</b> ${esc(r.why)}</div>` : ""}</div><div class="r">${ACTIONS[r.kind]?.(r) ?? ""}</div></div>`;
+  return `<div class="rem"><div class="l"><div class="ttl"><a href="#" data-do="open" data-n="${r.jobNumber}">${esc(jobLabel(r.jobNumber, r.name))}</a> · ${esc(r.title)}</div><div class="small muted">${esc(r.detail)}${r.detail ? " · " : ""}<span class="stage">${esc(r.stage)}</span>${r.days && r.days < 999 ? ` · ${r.days} day${r.days === 1 ? "" : "s"}` : ""}</div>${r.why ? `<div class="small" style="margin-top:4px"><b>Why:</b> ${esc(r.why)}</div>` : ""}</div><div class="r">${ACTIONS[r.kind]?.(r) ?? ""}${r.key ? `<button class="btn small ghost" data-do="dismiss" data-key="${esc(r.key)}" title="Done, or not for me: take it off the dashboard and the brief (it comes back only if something new happens)">✕</button>` : ""}</div></div>`;
+}
+/** At most five rows a group; the rest behind "Show more". */
+const SHOW = 5;
+function groupRows(list) {
+  if (list.length <= SHOW) return list.map(remRow).join("");
+  return list.slice(0, SHOW).map(remRow).join("") + `<div class="more-rows" hidden>${list.slice(SHOW).map(remRow).join("")}</div><button class="linkbtn small" data-do="morerows">Show ${list.length - SHOW} more</button>`;
+}
+/** Opens a draft (a hand-off, a reply...) in the compose window: change it, Send (asks first) or delete it. */
+async function reviewDraft(threadId, jobN) {
+  let t;
+  try { t = await api(`/api/mail/threads/${threadId}`); } catch (e) { return snack(e.message); }
+  const i = t.messages.map((m, k) => (isDraftMsg(m) ? k : -1)).filter((k) => k >= 0).at(-1);
+  if (i === undefined) { snack("That email has already been sent."); if (!mailLoaded) await loadMail(); showTab("mail"); openThread(threadId); return; }
+  openCompose(draftOpts(t, i, jobN || t.jobs?.[0]?.jobNumber));
+}
+/** A new calendar event for the job's walk: its address, its name, next weekday at 9. */
+function bookWalk(n, name = "", address = "") {
+  const j = jobs.find((x) => x.jobNumber === n) || { name, address };
+  const s = new Date(); s.setDate(s.getDate() + (s.getDay() === 5 ? 3 : s.getDay() === 6 ? 2 : 1)); s.setHours(9, 0, 0, 0);
+  openEvent({ title: `Scope walk #${n} ${j ? jobLabel(n, j.name) : ""}`.trim(), location: j?.address || "", job: n, start: s.toISOString(), end: new Date(s.getTime() + 3600e3).toISOString() });
 }
 let dashFilter = null;
 async function loadToday() {
@@ -1415,7 +1437,6 @@ async function loadToday() {
       ${tile("adjuster", t.adjuster, "adjusters to check in with", true)}
       ${tile("followup", t.followup, "proposals to follow up")}
       ${tile("proposals", usd(t.proposalsAmount).replace(/\.\d\d$/, ""), `${t.proposalsOut} proposals out`)}
-      ${tile("stale", t.stale, "not touched this week")}
       ${tile("", t.open, "open jobs")}
     </div>
     <div class="cols">
@@ -1425,7 +1446,7 @@ async function loadToday() {
           ${d.walks.map((w) => `<div class="rem"><div class="l"><div class="ttl">${esc(w.name)} <span class="muted small">${fmtDate(w.recordedAt)}</span></div><div class="small muted">${w.status === "error" ? `<span style="color:var(--bad)">${esc(w.error || "Couldn't process it")}</span>` : esc((w.summary || "").slice(0, 220))}</div></div><div class="r">${w.status === "needs-job" ? `${(w.candidates || []).map((c) => `<button class="btn small primary" data-walk="${esc(w.id)}" data-walkjob="${c.jobNumber}">${esc(jobLabel(c.jobNumber, c.name))}</button>`).join("")}<input type="text" class="walkpick" data-walk="${esc(w.id)}" list="dl-jobs" placeholder="Job # or name…" style="width:150px"><button class="btn small" data-walk="${esc(w.id)}" data-walkgo="1">File</button>` : `<button class="btn small" data-walk="${esc(w.id)}" data-walkretry="1">Try again</button>`}<button class="btn small" data-walk="${esc(w.id)}" data-walkdrop="1" title="Leave this recording out">Dismiss</button></div></div>`).join("")}</div>` : ""}
         ${d.unfiled?.length && (!dashFilter || dashFilter === "reply") ? `<div class="group"><h3>Emails to file <span class="muted">${d.unfiled.length} · couldn't tell which job; pick one</span></h3>
           ${d.unfiled.map((u) => `<div class="rem"><div class="l"><div class="ttl">${esc(u.subject || "(no subject)")}</div><div class="small muted">from ${esc(u.from)} · ${fmtDate(u.at)}</div></div><div class="r">${u.candidates.map((c) => `<button class="btn small primary" data-do="fileto" data-thread="${esc(u.threadId)}" data-msg="${esc(u.messageId)}" data-n="${c.jobNumber}">${esc(jobLabel(c.jobNumber, c.name))}</button>`).join("")}<button class="btn small" data-do="thread" data-thread="${esc(u.threadId)}">Open</button><button class="btn small" data-do="notjob" data-msg="${esc(u.messageId)}">Not a job email</button></div></div>`).join("")}</div>` : ""}
-        ${groups.map((g) => `<div class="group"><h3>${esc(g.label)} <span class="muted">${by[g.kind].length} · ${esc(g.hint)}</span></h3>${by[g.kind].map(remRow).join("")}</div>`).join("") || `<div class="alldone">${d.lastSync || d.folders ? "Nothing is waiting on you." : "The first sync is still running. This fills in when it finishes (about a minute)."}</div>`}
+        ${groups.map((g) => `<div class="group"><h3>${esc(g.label)} <span class="muted">${by[g.kind].length} · ${esc(g.hint)}</span></h3>${groupRows(by[g.kind])}</div>`).join("") || `<div class="alldone">${d.lastSync || d.folders ? "Nothing is waiting on you." : "The first sync is still running. This fills in when it finishes (about a minute)."}</div>`}
         </div></div>
       <div class="side">
         ${tasksCard(d)}
@@ -1482,6 +1503,16 @@ document.addEventListener("click", async (e) => {
     if (b.dataset.do === "logsent") await api(`/api/jobs/${n}/sync`, { method: "POST" });
     if (b.dataset.do === "upload") await api(`/api/jobs/${n}/files-upload`, { method: "POST", body: {} });
     if (b.dataset.do === "tostage") await api(`/api/jobs/${n}/stage`, { method: "POST", body: { stage: b.dataset.stage } });
+    if (b.dataset.do === "dismiss") {
+      const row = b.closest(".rem"), key = b.dataset.key;
+      await api("/api/dismiss", { method: "POST", body: { key } });
+      row?.remove();
+      snack("Taken off the dashboard.", async () => { await api("/api/dismiss", { method: "POST", body: { key, undo: true } }); loadToday(); });
+      return;
+    }
+    if (b.dataset.do === "morerows") { b.previousElementSibling.hidden = false; b.remove(); return; }
+    if (b.dataset.do === "reviewdraft") { await reviewDraft(b.dataset.thread, n || undefined); return; }
+    if (b.dataset.do === "bookwalk") { if (!jobs.length) await loadJobs(); bookWalk(n, b.dataset.name || "", b.dataset.addr || ""); return; }
     if (b.dataset.do === "handoffcheck") { b.disabled = true; b.textContent = "Checking…"; await api("/api/handoffs/check", { method: "POST" }); loadToday(); return; }
     if (b.dataset.do === "cover") { await api("/api/covering", { method: "POST", body: { on: b.dataset.on === "1" } }); loadToday(); return; }
     if (b.dataset.do === "checktasks") { await api("/api/tasks/check", { method: "POST" }); snack("Checking your tasks against your jobs… a card comes up if anything should change."); }
@@ -2006,7 +2037,7 @@ function handoffCard(list) {
   if (!list) return "";
   const tag = { ready: ["Ready: send it", "bad"], drafted: ["Draft waiting", "warn"], "waiting-deposit": ["Waiting on deposit", ""], "waiting-signature": ["Not signed yet", ""], sent: ["Sent ✓", "ok"] };
   const need = list.filter((x) => x.status === "ready" || x.status === "drafted").length;
-  const rows = list.map((x) => `<tr><td><a href="#" data-do="open" data-n="${x.jobNumber}">${esc(jobLabel(x.jobNumber, x.name))}</a> <span class="small muted">${esc(x.stage)}</span><div class="small muted">${esc(x.why)}${x.pm ? ` · PM ${esc(x.pm)}` : ""}</div></td><td class="num"><span class="tag ${tag[x.status][1]}">${tag[x.status][0]}</span>${x.threadId && x.status !== "waiting-signature" ? `<div><a href="#" class="small" data-do="thread" data-thread="${esc(x.threadId)}">open</a></div>` : ""}</td></tr>`).join("");
+  const rows = list.map((x) => `<tr><td><a href="#" data-do="open" data-n="${x.jobNumber}">${esc(jobLabel(x.jobNumber, x.name))}</a> <span class="small muted">${esc(x.stage)}</span><div class="small muted">${esc(x.why)}${x.pm ? ` · PM ${esc(x.pm)}` : ""}</div></td><td class="num"><span class="tag ${tag[x.status][1]}">${tag[x.status][0]}</span>${x.status === "drafted" && x.threadId ? `<div style="margin-top:4px"><button class="btn small primary" data-do="reviewdraft" data-thread="${esc(x.threadId)}" data-n="${x.jobNumber}">Review &amp; send</button></div>` : x.status === "ready" ? `<div style="margin-top:4px"><button class="btn small primary" data-do="handoffcheck">Draft it now</button></div>` : x.status === "sent" && x.threadId ? `<div><a href="#" class="small" data-do="thread" data-thread="${esc(x.threadId)}">view</a></div>` : ""}</td></tr>`).join("");
   return `<div class="card"><h3><span><span class="muted small">05</span> Hand-offs to the PM</span><span class="row" style="gap:8px">${need ? `<span class="small muted">${need} need you</span>` : ""}<button class="btn small" type="button" data-do="handoffcheck" title="Reads the signed-agreement emails and the hand-offs in Gmail now, and drafts any that are signed and paid">Check now</button></span></h3>${rows ? `<table class="tbl"><tbody>${rows}</tbody></table>` : `<p class="muted">No jobs between Proposal Submitted and Job Prep.</p>`}<p class="small muted" style="margin:8px 0 0">Signed (confirmation email or Homebase) and deposit paid (Homebase), or Homebase has it at Job Prep: Keystone drafts the hand-off and reminds you in the brief.</p></div>`;
 }
 /** Covering for the PM: a switch, and while it's on, her jobs with who's waiting on a reply first. */
@@ -3420,8 +3451,12 @@ const textsStale = () => !!(status.texts?.connected && status.texts.backupAt && 
 function tasksCard(d) {
   if (!d.tasksConnected) return "";
   const today = ymd(new Date());
-  const groups = [["Overdue", (k) => k.due && k.due < today], ["Today", (k) => k.due === today], ["Upcoming", (k) => k.due && k.due > today], ["No date", (k) => !k.due]];
-  const rows = groups.map(([label, f]) => { const ks = (d.tasksOpen || []).filter(f); return ks.length ? `<div class="small muted" style="margin:8px 0 2px">${label}</div>${ks.map((k) => `<label class="row trow" style="gap:8px;padding:3px 0;align-items:flex-start"><input type="checkbox" data-chk="task" data-list="${esc(k.listId)}" data-task="${esc(k.id)}" style="margin-top:3px"><span style="flex:1;min-width:0">${esc(k.title)}</span>${k.jobNumber ? goButton(k.jobNumber, placeFor(k.title)) : ""}${k.due && label !== "Today" ? `<span class="small ${label === "Overdue" ? "" : "muted"}" style="${label === "Overdue" ? "color:var(--bad)" : ""}">${fmtDate(k.due + "T12:00")}</span>` : ""}</label>`).join("")}` : ""; }).join("");
+  const week = ymd(new Date(Date.now() + 7 * 864e5));
+  const groups = [["Overdue", (k) => k.due && k.due < today], ["Today", (k) => k.due === today], ["This week", (k) => k.due && k.due > today && k.due <= week], ["Later", (k) => k.due && k.due > week], ["No date", (k) => !k.due]];
+  const part = (gs) => gs.map(([label, f]) => { const ks = (d.tasksOpen || []).filter(f); return ks.length ? `<div class="small muted" style="margin:8px 0 2px">${label}</div>${ks.map((k) => `<label class="row trow" style="gap:8px;padding:3px 0;align-items:flex-start"><input type="checkbox" data-chk="task" data-list="${esc(k.listId)}" data-task="${esc(k.id)}" style="margin-top:3px"><span style="flex:1;min-width:0">${esc(k.title)}</span>${k.jobNumber ? goButton(k.jobNumber, placeFor(k.title)) : ""}${k.due && label !== "Today" ? `<span class="small ${label === "Overdue" ? "" : "muted"}" style="${label === "Overdue" ? "color:var(--bad)" : ""}">${fmtDate(k.due + "T12:00")}</span>` : ""}</label>`).join("")}` : ""; }).join("");
+  // Overdue, today and this week show; later and undated tasks are folded away.
+  const later = (d.tasksOpen || []).filter((k) => !k.due || k.due > week).length;
+  const rows = part(groups.slice(0, 3)) + (later ? `<div class="more-rows" hidden>${part(groups.slice(3))}</div><button class="linkbtn small" data-do="morerows" style="margin-top:6px">Show ${later} later or undated</button>` : "");
   return `<div class="card"><h3>My tasks <span class="muted small">${(d.tasksOpen || []).length} open</span> <button class="btn small" type="button" data-do="checktasks" style="float:right" title="Goes through every open task against its job and offers to close ones that are done, not yours or outdated, and fix wrong ones. Asks first.">Check my tasks</button></h3>
     <form id="dash-tk-add" class="row" style="gap:6px;margin-bottom:4px"><input type="text" id="dash-tk-title" placeholder="Add a task (it goes to Google Tasks)" style="flex:1;min-width:0"><input type="date" id="dash-tk-due" style="width:140px"><button class="btn small primary">Add</button></form>
     ${rows || `<p class="muted" style="margin:6px 0 0">No open tasks.</p>`}</div>`;
