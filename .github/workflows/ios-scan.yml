@@ -1,5 +1,7 @@
-# Builds Keystone Scan (ios/KeystoneScan) on GitHub's Macs. Every push that changes it is compiled to check it;
-# running it by hand ("Run workflow") with the Apple secrets set also signs it and sends it to TestFlight.
+# Builds Keystone Scan (ios/KeystoneScan) on GitHub's Macs. Every push that changes it is compiled, and on main the
+# unsigned app (KeystoneScan.ipa) is put on the repo's Releases page as "Keystone Scan (latest)": Hunter installs it
+# from Windows with Sideloadly and his own Apple ID (no paid developer account; Apple makes such installs last 7 days,
+# Sideloadly re-signs). Running it by hand ("Run workflow") with the Apple secrets set signs it for TestFlight instead.
 #
 # Secrets (GitHub > Settings > Secrets and variables > Actions):
 #   APPLE_TEAM_ID         the 10-character Team ID (developer.apple.com > Membership)
@@ -15,6 +17,8 @@ on:
         description: "Sign it and send it to TestFlight"
         type: boolean
         default: true
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: macos-15
@@ -26,8 +30,30 @@ jobs:
         run: |
           cd ios/KeystoneScan
           xcodebuild -project KeystoneScan.xcodeproj -scheme KeystoneScan -configuration Release \
-            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build | tail -n 60
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -n 60
           test "${PIPESTATUS[0]}" -eq 0
+      - name: Package the app for Sideloadly (unsigned .ipa)
+        run: |
+          set -eo pipefail
+          APP=$(find "$RUNNER_TEMP/dd/Build/Products/Release-iphoneos" -maxdepth 1 -name "*.app" | head -n 1)
+          test -n "$APP"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" && cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/KeystoneScan.ipa" Payload)
+          ls -l "$GITHUB_WORKSPACE/KeystoneScan.ipa"
+      - name: Put it on the Releases page
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          NOTES="Build ${{ github.run_number }} ($(git log -1 --format=%h)). Install it from Windows with Sideloadly and your Apple ID. Apple makes it last 7 days; open Sideloadly and install again (or let its auto-refresh do it)."
+          if gh release view keystone-scan >/dev/null 2>&1; then
+            gh release upload keystone-scan KeystoneScan.ipa --clobber
+            gh release edit keystone-scan --title "Keystone Scan (latest)" --notes "$NOTES"
+          else
+            gh release create keystone-scan KeystoneScan.ipa --title "Keystone Scan (latest)" --notes "$NOTES" --latest=false
+          fi
       - name: Sign and send to TestFlight
         if: github.event_name == 'workflow_dispatch' && inputs.testflight
         env:

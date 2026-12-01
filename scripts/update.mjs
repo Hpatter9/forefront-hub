@@ -31,7 +31,14 @@ function gitIn(dir) {
   const tryGit = (args) => { try { return { ok: true, out: git(args) }; } catch (e) { return { ok: false, out: String(e.stderr || e.message || "").trim() }; } };
   return { git, tryGit };
 }
-const about = (tryGit, rev) => tryGit(["log", "-1", "--format=%h, %cd: %s", "--date=format:%b %-d %-I:%M %p", rev]).out || tryGit(["log", "-1", "--format=%h: %s", rev]).out;
+// "6c56f42, Dec 1 9:05 AM: what changed". Git on Windows has no "%-d" (no leading zero), so the zeros come off here;
+// if the log can't be read, it says so rather than showing git's error as the version.
+const about = (tryGit, rev) => {
+  const r = tryGit(["log", "-1", "--format=%h, %cd: %s", "--date=format:%b %d %I:%M %p", rev]);
+  if (r.ok && r.out) return r.out.replace(/^(\w+, \w{3}) 0?(\d+) 0?(\d+:)/, "$1 $2 $3");
+  const plain = tryGit(["log", "-1", "--format=%h: %s", rev]);
+  return plain.ok ? plain.out : String(rev).slice(0, 7);
+};
 
 /**
  * Brings `dir` up to `branch` on GitHub. If the copy is on another branch it is moved onto `branch` (its own
