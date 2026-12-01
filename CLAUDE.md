@@ -251,6 +251,10 @@
   with Turn on / She's back): while on, her jobs (Homebase PM = HANDOFF_PM_NAME, or won with no PM) are listed with
   who's waiting first; `coverNote` tells the task check and email tasks her production work is Hunter's for now, and
   `briefItems(..., { coveringPm })` keeps those follow-ups in the brief. Never writes to Homebase on its own.
+- Texts (`src/workflows/texts.ts`, work phone: every text is work): each sync reads 90 days from the iPhone backup,
+  files job texts to <job>/notes/texts.json + texts.md (readable, a heading per day; job-card.md points at it), and
+  writes EVERY conversation as one file per person in <Jobs>/Texts/ with Texts/README.md (newest first, number, jobs),
+  so any Claude chat that sees the Drive folder can read them. Only rewritten when changed.
 - Phone My day has the dashboard's clean-up (`dayList` in app.js): leads walked or booked (the job card's `calendar`,
   or a today/tomorrow event naming the job) and email needing no answer (`noReply`: the same plain rules, then the card's
   `replyCheck`) drop off; ✕ takes a line off for good (`removeItem`, "dayRemoved", 60 days; a changed line comes back);

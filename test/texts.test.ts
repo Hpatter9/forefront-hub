@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -53,12 +53,21 @@ describe("texts filed to jobs", () => {
     return t.hub;
   };
 
-  it("matches by phone number whatever the format, and never keeps texts from anyone else", async () => {
+  it("files texts to the job by phone number whatever the format, and keeps every conversation in Texts/", async () => {
     expect(phoneKey("+1 (303) 555-0100")).toBe("3035550100");
-    const hub = setup([{ handle: "+13035550100", text: "Sent you the estimate", fromMe: true, daysAgo: 1 }, { handle: "+17205550123", text: "dinner at 6?", fromMe: false, daysAgo: 1 }]);
+    const hub = setup([{ handle: "+13035550100", text: "Sent you the estimate", fromMe: true, daysAgo: 1 }, { handle: "+17205550123", text: "Drywall delivery at 6?", fromMe: false, daysAgo: 1 }]);
     const r = await syncTexts(hub);
     expect(r).toMatchObject({ read: 2, matched: 1, jobs: [6001] });
-    expect(JSON.stringify(jobTexts(hub, 6001))).not.toContain("dinner");
+    expect(JSON.stringify(jobTexts(hub, 6001))).not.toContain("Drywall");
+    const md = readFileSync(hub.jobs.path(6001, "notes", "texts.md"), "utf8");
+    expect(md).toContain("# Texts on Forbes (job #6001)");
+    expect(md).toMatch(/\*\*Hunter:\*\* Sent you the estimate/);
+    const dir = path.join(hub.jobs.root, "Texts");
+    const readme = readFileSync(path.join(dir, "README.md"), "utf8");
+    expect(readme).toContain("(720) 555-0123");
+    expect(readme).toContain("#6001 Forbes");
+    expect(readdirSync(dir).length).toBe(3);
+    expect(readdirSync(dir).map((f) => readFileSync(path.join(dir, f), "utf8")).join("")).toContain("Drywall delivery at 6?");
     expect((await timeline(hub, 6001)).find((i) => i.kind === "text")).toMatchObject({ title: "Texts with Dana Forbes (1)", body: "You: Sent you the estimate" });
   });
 

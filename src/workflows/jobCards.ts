@@ -36,6 +36,8 @@ export interface JobCard {
   people: Job["people"];
   estimate: { status: string; total: number | null; version: number };
   lastContactAt: string;
+  /** The newest text on the job; the texts themselves are in <job>/notes/texts.md. */
+  textsLastAt: string;
   recent: string[];
   teamNotes: string[];
   /** From his calendar: the last walk that happened and the next thing booked (the phone's My day uses these). */
@@ -71,6 +73,7 @@ export function jobCard(hub: Hub, j: Job, label = j.name, gone: Record<string, s
     people,
     estimate: { status: j.estimate.status, total: j.estimate.total ?? null, version: j.estimate.version },
     lastContactAt: j.pulse?.lastTouchAt ?? "",
+    textsLastAt: j.texts?.lastAt ?? "",
     recent: j.log.slice(-8).map((l) => `${l.at.slice(0, 10)} ${l.what}`),
     teamNotes: notes.slice(0, 3).map((n) => `${n.postedAt?.slice(0, 10) ?? ""} ${n.author}: ${n.body}`.slice(0, 300)),
     calendar: { walkedAt: j.calendar.walkedAt, nextAt: j.calendar.nextAt, nextTitle: j.calendar.nextTitle },
@@ -102,6 +105,7 @@ export function cardText(c: JobCard): string {
     line("Carrier", c.insurance.carrier),
     line("Claim #", c.insurance.claimNumber),
     line("Date of loss", c.insurance.dateOfLoss),
+    line("Texts", c.textsLastAt ? `notes/texts.md (newest ${c.textsLastAt.slice(0, 10)}); every conversation on the phone is in Jobs/Texts/` : ""),
     line("With the adjuster", c.insurance.waitDays != null ? `${c.insurance.waitDays} days quiet (${c.insurance.waitSince})` : ""),
     ...(access.length ? ["", "## Access", ...access] : []),
     ...(c.people.length

@@ -1,16 +1,18 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TextMessage } from "../connectors/texts/index.js";
+import { safeFileName } from "../core/fileName.js";
 import type { Hub } from "../hub.js";
 import { allContacts, isCoworker } from "./contacts.js";
 import { allSigns, sureSign } from "./jobMail.js";
 
 /**
- * Texts with the people on Hunter's jobs. Keystone reads the iPhone's backup, keeps ONLY the conversations whose
- * phone number belongs to someone on a job (customer, adjuster, on-site contact, or a contact tied to the job), and
- * drops everything else unread and unsaved: personal texts never leave the backup. What it keeps goes in the job
- * folder (notes/texts.json) for the timeline, and a short summary in job.json for the reminders: a text you sent
- * counts as contact; a text from them with no answer after it is waiting on you.
+ * Texts from Hunter's iPhone (a work phone: every text is work). Keystone reads the phone's backup and files each
+ * conversation whose number belongs to someone on a job (customer, adjuster, on-site contact, or a contact tied to the
+ * job) into that job folder: notes/texts.json for the timeline and notes/texts.md to read (any Claude chat that sees
+ * the job folder in Drive). A short summary goes in job.json for the reminders: a text you sent counts as contact; a
+ * text from them with no answer after it is waiting on you. EVERY conversation, on a job or not (subs, suppliers, new
+ * numbers), is also written as one file per person in <Jobs>/Texts/, with Texts/README.md listing them newest first.
  */
 export interface JobText {
   at: string;
@@ -74,7 +76,7 @@ export interface TextsSync {
 }
 
 /** Reads the last `days` of texts and files the ones that belong to a job. Read-only toward the phone and backup. */
-export async function syncTexts(hub: Hub, days = 60): Promise<TextsSync> {
+export async function syncTexts(hub: Hub, days = 90): Promise<TextsSync> {
   const st = hub.texts.status();
   if (!st.connected) return { connected: false, problem: st.problem, backupAt: st.backupAt, read: 0, matched: 0, jobs: [] };
   const all = await hub.texts.messages(new Date(Date.now() - days * 864e5));
@@ -123,8 +125,10 @@ export async function syncTexts(hub: Hub, days = 60): Promise<TextsSync> {
       mkdirSync(path.dirname(file(hub, j.jobNumber)), { recursive: true });
       writeFileSync(file(hub, j.jobNumber), JSON.stringify(list.slice(0, 400), null, 2));
     }
+    if (list.length) writeIfChanged(hub.jobs.path(j.jobNumber, "notes", "texts.md"), jobTextsMd(j.name, j.jobNumber, list, st.backupAt ?? ""));
     hub.jobs.upsert(j.jobNumber, { texts: summarize(list, st.backupAt ?? "") });
   }
+  try { writeAllTexts(hub, all, st.backupAt ?? ""); } catch { /* the job files above are what matter most */ }
   return { connected: true, backupAt: st.backupAt, read: all.length, matched, unassigned, jobs: [...byJob.keys()] };
 }
 
@@ -220,4 +224,76 @@ export async function logTextDays(hub: Hub, summarize: (p: { jobNumber: number; 
   }
   if (posted) hub.say(`Added ${posted} text summar${posted === 1 ? "y" : "ies"} to Homebase.`);
   return posted;
+}
+
+function writeIfChanged(file: string, text: string): boolean {
+  try { if (existsSync(file) && readFileSync(file, "utf8") === text) return false; } catch { /* write it */ }
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  return true;
+}
+const TZ = "America/Denver";
+const dayLabel = (iso: string) => new Date(iso).toLocaleDateString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", year: "numeric" });
+const timeLabel = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
+/** Texts as a plain conversation, oldest first, a heading per day. */
+function conversationMd(list: { at: string; fromMe: boolean; who: string; text: string }[]): string[] {
+  const out: string[] = [];
+  let day = "";
+  for (const t of [...list].sort((a, b) => a.at.localeCompare(b.at))) {
+    const d = dayLabel(t.at);
+    if (d !== day) { out.push("", `## ${d}`); day = d; }
+    out.push(`- ${timeLabel(t.at)} **${t.fromMe ? "Hunter" : t.who}:** ${t.text.replace(/\s*\n\s*/g, " / ")}`);
+  }
+  return out;
+}
+export function jobTextsMd(name: string, n: number, list: JobText[], backupAt: string): string {
+  const people = [...new Map(list.filter((t) => t.who).map((t) => [t.who, t.role])).entries()].map(([w, r]) => `${w}${r ? ` (${r})` : ""}`);
+  return [`# Texts on ${name} (job #${n})`, "", `From Hunter's iPhone, as of its backup ${backupAt ? `${dayLabel(backupAt)} ${timeLabel(backupAt)}` : "(unknown)"}. With: ${people.join(", ") || "-"}.`, ...conversationMd(list.map((t) => ({ ...t, who: t.who || "Them" }))), ""].join("\n");
+}
+
+/** Every conversation on the phone, one file per person in <Jobs>/Texts/, plus a README listing them newest first. */
+export function writeAllTexts(hub: Hub, all: TextMessage[], backupAt: string): number {
+  const names = new Map<string, { name: string; jobs: string[] }>();
+  for (const p of allContacts(hub)) for (const ph of p.phones) {
+    const k = phoneKey(ph.number);
+    if (k && !names.has(k)) names.set(k, { name: p.name, jobs: p.jobs.map((j) => `#${j.jobNumber} ${j.name}`) });
+  }
+  const jobName = new Map(hub.jobs.list().map((j) => [j.jobNumber, j.name]));
+  for (const [k, hits] of jobPhones(hub)) {
+    const had = names.get(k);
+    const jobs = [...new Set([...(had?.jobs ?? []), ...hits.map((h) => `#${h.jobNumber} ${jobName.get(h.jobNumber) ?? ""}`.trim())])];
+    names.set(k, { name: had?.name || hits[0].who || "", jobs });
+  }
+  const byPerson = new Map<string, TextMessage[]>();
+  for (const m of all) {
+    if (!m.text) continue;
+    const k = phoneKey(m.handle) || m.handle.toLowerCase();
+    (byPerson.get(k) ?? byPerson.set(k, []).get(k)!).push(m);
+  }
+  const dir = path.join(hub.jobs.root, "Texts");
+  const index: { file: string; who: string; jobs: string[]; last: string; count: number }[] = [];
+  let changed = 0;
+  for (const [k, list] of byPerson) {
+    const known = names.get(k);
+    const number = /^\d{10}$/.test(k) ? `(${k.slice(0, 3)}) ${k.slice(3, 6)}-${k.slice(6)}` : list[0].handle;
+    const who = known?.name || number;
+    const file = safeFileName(`${known?.name ? `${known.name} ${k.slice(-4)}` : number.replace(/[()]/g, "")}.md`, "texts.md");
+    const last = list.reduce((a, m) => (m.at > a ? m.at : a), "");
+    index.push({ file, who: known?.name ? `${known.name} · ${number}` : number, jobs: known?.jobs ?? [], last, count: list.length });
+    const md = [`# Texts with ${who}`, "", `Number: ${number}${known?.jobs.length ? ` · Jobs: ${known.jobs.join(", ")}` : ""}`, `From Hunter's iPhone, as of its backup ${backupAt ? `${dayLabel(backupAt)} ${timeLabel(backupAt)}` : "(unknown)"}.`, ...conversationMd(list.map((m) => ({ at: m.at, fromMe: m.fromMe, who, text: m.text }))), ""].join("\n");
+    if (writeIfChanged(path.join(dir, file), md)) changed++;
+  }
+  index.sort((a, b) => b.last.localeCompare(a.last));
+  const readme = [
+    "# Texts from Hunter's iPhone",
+    "",
+    `Every conversation in the last ${90} days, one file per person, as of the phone's backup ${backupAt ? `${dayLabel(backupAt)} ${timeLabel(backupAt)}` : "(unknown)"}. Kept by Keystone after each sync; texts on a job are also in that job's folder (notes/texts.md).`,
+    "",
+    "| Person | Jobs | Last text | Texts | File |",
+    "|---|---|---|---|---|",
+    ...index.map((x) => `| ${x.who} | ${x.jobs.join(", ") || "-"} | ${x.last ? dayLabel(x.last) : ""} | ${x.count} | ${x.file} |`),
+    "",
+  ].join("\n");
+  if (writeIfChanged(path.join(dir, "README.md"), readme)) changed++;
+  return changed;
 }
