@@ -77,6 +77,8 @@ export const JobSchema = z.object({
   team: z.object({ estimator: z.string().default(""), projectManager: z.string().default(""), owner: z.string().default("") }).default({ estimator: "", projectManager: "", owner: "" }),
   money: z.object({ proposal: z.number().nullable().default(null), proposalAt: z.string().default(""), contract: z.number().nullable().default(null) }).default({ proposal: null, proposalAt: "", contract: null }),
   people: z.array(z.object({ name: z.string(), role: z.string().default(""), phone: z.string().default(""), email: z.string().default(""), company: z.string().default("") })).default([]),
+  /** Agreement signed and deposit paid, as the Homebase job read shows them (with the fields they came from). */
+  contract: z.object({ signedAt: z.string().default(""), depositPaid: z.boolean().default(false), depositPaidAt: z.string().default(""), fields: z.array(z.string()).default([]) }).default({ signedAt: "", depositPaid: false, depositPaidAt: "", fields: [] }),
   /** Last background sync with Homebase, and the last CompanyCam/DocuSketch look-up (those run at most daily). */
   syncedAt: z.string().default(""),
   /** When the sync first found this job no longer open in Homebase ("" while open). 30 days on, it's retired. */

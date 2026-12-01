@@ -71,6 +71,7 @@ export async function pullJob(hub: Hub, jobNumber: number, opts: { quiet?: boole
     companycamProjectId: prior?.companycamProjectId || hb.picturesLink?.match(/companycam\.com\/projects\/(\d+)/)?.[1] || undefined,
     insurance: prior?.insurance !== "unknown" && prior?.insurance ? prior.insurance : hb.claimNumber || adjuster ? "claim" : "unknown",
     ...(hb.access ? { access: hb.access } : {}),
+    ...(hb.contract ? { contract: { signedAt: hb.contract.signedAt ?? "", depositPaid: !!hb.contract.depositPaid, depositPaidAt: hb.contract.depositPaidAt ?? "", fields: hb.contract.fields } } : {}),
     team: { estimator: hb.people?.estimator ?? prior?.team.estimator ?? "", projectManager: hb.people?.projectManager ?? prior?.team.projectManager ?? "", owner: hb.people?.owner ?? prior?.team.owner ?? "" },
     money: { proposal: hb.proposalAmount ?? null, proposalAt: hb.proposalSubmittedAt ?? "", contract: hb.contractAmount ?? null },
     people: hb.contacts.filter((c) => c.name || c.email || c.phone).map((c) => ({ name: c.name, role: (c.roles?.length ? c.roles.join(", ") : c.role === "customer" ? "Homeowner" : c.role === "adjuster" ? "Adjuster" : "") || "", phone: c.phone ?? "", email: c.email ?? "", company: c.company ?? "" })),

@@ -124,6 +124,7 @@ export class ApiHomebase implements HomebaseClient {
       noteFeed: notes.map(toNote),
       picturesLink: p.brief?.picturesLink ?? p.picturesLink ?? undefined,
       access: accessOf(p),
+      contract: contractOf(p),
     };
   }
 
@@ -335,6 +336,54 @@ export function accessOf(p: any): Record<string, string> {
       if (v !== undefined && v !== null && String(v).trim()) { out[k] = String(v).trim(); break; }
     }
   }
+  return out;
+}
+
+/**
+ * Signed agreement and paid deposit, from the job read. Homebase's exact field names for these aren't documented here,
+ * so this looks through the job (a few levels deep) for anything about a signature or a deposit: a date under a
+ * "...signed..." key, a "...deposit...paid..." date or true, a deposit object marked paid, or a deposit invoice in a
+ * list of invoices/payments marked paid. What it read is kept in `fields` so it can be checked against Homebase.
+ */
+export function contractOf(p: any): { signedAt?: string; depositPaid?: boolean; depositPaidAt?: string; fields: string[] } {
+  const out: { signedAt?: string; depositPaid?: boolean; depositPaidAt?: string; fields: string[] } = { fields: [] };
+  const isDate = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v);
+  const paidish = (o: any) => !!o && typeof o === "object" && (o.paid === true || /^(paid|received|complete)/i.test(String(o.status ?? "")) || isDate(o.paidAt) || isDate(o.paidOn) || isDate(o.receivedAt) || (o.balance === 0 && Number(o.amount) > 0));
+  const paidAtOf = (o: any) => [o?.paidAt, o?.paidOn, o?.receivedAt, o?.receivedOn].find(isDate) as string | undefined;
+  const note = (path: string, v: unknown) => { if (out.fields.length < 12) out.fields.push(`${path}=${typeof v === "object" ? JSON.stringify(v).slice(0, 80) : String(v)}`); };
+  const walk = (v: any, path: string, depth: number) => {
+    if (!v || typeof v !== "object" || depth > 4) return;
+    if (Array.isArray(v)) {
+      if (/invoice|payment|deposit|billing/i.test(path)) {
+        for (const [i, item] of v.entries()) {
+          const label = `${item?.kind ?? ""} ${item?.type ?? ""} ${item?.name ?? ""} ${item?.title ?? ""} ${item?.number ?? ""} ${item?.description ?? ""}`;
+          if (/deposit|\bDP\b/i.test(label)) {
+            note(`${path}[${i}]`, { label: label.trim(), status: item?.status, paidAt: paidAtOf(item) });
+            if (paidish(item)) { out.depositPaid = true; out.depositPaidAt ??= paidAtOf(item); }
+          }
+        }
+      }
+      return;
+    }
+    for (const [k, val] of Object.entries(v)) {
+      const key = k.toLowerCase(), at = path ? `${path}.${k}` : k;
+      if (/deposit/.test(key)) {
+        if (val && typeof val === "object" && !Array.isArray(val)) { note(at, val); if (paidish(val)) { out.depositPaid = true; out.depositPaidAt ??= paidAtOf(val); } }
+        else if (/paid|received/.test(key)) {
+          note(at, val);
+          if (val === true) out.depositPaid = true;
+          else if (isDate(val)) { out.depositPaid = true; out.depositPaidAt ??= val as string; }
+        }
+      }
+      if (/signed/.test(key) && !/unsigned/.test(key) && (isDate(val) || val === true)) {
+        note(at, val);
+        if (isDate(val)) out.signedAt ??= val as string;
+        else out.signedAt ??= "yes";
+      }
+      walk(val, at, depth + 1);
+    }
+  };
+  walk(p, "", 0);
   return out;
 }
 

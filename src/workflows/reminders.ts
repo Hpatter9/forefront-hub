@@ -1,3 +1,4 @@
+import { handoffReview } from "./contractSigned.js";
 import { intakeAddress } from "../connectors/homebase/types.js";
 import type { Job } from "../core/job.js";
 import type { Hub } from "../hub.js";
@@ -8,7 +9,7 @@ import { allSigns, jobMailQuery, summaryBelongs } from "./jobMail.js";
  * The Today screen: what needs Hunter's attention, worked out from each job folder's job.json (kept fresh by the
  * background sync). Nothing here writes anywhere.
  */
-export type ReminderKind = "reply" | "adjuster" | "walk" | "estimate" | "followup" | "stale" | "log" | "upload" | "draft" | "fix";
+export type ReminderKind = "reply" | "adjuster" | "walk" | "estimate" | "followup" | "stale" | "log" | "upload" | "draft" | "fix" | "handoff";
 
 export interface Reminder {
   kind: ReminderKind;
@@ -71,6 +72,7 @@ export const FOLLOWUP_EVERY = Number(process.env.HUB_FOLLOWUP_DAYS || 3);
 
 export const REMINDER_GROUPS: { kind: ReminderKind; label: string; hint: string }[] = [
   { kind: "fix", label: "Fix in Homebase", hint: "Homebase is missing something or shows the wrong stage (checked every morning against your email)" },
+  { kind: "handoff", label: "Hand off to the PM", hint: "Signed and deposit paid: send the hand-off email introducing the project manager (drafted for you)" },
   { kind: "reply", label: "Reply needed", hint: "Someone on the job emailed and there's no answer from you after it" },
   { kind: "adjuster", label: "Check in with the adjuster", hint: "Estimate is with the adjuster and you haven't been in touch for 7+ days" },
   { kind: "log", label: "Sent, log it in Homebase", hint: "Send-offs that went out; log the proposal" },
@@ -123,6 +125,15 @@ export function reminders(hub: Hub, extras: { needsUpload?: Set<number> } = {}):
     if (extras.needsUpload?.has(j.jobNumber)) out.push({ ...base, kind: "upload", title: "Estimate files not in Homebase", detail: "", days: 0 });
     for (const f of homebaseFixes(j)) out.push({ ...base, kind: "fix", title: f.title, detail: f.detail, days: f.days, ...(f.toStage ? { toStage: f.toStage } : {}) });
   }
+  // Signed and deposit paid: the hand-off to the project manager (drafted by contractSigned.ts) waits on Hunter.
+  for (const h of handoffReview(hub)) {
+    if (h.status !== "ready" && h.status !== "drafted") continue;
+    out.push({
+      jobNumber: h.jobNumber, name: h.name, stage: h.stage, step: stepFor(h.stage), kind: "handoff",
+      title: h.status === "drafted" ? `Send the hand-off: ${h.pm} is the PM (draft ready in Gmail)` : `Signed and deposit paid: send the hand-off (${h.pm} is the PM)`,
+      detail: h.why, days: 0, ...(h.threadId ? { threadId: h.threadId } : {}),
+    });
+  }
   return out.sort((a, b) => b.days - a.days);
 }
 
@@ -143,7 +154,7 @@ export function homebaseFixes(j: Job): { title: string; detail: string; days: nu
   if (PRE_ESTIMATE.has(j.stage) && (sentAt || j.estimate.status === "sent" || j.pulse.proposalAmount)) {
     out.push({ title: `Stage says ${j.stage}, but the proposal went out`, detail: sentAt ? `sent ${sentAt.slice(0, 10)}: move it to Proposal Submitted` : "Homebase has a proposal amount: move it to Proposal Submitted", days: days(sentAt || j.stageSince), toStage: "Proposal Submitted" });
   }
-  const signed = [...j.log].reverse().map((l) => l.what.match(/agreement signed (\d{4}-\d{2}-\d{2})/)?.[1]).find(Boolean);
+  const signed = [...j.log].reverse().map((l) => l.what.match(/agreement signed(?: by [^(]*)? \(?(\d{4}-\d{2}-\d{2})/i)?.[1]).find(Boolean);
   if (signed && (PRE_ESTIMATE.has(j.stage) || j.stage === "Proposal Submitted")) {
     out.push({ title: `Agreement signed, stage still ${j.stage}`, detail: `signed ${signed}: move it to Job Won`, days: days(signed), toStage: "Job Won" });
   }
@@ -165,7 +176,7 @@ export function addressedToMe(t: { to?: string; cc?: string }, me: string): bool
 /** Stages where the work is Hunter's (estimating through the proposal and supplements); later stages belong to the PM. */
 const ESTIMATOR_STAGES = new Set([...PRE_ESTIMATE, "Proposal Submitted", "Supplement"]);
 /** How recent each kind of item has to be for the brief (days since its clock started). */
-export const BRIEF_MAX_DAYS: Record<ReminderKind, number> = { reply: REPLY_DAYS, adjuster: 45, followup: 45, stale: 30, walk: 60, estimate: 60, log: 30, draft: 30, upload: 30, fix: 999 };
+export const BRIEF_MAX_DAYS: Record<ReminderKind, number> = { reply: REPLY_DAYS, adjuster: 45, followup: 45, stale: 30, walk: 60, estimate: 60, log: 30, draft: 30, upload: 30, fix: 999, handoff: 999 };
 
 /**
  * The reminders that belong in Hunter's brief: his own action items, and recent ones. Leaves out quiet jobs that

@@ -104,7 +104,7 @@ export class MockGmail implements MailClient {
     const words = q.toLowerCase().split(/\s+/).filter((w) => w && !w.includes(":"));
     return this.load()
       .filter((d) => d.sentAt && words.every((w) => `${d.input.subject} ${d.input.body} ${d.input.to}`.toLowerCase().includes(w)))
-      .map((d) => ({ id: d.ref.id, subject: d.input.subject, from: this.from, date: d.sentAt!, snippet: d.input.body.slice(0, 120), messageCount: 1 }));
+      .map((d) => ({ id: d.ref.id, subject: d.input.subject, from: this.from, to: d.input.to.join(", "), date: d.sentAt!, snippet: d.input.body.slice(0, 120), messageCount: 1, labelIds: ["SENT"] }));
   }
 
   async getThread(id: string): Promise<{ id: string; messages: Message[] }> {

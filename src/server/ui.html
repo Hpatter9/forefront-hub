@@ -170,6 +170,7 @@
   ul.items li { border-top: 1px solid var(--line); padding: 9px 0; min-width: 0; }
   ul.items li:first-child { border-top: 0; padding-top: 0; }
   .tag { font-size: 11px; padding: 1px 7px; border-radius: 4px; background: var(--pill); color: var(--muted); white-space: nowrap; }
+  .tag.ok { color: var(--ok); } .tag.warn { color: var(--warn); } .tag.bad { color: var(--bad); font-weight: 600; }
   .tag.out { color: var(--link); } .tag.sent { color: var(--ok); } .tag.draft { color: var(--warn); } .tag.in { color: var(--bad); }
 
   /* the stat strip (Homebase's row of figures) */
@@ -1443,7 +1444,8 @@ async function loadToday() {
         <div class="card"><h3><span><span class="muted small">03</span> Waiting on insurance</span><span class="small muted">quietest first</span></h3>
           ${(d.insurance || []).length ? `<table class="tbl"><tbody>${d.insurance.map((x) => `<tr><td><a href="#" data-do="open" data-n="${x.jobNumber}">${esc(jobLabel(x.jobNumber, x.name))}</a> <span class="small muted">${esc(x.stage)}</span><div class="small">${esc(x.adjuster.name || x.adjuster.email || "Adjuster")}${x.carrier ? ` · ${esc(x.carrier)}` : ""}${x.claimNumber ? ` · ${esc(x.claimNumber)}` : ""}</div><div class="small muted">${esc(x.since)}${x.adjuster.phone ? ` · <a href="tel:${esc(x.adjuster.phone.replace(/[^\d+]/g, ""))}">${esc(x.adjuster.phone)}</a>` : ""}${x.adjuster.email ? ` · <a href="mailto:${esc(x.adjuster.email)}">email</a>` : ""}</div></td><td class="num"><b class="${x.days >= 14 ? "bad" : x.days >= 7 ? "warn" : ""}">${x.days}d</b><div class="small muted">${x.amount ? usd(x.amount).replace(/\.\d\d$/, "") : ""}</div></td></tr>`).join("")}</tbody></table>` : `<p class="muted">Nothing with an adjuster right now.</p>`}</div>
         ${coverCard(d.covering)}
-        <div class="card"><h3><span><span class="muted small">05</span> Recent activity</span></h3>
+        ${handoffCard(d.handoffs)}
+        <div class="card"><h3><span><span class="muted small">06</span> Recent activity</span></h3>
           ${d.activity.length ? `<ul class="items">${d.activity.map((a) => `<li><a href="#" data-do="open" data-n="${a.jobNumber}">${esc(jobLabel(a.jobNumber, a.name))}</a> <span class="small muted">${fmtWhen(a.at)}</span><div class="small">${esc(a.what)}</div></li>`).join("")}</ul>` : `<p class="muted">Nothing yet. Activity from Keystone shows here.</p>`}</div>
       </div>
     </div>`;
@@ -1480,6 +1482,7 @@ document.addEventListener("click", async (e) => {
     if (b.dataset.do === "logsent") await api(`/api/jobs/${n}/sync`, { method: "POST" });
     if (b.dataset.do === "upload") await api(`/api/jobs/${n}/files-upload`, { method: "POST", body: {} });
     if (b.dataset.do === "tostage") await api(`/api/jobs/${n}/stage`, { method: "POST", body: { stage: b.dataset.stage } });
+    if (b.dataset.do === "handoffcheck") { b.disabled = true; b.textContent = "Checking…"; await api("/api/handoffs/check", { method: "POST" }); loadToday(); return; }
     if (b.dataset.do === "cover") { await api("/api/covering", { method: "POST", body: { on: b.dataset.on === "1" } }); loadToday(); return; }
     if (b.dataset.do === "checktasks") { await api("/api/tasks/check", { method: "POST" }); snack("Checking your tasks against your jobs… a card comes up if anything should change."); }
     if (b.dataset.do === "gocal") showTab("cal");
@@ -1998,6 +2001,14 @@ $("#labels").addEventListener("drop", async (e) => {
   let ids = dragIds; try { ids = JSON.parse(e.dataTransfer.getData("application/x-hub-threads")) || ids; } catch {}
   await moveThreads(ids, l.dataset.label);
 });
+/** Hand-offs: every job from Proposal Submitted to Job Prep, and where its hand-off to the PM stands. */
+function handoffCard(list) {
+  if (!list) return "";
+  const tag = { ready: ["Ready: send it", "bad"], drafted: ["Draft waiting", "warn"], "waiting-deposit": ["Waiting on deposit", ""], "waiting-signature": ["Not signed yet", ""], sent: ["Sent ✓", "ok"] };
+  const need = list.filter((x) => x.status === "ready" || x.status === "drafted").length;
+  const rows = list.map((x) => `<tr><td><a href="#" data-do="open" data-n="${x.jobNumber}">${esc(jobLabel(x.jobNumber, x.name))}</a> <span class="small muted">${esc(x.stage)}</span><div class="small muted">${esc(x.why)}${x.pm ? ` · PM ${esc(x.pm)}` : ""}</div></td><td class="num"><span class="tag ${tag[x.status][1]}">${tag[x.status][0]}</span>${x.threadId && x.status !== "waiting-signature" ? `<div><a href="#" class="small" data-do="thread" data-thread="${esc(x.threadId)}">open</a></div>` : ""}</td></tr>`).join("");
+  return `<div class="card"><h3><span><span class="muted small">05</span> Hand-offs to the PM</span><span class="row" style="gap:8px">${need ? `<span class="small muted">${need} need you</span>` : ""}<button class="btn small" type="button" data-do="handoffcheck" title="Reads the signed-agreement emails and the hand-offs in Gmail now, and drafts any that are signed and paid">Check now</button></span></h3>${rows ? `<table class="tbl"><tbody>${rows}</tbody></table>` : `<p class="muted">No jobs between Proposal Submitted and Job Prep.</p>`}<p class="small muted" style="margin:8px 0 0">Signed (confirmation email or Homebase) and deposit paid (Homebase), or Homebase has it at Job Prep: Keystone drafts the hand-off and reminds you in the brief.</p></div>`;
+}
 /** Covering for the PM: a switch, and while it's on, her jobs with who's waiting on a reply first. */
 function coverCard(c) {
   if (!c) return "";

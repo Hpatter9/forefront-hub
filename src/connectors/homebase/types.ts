@@ -56,11 +56,21 @@ export interface JobDetail extends JobSummary {
   picturesLink?: string;
   /** How to get in (the job page's Property & access fields), when the driver has them. */
   access?: JobAccess;
+  /** Whether the agreement is signed and the deposit paid, as far as the job read shows (drivers that can). */
+  contract?: ContractState;
   notes: { at: string; body: string }[];
   /** The Notes tab as Homebase has it: newest first, replies under each note (drivers that can). */
   noteFeed?: HbNote[];
   /** The job page as text, for the agent to read anything the parser missed. */
   text?: string;
+}
+
+export interface ContractState {
+  signedAt?: string;
+  depositPaid?: boolean;
+  depositPaidAt?: string;
+  /** The fields it was read from ("money.depositPaidOn=2026-11-30"), so a wrong guess can be seen and fixed. */
+  fields: string[];
 }
 
 export interface JobAccess { lockboxCode?: string; gateCode?: string; alarm?: string; parking?: string; pets?: string }

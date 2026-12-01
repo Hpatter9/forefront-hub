@@ -338,6 +338,13 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { reminders: reminders(hub, { needsUpload: upload }), groups: REMINDER_GROUPS, lastSync: lastSync?.at ?? null, folders: hub.jobs.list().length, unfiled: inboxState(hub).unfiled, autoFiling: hub.gmail.kind === "google" && (hub.gmail.fullAccess?.() ?? false) });
     }
     // ---- the dashboard: everything on one page, from the job folders the sync keeps fresh (no extra Homebase calls)
+    if (p === "/api/handoffs/check" && req.method === "POST") {
+      const { checkContractsSigned, handoffReview } = await import("../workflows/contractSigned.js");
+      const made = await checkContractsSigned(hub);
+      if (made.length) { hub.say(`Drafted ${made.length} hand-off email${made.length === 1 ? "" : "s"} (signed and deposit paid): they're in AI drafts.`); bus.emit({ type: "changed", what: "mail" }); }
+      bus.emit({ type: "changed", what: "job" });
+      return send(res, 200, { drafted: made, review: handoffReview(hub) });
+    }
     if (p === "/api/covering") {
       const cv = await import("../workflows/covering.js");
       if (req.method === "POST") {
@@ -387,6 +394,7 @@ const server = http.createServer(async (req, res) => {
         byStage,
         proposals: proposals.slice(0, 12),
         insurance: (await import("../workflows/reminders.js")).waitingOnInsurance(hub),
+        handoffs: (await import("../workflows/contractSigned.js")).handoffReview(hub),
         covering: await import("../workflows/covering.js").then((cv) => ({ ...cv.covering(hub), jobs: cv.covering(hub).on ? cv.coveringJobs(hub) : [] })),
         schedule,
         travel: await import("../workflows/travel.js").then(async (t) => t.travelFor(hub, schedule, { calendars: await myCalendars() })).catch(() => ({})),
@@ -1304,11 +1312,11 @@ async function runInbox() {
     filing = false;
   }
   void runProposalCheck();
-  // A homeowner signed the agreement: the hand-off email introducing the project manager is drafted for Hunter.
+  // Signed and deposit paid: the hand-off email introducing the project manager is drafted for Hunter.
   try {
     const { checkContractsSigned } = await import("../workflows/contractSigned.js");
-    const made = (await checkContractsSigned(hub)).filter((r) => r.result !== "already");
-    for (const r of made) bus.emit({ type: "notice", text: `${r.name || r.to} signed the agreement${r.jobNumber ? ` (#${r.jobNumber})` : ""}. The hand-off email is in AI drafts for you to send.` });
+    const made = await checkContractsSigned(hub);
+    for (const r of made) bus.emit({ type: "notice", text: `#${r.jobNumber} is signed and the deposit is paid. The hand-off email is in AI drafts for you to send.` });
     if (made.length) bus.emit({ type: "changed", what: "mail" });
   } catch (e) {
     console.error("contract signed:", e);

@@ -153,12 +153,17 @@
   Runs a few minutes after the first start of the day and after the morning brief; also the Dashboard's Update
   Homebase notes button, the `homebase_status_updates` / `homebase_set_status_update` tools and POST
   /api/status-updates. The older field-based path stays only for a Homebase connection without the card.
-- Project hand-off (`src/workflows/contractSigned.ts`, with each inbox check): when Homebase's "Signed and on file"
-  confirmation arrives (from office@, subject "Your signed ... reconstruction agreement — <address>", Hunter copied),
-  Keystone drafts Hunter's "Project Handoff" email to the signer with the project manager copied (Shannon Hoag;
-  HANDOFF_PM_NAME / HANDOFF_PM_EMAIL, HANDOFF_EMAIL=off). The wording is his own, fixed (`handoffBody`), no AI. It's an
-  AI draft, never sent. Skipped for an "updated" agreement and when a Project Handoff already went (or is drafted) to
-  that address; handled confirmations are remembered in `.hub/contract-signed.json`.
+- Project hand-off (`src/workflows/contractSigned.ts`, with each inbox check and the dashboard's "Check now"): drafted
+  once a job is SIGNED (Homebase's "Your signed ... agreement — <address>" confirmation from office@, a signed date
+  in the Homebase job, or the job at Job Prep or later) AND the DEPOSIT IS PAID (`job.contract.depositPaid`, read at
+  each pull by `contractOf` in the Homebase API connector, which searches the job for deposit/signed fields and keeps
+  what it read in `contract.fields`; or Job Prep or later). Only jobs in `REVIEW_STAGES` (Proposal Submitted, Job
+  Won, Waitlist, WA/Contract Sent, Job Prep) are drafted for. It goes to the signer (else the customer) with the
+  job's PM from Homebase copied (else HANDOFF_PM_NAME / HANDOFF_PM_EMAIL; another PM is first@forefrontteam.com and
+  named instead of "she/her"), Hunter's own wording (`handoffBody`, ending "Thank you,"), never sent. Hand-offs
+  already in Gmail (sent or drafted, by the homeowner's address) are never repeated. `handoffReview` feeds dashboard
+  card 05 "Hand-offs to the PM" (sent / draft waiting / ready / waiting on deposit / not signed) and reminder kind
+  `handoff` in the brief until it's sent. State in `.hub/contract-signed.json` (first run reads a year back).
 - Calendar event Location autofill (`src/workflows/places.ts`, GET /api/places, the drop-down under `#ev-loc`):
   job addresses first (found by street, job name or number), then locations used on recent events, then map
   addresses from Photon (`TravelClient.suggest`; Nominatim forbids type-ahead use). No key, no AI.
