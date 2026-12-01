@@ -67,7 +67,7 @@ export async function syncFiles(hub: Hub, jobNumber: number): Promise<FileSyncRe
     const target = hub.jobs.path(jobNumber, "estimate", doc.fileName);
     if (kind && !existsSync(target)) copyFileSync(path.join(dir, name), target);
     // Room measurements from Keystone Scan (the iPhone app) go in the job's sketch folder, where the estimators look.
-    if (/^room-scan-.*.(json|png|usdz)$/i.test(doc.fileName || "")) {
+    if (/^room-scan-.*\.(json|png|usdz)$/i.test(doc.fileName || "")) {
       const sk = hub.jobs.path(jobNumber, "sketch");
       mkdirSync(sk, { recursive: true });
       if (!existsSync(path.join(sk, doc.fileName))) copyFileSync(path.join(dir, name), path.join(sk, doc.fileName));

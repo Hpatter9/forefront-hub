@@ -20,6 +20,18 @@
   measurements come from DocuSketch's floor plans (its PDF and measurement images) and the walk transcript.
 - Tests expect the estimator repo at `../estimator` (or `ESTIMATOR_DIR`) and `python3` with reportlab, pdfplumber
   and Pillow.
+- Keystone for iPhone is Hunter's one phone app now (he retired the Samsung/Android app: don't bump its version or
+  build it again unless he asks). `ios/KeystoneScan` (still that name so it installs over Keystone Scan) bundles
+  `phone/assets` (index.html + app.js, shared with Android) and runs them in a WKWebView (`Sources/Shell.swift`):
+  `window.Native` is injected at document start (get from a copy of the settings, set → UserDefaults "kv.*", "setup"
+  in the Keychain), and http / pair / listen (Speech framework, `Listen.swift`) / speak (AVSpeechSynthesizer) /
+  addPhotos (camera or PHPicker, 2000px JPEG to Homebase Documents) / open / scan answer through nativeDone like the
+  Java bridge did, plus JS alert/confirm. `Native.scan(job)` (the job page's "Measure rooms", shown only when
+  `Native.scan` exists) opens `ScanViews.swift`: rooms list, whole-job totals, menu (floor plan, copy/share text,
+  ft-in or decimal, remove all), room detail (every wall, doors/windows with their wall, fixtures, baseboard, drywall,
+  volume, editable ceiling height via `RoomScan.setCeiling`, notes), the room's 3D model (USDZ from
+  `CapturedRoom.export`, QuickLook with AR), and `FloorPlan` drawn like a sketch (1 ft grid, door swings, windows,
+  fixtures to size). Send uploads json + png + each room's usdz; the laptop files all three into <job>/sketch.
 - `phone/` is the Android app (a WebView shell in Java plus `assets/index.html` and `assets/app.js`; no Gradle, built
   by `phone/build.sh` with Google's build-tools). It works without the laptop: it calls Homebase, Google and Gemini
   itself with keys handed over once by `Connect phone` (`src/workflows/phone.ts`). Same rules as here: writes ask

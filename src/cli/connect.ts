@@ -268,10 +268,9 @@ export async function connectPhone() {
   console.log("Connect your phone to Keystone\n");
   console.log("Do this at home or the office, with the phone on the SAME Wi-Fi as this computer.");
   console.log("If Windows asks whether to allow Node.js on the network, click Allow (private networks).\n");
-  console.log("FIRST TIME ONLY: install the app");
-  console.log(`  On the phone, open Chrome and go to:   http://${ip}:${s.port}`);
-  console.log("  Tap Download Keystone, open the download, tap Install.\n");
-  console.log("THEN: open Keystone on the phone and type these two things");
+  console.log("iPhone: open Keystone (installed with Sideloadly). Android (retired): open Keystone, or get the app at");
+  console.log(`  http://${ip}:${s.port} in Chrome.\n`);
+  console.log("In the app (Settings > Connect to the laptop again, or the first screen), type these two things");
   console.log(`  Address:  ${ip}:${s.port}`);
   console.log(`  Code:     ${s.code.slice(0, 3)} ${s.code.slice(3)}\n`);
   console.log(`What the phone gets: Homebase${hub.cfg.ai.geminiKey ? ", the AI (Gemini)" : " (no AI key yet: connect Gemini first)"}${existsSync(hub.cfg.gmail.tokenFile) ? ", your Google calendar and Gmail drafts" : " (no Google yet: connect Gmail first)"}, and a copy of your contacts.`);
