@@ -58,7 +58,9 @@ final class Shell: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigat
   /// `window.Native` for the page, with a copy of its settings so `get` can answer at once.
   private static func shim() -> String {
     let store = (try? JSONSerialization.data(withJSONObject: KV.all())).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-    let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? ""
+    // "1.0.0 (build 5)": the build number is GitHub's run number, so every new app file shows a new one.
+    let info = Bundle.main.infoDictionary
+    let version = "\((info?["CFBundleShortVersionString"] as? String) ?? "") (build \((info?["CFBundleVersion"] as? String) ?? "?"))"
     return """
     (function () {
       const store = \(store);
