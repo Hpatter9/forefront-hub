@@ -4,6 +4,7 @@ import type { Message, ThreadSummary } from "../connectors/gmail/types.js";
 import { confirmOrReply } from "../core/approval.js";
 import { AT_OR_PAST_PROPOSAL } from "../core/job.js";
 import type { Hub } from "../hub.js";
+import { runPython } from "../agent/geminiEstimator.js";
 import { allSigns, jobOfMail } from "./jobMail.js";
 import { estimateFiles } from "./sendoff.js";
 import { toLocalDate } from "./sync.js";
@@ -100,6 +101,48 @@ function isSentProposal(m: Message, me: string, _domain: string): boolean {
   return [...m.to, ...m.cc].map(addr).some((a) => a && a !== me && !/^office(\+\d+)?@/i.test(a));
 }
 
+/**
+ * The total printed on an estimate / agreement PDF's text: Forefront's own ("Total Job Price (Base Scope)", "Total
+ * Job Price", "Total Agreement Amount") first, then an Xactimate one ("Total Estimate", "Replacement Cost Value",
+ * "Grand Total"). Undefined when none is there.
+ */
+export function pdfTotal(text: string): number | undefined {
+  const money = String.raw`\$?\s*([\d,]+\.\d{2})`;
+  const labels = [
+    String.raw`Total Job Price \(Base Scope\)`,
+    String.raw`Total Job Price(?! with)`,
+    String.raw`Total Agreement Amount`,
+    String.raw`Total Estimate:?`,
+    String.raw`Replacement Cost Value`,
+    String.raw`Grand Total`,
+  ];
+  for (const l of labels) {
+    const m = text.match(new RegExp(`${l}[^\\d$\\n]{0,20}${money}`, "i"));
+    if (m) {
+      const v = Number(m[1].replace(/,/g, ""));
+      if (v > 0) return v;
+    }
+  }
+  return undefined;
+}
+
+/** The total on the PDF that actually went out: saved from the sent email into <job>/estimate/sent, then read. */
+async function sentPdfAmount(hub: Hub, p: { jobNumber: number; messageId: string; files: string[] }): Promise<{ amount: number; file: string } | undefined> {
+  if (hub.gmail.kind !== "google" || !p.files.length) return undefined;
+  try {
+    const dir = hub.jobs.path(p.jobNumber, "estimate", "sent");
+    const saved = await hub.gmail.saveAttachments(p.messageId, dir, /\.pdf$/i);
+    // The customer's estimate / agreement first, then any other proposal PDF (an Xactimate export).
+    const order = [...saved.filter((f) => /reconstruction|agreement/i.test(path.basename(f))), ...saved.filter((f) => !/reconstruction|agreement/i.test(path.basename(f)) && isProposalFile(path.basename(f)))];
+    for (const f of order) {
+      const text = await runPython(hub, path.join(hub.cfg.hubRoot, "scripts", "pdf_text.py"), [f, "--max-pages", "12"], hub.jobs.folder(p.jobNumber));
+      const amount = pdfTotal(text);
+      if (amount !== undefined) return { amount, file: path.basename(f) };
+    }
+  } catch { /* fall back to the estimate on file */ }
+  return undefined;
+}
+
 /** What the estimate on file adds up to (the skill's own math), falling back to what the job folder remembers. */
 async function estimateAmount(hub: Hub, n: number): Promise<number | undefined> {
   const job = hub.jobs.get(n);
@@ -137,7 +180,9 @@ export async function checkProposalsSent(hub: Hub, only?: number): Promise<Propo
         if (!job.sendoff.homebaseLoggedAt && job.sendoff.drafts.some((d) => !!p.header && d.messageId === p.header)) { done(p, "sendoff"); failed = true; continue; }
         const hb = await hub.homebase.getJob(p.jobNumber);
         if (AT_OR_PAST_PROPOSAL.has(hb.stage) && hb.stage !== PROPOSAL_SUBMITTED) { done(p, "past"); continue; }
-        let amount = await estimateAmount(hub, p.jobNumber);
+        // The PDF that went out is the truth; the estimate on file (or what the job remembers) when it can't be read.
+        const fromPdf = await sentPdfAmount(hub, p);
+        let amount = fromPdf?.amount ?? (await estimateAmount(hub, p.jobNumber));
         const needStage = hb.stage !== PROPOSAL_SUBMITTED;
         const same = amount !== undefined && hb.proposalAmount !== undefined && Math.abs(hb.proposalAmount - amount) < 0.005;
         const needProposal = !(same && hb.proposalSubmittedAt);
@@ -146,7 +191,7 @@ export async function checkProposalsSent(hub: Hub, only?: number): Promise<Propo
         const details = [
           `You sent ${p.files.join(", ")} to ${p.to.map((a) => a.replace(/<.*>/, "").replace(/"/g, "").trim() || addr(a)).slice(0, 4).join(", ")} on ${date}.`,
           amount !== undefined
-            ? `Proposal amount ${usd(amount)} (Homebase now: ${hb.proposalAmount !== undefined ? usd(hb.proposalAmount) : "blank"}), submitted ${date}. This starts the Day 2/5/10/21 follow-ups.`
+            ? `Proposal amount ${usd(amount)}${fromPdf ? ` (read from ${fromPdf.file})` : ""} (Homebase now: ${hb.proposalAmount !== undefined ? usd(hb.proposalAmount) : "blank"}), submitted ${date}. This starts the Day 2/5/10/21 follow-ups.`
             : `Keystone doesn't know this estimate's total. Type the amount you sent in the box (for example 7188.14) and it will be saved with the date ${date}.`,
           hub.homebase.kind === "api" && date !== today && needProposal ? `Note: Homebase records today's date (${today}) for the proposal; it can't be backdated.` : "",
           needStage ? `Stage ${hb.stage || "?"} -> ${PROPOSAL_SUBMITTED}` : `Stage stays ${hb.stage}`,

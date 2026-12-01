@@ -12,7 +12,8 @@
   (or by an explicit, confirmed request). `proposalSent` looks through Sent mail (after every send from Keystone and
   with each inbox check) for an email from Hunter to anyone but the office logging copy (customer, adjuster, or a
   coworker for their customer), on one job, with an estimate / proposal / agreement PDF (or an estimate email with a
-  PDF, for Xactimate exports named like "YOUNG-COSPRINGS-RC.pdf"); it asks once per email on a card (a typed amount replaces the estimate's total), then
+  PDF, for Xactimate exports named like "YOUNG-COSPRINGS-RC.pdf"); the amount is read from the PDF that went out (saved to <job>/estimate/sent, `pdfTotal`:
+  "Total Job Price (Base Scope)" / "Total Agreement Amount" / Xactimate "Total Estimate"), else the estimate on file; it asks once per email on a card (a typed amount replaces it), then
   writes amount + date and moves the job to Proposal Submitted. At Proposal Submitted it only refreshes the amount;
   past it, nothing. Handled emails are remembered in `.hub/proposals-sent.json`.
 - Test data is fictional (fixtures/). Don't commit real customer data, Homebase snapshots, `.env` or `auth/`.

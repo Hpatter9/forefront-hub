@@ -2,7 +2,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkProposalsSent, isProposalFile, typedAmount } from "../src/workflows/proposalSent.js";
+import { execFileSync } from "node:child_process";
+import { checkProposalsSent, isProposalFile, pdfTotal, typedAmount } from "../src/workflows/proposalSent.js";
 import { pullJob } from "../src/workflows/pull.js";
 import { testHub } from "./helpers.js";
 
@@ -97,5 +98,24 @@ describe("an estimate sent any way moves the job to Proposal Submitted", () => {
     const ref = await hub.gmail.createDraft({ to: ["kari@forefrontteam.com"], bcc: ["office+9001@forefrontteam.com"], subject: "Sample – 123 Main St – Reconstruction Estimate", body: "For your customer.", attachments: [pdf("SAMPLE-DENVER-RC.pdf")] });
     gmail.markSent(ref.id, "2026-11-06T16:00:00Z");
     expect((await checkProposalsSent(hub)).map((x) => x.result)).toEqual(["updated"]);
+  });
+});
+
+describe("the total read from the PDF that was sent", () => {
+  it("finds Forefront's and Xactimate's totals in the PDFs the skill renders", () => {
+    const out = mkdtempSync(path.join(os.tmpdir(), "pdf-total-"));
+    const est = process.env.ESTIMATOR_DIR ?? path.resolve("..", "estimator");
+    execFileSync("python3", [path.join(est, "skill/forefront-estimate/scripts/render.py"), "fixtures/estimate-sample.json", "--out", out]);
+    const read = (f: string) => execFileSync("python3", ["scripts/pdf_text.py", path.join(out, f)]).toString();
+    const customer = pdfTotal(read("Sample - Reconstruction Estimate.pdf"));
+    expect(customer).toBeGreaterThan(0);
+    expect(pdfTotal(read("Sample - Reconstruction Agreement.pdf"))).toBe(customer);
+    expect(pdfTotal(read("Sample - Xactimate Estimate.pdf"))).toBeGreaterThan(0);
+  });
+
+  it("takes the base scope when there are options, and nothing when there's no total", () => {
+    expect(pdfTotal("Base Scope $7,188.14\nTotal Job Price (Base Scope) $7,188.14\nTotal Job Price with Optional Tile $9,002.00")).toBe(7188.14);
+    expect(pdfTotal("Replacement Cost Value 12,345.60")).toBe(12345.6);
+    expect(pdfTotal("Payment for the full Total Job Price is Owner's responsibility.")).toBeUndefined();
   });
 });
