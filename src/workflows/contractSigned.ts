@@ -203,6 +203,7 @@ export async function checkContractsSigned(hub: Hub): Promise<HandoffResult[]> {
     for (const j of hub.jobs.active().filter((x) => REVIEW_STAGES.includes(x.stage))) {
       const line = handoffLine(hub, j, state);
       if (line.status !== "ready" || !line.to) continue;
+      if (!/[^\s<@]+@[^\s>@]+\.\w+/.test(line.to)) { hub.say(`#${j.jobNumber}: the homeowner's email in Homebase ("${line.to}") isn't a real address, so the hand-off wasn't drafted. Fix it in Homebase and press Draft it now again.`); continue; }
       const pm = pmFor(hub, j);
       const sig = state.signed[String(j.jobNumber)];
       const name = sig?.name || j.customer.attention || j.customer.name || "";

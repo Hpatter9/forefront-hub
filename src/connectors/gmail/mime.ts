@@ -90,6 +90,31 @@ export function replyRefs(references: string | undefined, inReplyTo: string): st
   return [...new Set(ids)].slice(-20).join(" ");
 }
 
+/**
+ * A list of addresses as a header Gmail accepts. Each entry may be "Name <a@b.com>", a bare address, or something
+ * messier from a job file ("Smith, John <j@x.com>", "a@x.com; b@y.com", a name with quotes or accents): every real
+ * address in it is kept, the name is quoted (and encoded when it isn't plain ASCII), and entries with no address
+ * are dropped instead of breaking the whole draft ("Invalid To header").
+ */
+export function addressList(list: string[]): string {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of list) {
+    const emails = String(entry ?? "").match(/[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) ?? [];
+    // A display name only when the entry is one address with a name in front of it ("Name <a@b.com>").
+    const named = emails.length === 1 ? String(entry).match(/^\s*"?([^"<]*?)"?\s*<[^>]+>\s*$/) : null;
+    const name = (named?.[1] ?? "").replace(/["\\\r\n]/g, "").trim();
+    for (const e of emails) {
+      const key = e.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!name || name.toLowerCase() === key) { out.push(e); continue; }
+      out.push(/^[\x20-\x7e]*$/.test(name) ? `"${name}" <${e}>` : `${encodeHeader(name)} <${e}>`);
+    }
+  }
+  return out.join(", ");
+}
+
 /** A complete RFC 822 message (multipart/mixed: text + HTML alternative, then attachments). */
 export function buildMime(d: DraftInput & { from: string; messageId: string; signatureHtml?: string }): string {
   const boundary = `mixed_${Math.random().toString(36).slice(2)}`;
@@ -97,9 +122,9 @@ export function buildMime(d: DraftInput & { from: string; messageId: string; sig
   const text = messageText(d, d.signatureHtml);
   const headers = [
     `From: ${d.from}`,
-    d.to.length ? `To: ${d.to.join(", ")}` : "",
-    d.cc?.length ? `Cc: ${d.cc.join(", ")}` : "",
-    d.bcc.length ? `Bcc: ${d.bcc.join(", ")}` : "",
+    addressList(d.to) ? `To: ${addressList(d.to)}` : "",
+    d.cc?.length && addressList(d.cc) ? `Cc: ${addressList(d.cc)}` : "",
+    d.bcc.length && addressList(d.bcc) ? `Bcc: ${addressList(d.bcc)}` : "",
     `Subject: ${encodeHeader(d.subject)}`,
     `Message-ID: ${d.messageId}`,
     d.inReplyTo ? `In-Reply-To: ${d.inReplyTo}\r\nReferences: ${replyRefs(d.references, d.inReplyTo)}` : "",
