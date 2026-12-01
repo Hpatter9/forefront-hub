@@ -12,10 +12,10 @@ import WebKit
  *   pair                 the one-time handover from Connect phone on the laptop
  *   listen / speak / quiet   speech to text and reading aloud
  *   addPhotos            camera or library, shrunk to 2000px JPEG, posted to the job's Documents in Homebase
- *   scan                 measure rooms with LiDAR for a job (the native scanner screens)
+ *   scan                 measure rooms with LiDAR for a job, or with no job number the scans not on a job yet
  *   open                 phone numbers, emails, maps and links open in the iPhone's own apps
  */
-struct ScanRequest: Identifiable { let id: String; let job: Job }
+struct ScanRequest: Identifiable { let id: String; let job: Job? }
 struct ListenRequest: Identifiable { let id: String }
 struct PhotoRequest { let id: String; let url: String; let headers: [String: String]; let title: String }
 enum PhotoSource: Int, Identifiable { case camera, library; var id: Int { rawValue } }
@@ -220,7 +220,12 @@ final class Shell: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigat
 
   private func scan(_ id: String, _ j: [String: Any]) {
     let n = (j["jobNumber"] as? Int) ?? Int("\(j["jobNumber"] ?? "")") ?? 0
-    guard n > 0 else { return done(id, ["error": "Open a job first."]) }
+    // No job number: the scans that aren't on a job yet (a house scanned before the job is in Homebase).
+    guard n > 0 else {
+      lastScan = (0, false)
+      DispatchQueue.main.async { self.scanRequest = ScanRequest(id: id, job: nil) }
+      return
+    }
     let job = Job(id: j["id"] as? String ?? "", jobNumber: n, name: j["name"] as? String ?? "", address: j["address"] as? String ?? "", stage: j["stage"] as? String ?? "")
     lastScan = (scans.scan(for: job).rooms.count, false)
     DispatchQueue.main.async { self.scanRequest = ScanRequest(id: id, job: job) }

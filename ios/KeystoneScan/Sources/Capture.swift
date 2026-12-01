@@ -19,8 +19,8 @@ enum CaptureMode { case room, house }
 
 /// Apple's room scanner (RoomPlan) with Keystone's live display around it: a card at the top with the time and what's
 /// been found so far (walls, doors, windows, fixtures, the floor area and ceiling height as they fill in), a coaching
-/// line when the scanner needs something, a mini floor plan that draws itself, a tap on the phone each time something
-/// new is found. (What Hunter says goes in his walk recording, not here.)
+/// line when the scanner needs something, a tap on the phone each time something new is found. (No floor plan while
+/// scanning: it's a button on the job's screen afterwards, next to the 3D view.) (What Hunter says goes in his walk recording, not here.)
 ///
 /// Whole-house mode keeps one AR session running from room to room ("Next room" ends a room without losing where the
 /// phone is), so Apple can stitch every room into one model in the right places when he taps Finish.
@@ -37,23 +37,21 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   private var lastRoom: CapturedPiece?
 
   // The live display.
-  private let card = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+  private let card = UIView()
   private let titleLabel = UILabel()
   private let countsLabel = UILabel()
   private let sizeLabel = UILabel()
   private let coach = PaddedLabel()
   private let toast = PaddedLabel()
-  private let plan = MiniPlanView()
-  private let planCard = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
   private var started = Date()
   private var clock: Timer?
   private var counts = (walls: 0, doors: 0, windows: 0, things: 0)
   private let tap = UIImpactFeedbackGenerator(style: .light)
   private let success = UINotificationFeedbackGenerator()
 
-  private lazy var cancelButton: UIButton = button("Cancel", UIColor(white: 0.25, alpha: 0.9)) { [weak self] in self?.cancel() }
-  private lazy var nextButton: UIButton = button("Next room", .systemBlue) { [weak self] in self?.nextRoom() }
-  private lazy var doneButton: UIButton = button(mode == .house ? "Finish" : "Done with this room", mode == .house ? .systemGreen : .systemBlue) { [weak self] in self?.done() }
+  private lazy var cancelButton: UIButton = button("Cancel", K.ui(0x071428, 0.92), K.ui(0xeaf3ff), border: K.ui(0x1d3a66)) { [weak self] in self?.cancel() }
+  private lazy var nextButton: UIButton = button("Next room", K.ui(0x0f2748, 0.95), K.ui(0x7fd0ff), border: K.ui(0x7fd0ff)) { [weak self] in self?.nextRoom() }
+  private lazy var doneButton: UIButton = button(mode == .house ? "Finish" : "Done with this room", K.ui(0x7fd0ff), K.ui(0x06203c)) { [weak self] in self?.done() }
 
   override init(nibName: String?, bundle: Bundle?) { super.init(nibName: nibName, bundle: bundle) }
   required init?(coder: NSCoder) { super.init(coder: coder) }
@@ -73,35 +71,30 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   private func buildDisplay() {
     let safe = view.safeAreaLayoutGuide
 
-    card.layer.cornerRadius = 22; card.clipsToBounds = true
+    card.layer.cornerRadius = 20; card.clipsToBounds = true
+    card.backgroundColor = K.ui(0x0f2748, 0.92)
+    card.layer.borderWidth = 1; card.layer.borderColor = K.ui(0x1d3a66).cgColor
     card.translatesAutoresizingMaskIntoConstraints = false
-    titleLabel.font = .systemFont(ofSize: 15, weight: .semibold); titleLabel.textColor = UIColor(white: 1, alpha: 0.75)
-    countsLabel.font = .systemFont(ofSize: 19, weight: .semibold); countsLabel.textColor = .white; countsLabel.adjustsFontSizeToFitWidth = true
+    titleLabel.font = .systemFont(ofSize: 15, weight: .semibold); titleLabel.textColor = K.ui(0xa9c3e6)
+    countsLabel.font = .systemFont(ofSize: 19, weight: .semibold); countsLabel.textColor = K.ui(0xeaf3ff); countsLabel.adjustsFontSizeToFitWidth = true
     countsLabel.attributedText = countsText()
-    sizeLabel.font = .monospacedDigitSystemFont(ofSize: 17, weight: .regular); sizeLabel.textColor = UIColor(white: 1, alpha: 0.9); sizeLabel.numberOfLines = 2
+    sizeLabel.font = .monospacedDigitSystemFont(ofSize: 17, weight: .regular); sizeLabel.textColor = K.ui(0xeaf3ff); sizeLabel.numberOfLines = 2
     sizeLabel.text = mode == .house ? "Start in one room. Tap Next room as you walk into each new one." : "Walk slowly around the edge of the room"
     let stack = UIStackView(arrangedSubviews: [titleLabel, countsLabel, sizeLabel])
     stack.axis = .vertical; stack.spacing = 4
     stack.translatesAutoresizingMaskIntoConstraints = false
-    card.contentView.addSubview(stack)
+    card.addSubview(stack)
     view.addSubview(card)
 
-    coach.font = .systemFont(ofSize: 17, weight: .bold); coach.textColor = .black; coach.backgroundColor = UIColor.systemYellow
+    coach.font = .systemFont(ofSize: 17, weight: .bold); coach.textColor = K.ui(0x06203c); coach.backgroundColor = K.ui(0xffb38a)
     coach.layer.cornerRadius = 16; coach.clipsToBounds = true; coach.textAlignment = .center; coach.alpha = 0
     coach.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(coach)
 
-    toast.font = .systemFont(ofSize: 17, weight: .semibold); toast.textColor = .white; toast.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.92)
+    toast.font = .systemFont(ofSize: 17, weight: .semibold); toast.textColor = K.ui(0x06203c); toast.backgroundColor = K.ui(0x9be0b4, 0.95)
     toast.layer.cornerRadius = 16; toast.clipsToBounds = true; toast.textAlignment = .center; toast.numberOfLines = 2; toast.alpha = 0
     toast.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(toast)
-
-    planCard.layer.cornerRadius = 18; planCard.clipsToBounds = true
-    planCard.translatesAutoresizingMaskIntoConstraints = false
-    plan.translatesAutoresizingMaskIntoConstraints = false
-    plan.backgroundColor = .clear
-    planCard.contentView.addSubview(plan)
-    view.addSubview(planCard)
 
     let bar = UIStackView(arrangedSubviews: mode == .house ? [cancelButton, nextButton, doneButton] : [cancelButton, doneButton])
     bar.axis = .horizontal; bar.spacing = 10; bar.distribution = mode == .house ? .fillEqually : .fillProportionally
@@ -112,10 +105,10 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
       card.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 14),
       card.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -14),
       card.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
-      stack.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor, constant: 18),
-      stack.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor, constant: -14),
-      stack.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: 10),
-      stack.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor, constant: -14),
+      stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 18),
+      stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+      stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
+      stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
 
       coach.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 10),
       coach.centerXAnchor.constraint(equalTo: view.centerXAnchor),
@@ -125,15 +118,6 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
       toast.centerYAnchor.constraint(equalTo: view.centerYAnchor),
       toast.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -40),
       toast.heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
-
-      planCard.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 14),
-      planCard.bottomAnchor.constraint(equalTo: bar.topAnchor, constant: -12),
-      planCard.widthAnchor.constraint(equalToConstant: 150),
-      planCard.heightAnchor.constraint(equalToConstant: 150),
-      plan.leadingAnchor.constraint(equalTo: planCard.contentView.leadingAnchor, constant: 10),
-      plan.trailingAnchor.constraint(equalTo: planCard.contentView.trailingAnchor, constant: -10),
-      plan.topAnchor.constraint(equalTo: planCard.contentView.topAnchor, constant: 10),
-      plan.bottomAnchor.constraint(equalTo: planCard.contentView.bottomAnchor, constant: -10),
 
       bar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 14),
       bar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -14),
@@ -158,7 +142,6 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     started = Date()
     counts = (0, 0, 0, 0)
     countsLabel.attributedText = countsText()
-    plan.room = nil
     phase = .scanning
     setButtons(enabled: true)
     tick()
@@ -191,9 +174,10 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     return out
   }
 
-  private func button(_ title: String, _ color: UIColor, _ action: @escaping () -> Void) -> UIButton {
+  private func button(_ title: String, _ color: UIColor, _ ink: UIColor, border: UIColor? = nil, _ action: @escaping () -> Void) -> UIButton {
     var c = UIButton.Configuration.filled()
-    c.title = title; c.baseBackgroundColor = color; c.cornerStyle = .large
+    c.title = title; c.baseBackgroundColor = color; c.baseForegroundColor = ink; c.cornerStyle = .large
+    if let border { c.background.strokeColor = border; c.background.strokeWidth = 1 }
     c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { var a = $0; a.font = .boldSystemFont(ofSize: 18); return a }
     c.titleLineBreakMode = .byTruncatingTail
     return UIButton(configuration: c, primaryAction: UIAction { _ in action() })
@@ -283,7 +267,6 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     if r.floorAreaSF > 0 {
       sizeLabel.text = "\(final ? "" : "about ")\(Int(r.floorAreaSF.rounded())) SF floor · \(Int(r.perimeterLF.rounded())) LF around\(r.ceilingHeightFt > 0 ? "\nceiling \(Measure.feetInches(r.ceilingHeightFt)) · walls \(Int(r.netWallAreaSF.rounded())) SF" : "")"
     }
-    plan.room = r
   }
 
   private func showCoach(_ text: String) {
@@ -319,7 +302,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
       show(measured, final: true)
       setButtons(enabled: true)
       doneButton.configuration?.title = error == nil ? "Use this room" : "Use it anyway"
-      doneButton.configuration?.baseBackgroundColor = .systemGreen
+      doneButton.configuration?.baseBackgroundColor = K.ui(0x9be0b4)
       cancelButton.configuration?.title = "Throw away"
     case .house:
       pieces.append(piece)
@@ -349,42 +332,6 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
         self.onFinish?(CaptureResult(pieces: done, house: house))
       }
     }
-  }
-}
-
-/// The room from above, drawn as it fills in: floor, walls, doors in orange, windows in blue.
-final class MiniPlanView: UIView {
-  var room: RoomScan? { didSet { setNeedsDisplay() } }
-
-  override func draw(_ rect: CGRect) {
-    guard let room, let g = UIGraphicsGetCurrentContext() else { return }
-    let pts = room.walls.flatMap { [$0.start, $0.end] } + room.outline
-    guard let minX = pts.map({ $0[0] }).min(), let maxX = pts.map({ $0[0] }).max(), let minY = pts.map({ $0[1] }).min(), let maxY = pts.map({ $0[1] }).max() else {
-      let s = "Walls show here as they're found" as NSString
-      s.draw(in: rect.insetBy(dx: 6, dy: 40), withAttributes: [.font: UIFont.systemFont(ofSize: 12), .foregroundColor: UIColor(white: 1, alpha: 0.6)])
-      return
-    }
-    let k = min(rect.width / CGFloat(max(1, maxX - minX)), rect.height / CGFloat(max(1, maxY - minY)))
-    let ox = rect.midX - CGFloat(minX + maxX) / 2 * k, oy = rect.midY - CGFloat(minY + maxY) / 2 * k
-    func p(_ v: [Double]) -> CGPoint { CGPoint(x: ox + CGFloat(v[0]) * k, y: oy + CGFloat(v[1]) * k) }
-    if room.outline.count >= 3 {
-      g.beginPath(); g.move(to: p(room.outline[0])); for v in room.outline.dropFirst() { g.addLine(to: p(v)) }; g.closePath()
-      UIColor(white: 1, alpha: 0.15).setFill(); g.fillPath()
-    }
-    g.setLineCap(.round)
-    g.setStrokeColor(UIColor.white.cgColor); g.setLineWidth(3)
-    for w in room.walls where w.start.count == 2 && w.end.count == 2 { g.move(to: p(w.start)); g.addLine(to: p(w.end)) }
-    g.strokePath()
-    for (list, color) in [(room.doors, UIColor.systemOrange), (room.windows, UIColor.systemCyan), (room.openings, UIColor.lightGray)] {
-      g.setStrokeColor(color.cgColor); g.setLineWidth(5)
-      for o in list where o.center.count == 2 && o.along.count == 2 {
-        let h = o.widthFt / 2
-        g.move(to: p([o.center[0] - o.along[0] * h, o.center[1] - o.along[1] * h])); g.addLine(to: p([o.center[0] + o.along[0] * h, o.center[1] + o.along[1] * h]))
-      }
-      g.strokePath()
-    }
-    g.setFillColor(UIColor.systemGreen.withAlphaComponent(0.7).cgColor)
-    for o in room.objects { if let c = o.center, c.count == 2 { let q = p(c); g.fillEllipse(in: CGRect(x: q.x - 3, y: q.y - 3, width: 6, height: 6)) } }
   }
 }
 

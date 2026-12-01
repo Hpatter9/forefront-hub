@@ -133,6 +133,7 @@
 <section class="view" id="v-jobs" hidden>
   <div class="top"><button class="back" type="button" data-go="home" aria-label="Back to home"><svg><use href="#i-back"/></svg></button><h1>Jobs</h1></div>
   <label class="f">Find a job<input type="search" id="j-q" placeholder="Name, street or number" autocomplete="off"></label>
+  <button class="btn line" type="button" id="j-scan" hidden>📐 Scan rooms (no job yet)</button>
   <p class="cap" id="j-cap">RECENT</p>
   <div class="scroll" id="jobs"></div>
 </section>
@@ -469,6 +470,8 @@ $("#job").addEventListener("click", (e) => {
 });
 /** iPhone only: measure the job's rooms with the LiDAR scanner. The scanner keeps the rooms on the phone until
  *  they're sent to the job's Documents in Homebase (Keystone on the laptop puts them in the job for the estimate). */
+// iPhone: scan a house before its job is in Homebase; the scanner keeps it until it's put on a job.
+if (window.Native && Native.scan) { $("#j-scan").hidden = false; $("#j-scan").onclick = () => call("scan", { jobNumber: 0 }); }
 async function measure(j) {
   const st = $("#measure-state");
   const r = await call("scan", { jobNumber: j.jobNumber, name: j.name, address: j.address || "", stage: j.stage || "" });

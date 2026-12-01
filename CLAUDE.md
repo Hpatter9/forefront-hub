@@ -27,14 +27,17 @@
   in the Keychain), and http / pair / listen (Speech framework, `Listen.swift`) / speak (AVSpeechSynthesizer) /
   addPhotos (camera or PHPicker, 2000px JPEG to Homebase Documents) / open / scan answer through nativeDone like the
   Java bridge did, plus JS alert/confirm. `Native.scan(job)` (the job page's "Measure rooms", shown only when
-  `Native.scan` exists) opens `ScanViews.swift`: rooms list, whole-job totals, menu (copy/share text,
+  `Native.scan` exists; `{jobNumber: 0}` from the Jobs screen's "Scan rooms (no job yet)" opens `DraftsView`: scans kept under
+  a negative number until "Put it on a job" (`JobPicker`, `ScanStore.move`) moves rooms and models onto the job) opens `ScanViews.swift`, styled
+  like the web screens (`Theme.swift`: K colors, KScreen/KCard/KButton/KRow): rooms list, whole-job totals, menu (copy/share text,
   ft-in or decimal, remove all; no floor plan screen, Hunter uses the 3D model), room detail (every wall, doors/windows with their wall, fixtures, baseboard, drywall,
-  volume, editable ceiling height via `RoomScan.setCeiling`, notes), the room's 3D model (USDZ from
-  `CapturedRoom.export`, QuickLook with AR), and `FloorPlan` (only for the sketch png sent to Homebase) drawn like a sketch (1 ft grid, door swings, windows,
+  volume, editable ceiling height via `RoomScan.setCeiling`, notes), the 3D model (USDZ from
+  `CapturedRoom.export`) in a plain SceneKit viewer (`Viewers.swift` `ModelViewer`: no AR; Angled / From above / Front), and
+  `FloorPlan` (the sketch png sent to Homebase, also shown by the Floor plan button in `FloorPlanViewer`) drawn like a sketch (1 ft grid, door swings, windows,
   fixtures to size). Send uploads json + png + each room's usdz; the laptop files all three into <job>/sketch.
   While scanning (`Capture.swift`), the controller is also the RoomCaptureSession delegate: a live card (timer, walls /
   doors / windows / fixtures found with a haptic tap on each new one, floor SF and ceiling as they fill in via
-  `Measure.room` on each update), coaching from the session's instructions, a `MiniPlanView` drawing itself, and a
+  `Measure.room` on each update), coaching from the session's instructions (no floor plan while scanning), and a
   summary with "Use this room" / "Throw away" once Apple has processed the room.
   Whole house (`CaptureMode.house`, "Scan the whole house"): one ARSession through `RoomCaptureView(frame:arSession:)`,
   "Next room" = `captureSession.stop(pauseARSession: false)` then run again, "Finish" stitches the rooms with

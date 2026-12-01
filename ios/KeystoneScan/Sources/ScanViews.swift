@@ -1,10 +1,10 @@
-import QuickLook
 import RoomPlan
 import SwiftUI
 import UIKit
 
 /// Each job's scanned rooms, kept on the phone (Documents/scans/<job>.json, 3D models in Documents/scans/<job>/)
-/// until they're sent, so a lost signal or a closed app doesn't lose a scan.
+/// until they're sent, so a lost signal or a closed app doesn't lose a scan. A scan made before there's a job in
+/// Homebase gets a negative number (minus the time it was started) until it's put on a job.
 final class ScanStore: ObservableObject {
   @Published var scans: [Int: JobScan] = [:]
 
@@ -16,13 +16,21 @@ final class ScanStore: ObservableObject {
     let u = modelFolder(n).appendingPathComponent(m)
     return FileManager.default.fileExists(atPath: u.path) ? u : nil
   }
+  func houseURL(_ s: JobScan) -> URL? {
+    guard let m = s.houseModel else { return nil }
+    let u = modelFolder(s.jobNumber).appendingPathComponent(m)
+    return FileManager.default.fileExists(atPath: u.path) ? u : nil
+  }
+
+  private func load(_ n: Int) -> JobScan? {
+    guard let d = try? Data(contentsOf: file(n)) else { return nil }
+    let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+    return try? dec.decode(JobScan.self, from: d)
+  }
 
   func scan(for job: Job) -> JobScan {
     if let s = scans[job.jobNumber] { return s }
-    if let d = try? Data(contentsOf: file(job.jobNumber)) {
-      let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-      if let s = try? dec.decode(JobScan.self, from: d) { scans[job.jobNumber] = s; return s }
-    }
+    if let s = load(job.jobNumber) { scans[job.jobNumber] = s; return s }
     return JobScan(jobNumber: job.jobNumber, jobName: job.name, address: job.address, rooms: [])
   }
 
@@ -32,14 +40,97 @@ final class ScanStore: ObservableObject {
     let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]; e.dateEncodingStrategy = .iso8601
     try? e.encode(s).write(to: file(s.jobNumber), options: .atomic)
   }
+
+  /// Scans not on a job yet, newest first.
+  func drafts() -> [JobScan] {
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+    return names.compactMap { n -> JobScan? in
+      guard n.hasSuffix(".json"), let num = Int(n.dropLast(5)), num < 0 else { return nil }
+      return scans[num] ?? load(num)
+    }
+    .filter { !$0.rooms.isEmpty }
+    .sorted { $0.jobNumber < $1.jobNumber }
+  }
+
+  func newDraftNumber() -> Int { -Int(Date().timeIntervalSince1970) }
+
+  func remove(_ n: Int) {
+    scans[n] = nil
+    try? FileManager.default.removeItem(at: file(n))
+    try? FileManager.default.removeItem(at: modelFolder(n))
+  }
+
+  /// Puts a scan made without a job onto a job: its rooms (renamed "Bedroom 2" if the job has a Bedroom already) and
+  /// 3D models join whatever the job already has, and the no-job scan is gone.
+  func move(_ draft: JobScan, to job: Job) -> JobScan {
+    var target = scan(for: job)
+    let to = modelFolder(job.jobNumber)
+    try? FileManager.default.createDirectory(at: to, withIntermediateDirectories: true)
+    let from = modelFolder(draft.jobNumber)
+    for name in (try? FileManager.default.contentsOfDirectory(atPath: from.path)) ?? [] {
+      try? FileManager.default.moveItem(at: from.appendingPathComponent(name), to: to.appendingPathComponent(name))
+    }
+    for var r in draft.rooms {
+      let taken = Set(target.rooms.map(\.name))
+      if taken.contains(r.name) { var i = 2; while taken.contains("\(r.name) \(i)") { i += 1 }; r.name = "\(r.name) \(i)" }
+      target.rooms.append(r)
+    }
+    if draft.houseModel != nil { target.houseModel = draft.houseModel }
+    if target.address.isEmpty { target.address = job.address }
+    target.jobName = job.name
+    save(target)
+    remove(draft.jobNumber)
+    return target
+  }
 }
 
-/// Everything about measuring one job, as one screen stack that slides up over Keystone.
+/// Everything about measuring, as one screen stack that slides up over Keystone: one job's rooms, or (opened from
+/// the Jobs screen) the scans that aren't on a job yet.
 struct ScanFlow: View {
-  let job: Job
+  let job: Job?
   let close: (_ rooms: Int, _ sent: Bool) -> Void
   var body: some View {
-    NavigationStack { JobScanView(job: job, close: close) }
+    NavigationStack {
+      if let job { JobScanView(job: job, close: close) } else { DraftsView(close: close) }
+    }
+    .preferredColorScheme(.dark)
+  }
+}
+
+/// Scans made before the job was in Homebase: start a new one, or open one to keep scanning or put it on a job.
+struct DraftsView: View {
+  @EnvironmentObject var store: ScanStore
+  let close: (_ rooms: Int, _ sent: Bool) -> Void
+  @State private var list: [JobScan] = []
+  @State private var open: Int?
+
+  var body: some View {
+    KScreen(title: "Scan without a job", leadingIcon: "xmark", leading: { close(0, false) }) {
+      Text("Scan now and put it on the job later, when it's in Homebase. The scans stay on this phone until then.")
+        .font(.system(size: 17)).foregroundStyle(K.muted)
+      KButton(title: "Start a new scan", icon: "plus", kind: .primary) { open = store.newDraftNumber() }
+        .disabled(!RoomCaptureSession.isSupported)
+      if !RoomCaptureSession.isSupported { Text("This iPhone has no LiDAR scanner, so it can't measure rooms.").foregroundStyle(K.warn) }
+      if !list.isEmpty {
+        KCap("Waiting for a job")
+        ForEach(list, id: \.jobNumber) { s in
+          Button { open = s.jobNumber } label: {
+            KRow(title: s.jobName.isEmpty ? "Scan from \(started(s))" : s.jobName, sub: "\(s.rooms.count) room\(s.rooms.count == 1 ? "" : "s") · \(Fmt.sf(s.floorSF)) floor · \(started(s))", badge: s.houseModel != nil ? "house" : nil)
+          }
+          .buttonStyle(.plain)
+        }
+      }
+    }
+    .navigationDestination(item: $open) { n in
+      JobScanView(job: Job(id: "", jobNumber: n, name: store.drafts().first { $0.jobNumber == n }?.jobName ?? "", address: "", stage: ""), close: close)
+    }
+    .onAppear { list = store.drafts() }
+    .onChange(of: open) { if open == nil { list = store.drafts() } }
+  }
+
+  private func started(_ s: JobScan) -> String {
+    let d = Date(timeIntervalSince1970: TimeInterval(-s.jobNumber))
+    return d.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())
   }
 }
 
@@ -47,129 +138,125 @@ private let roomNames = ["Kitchen", "Living Room", "Dining Room", "Family Room",
 
 struct JobScanView: View {
   @EnvironmentObject var store: ScanStore
+  @Environment(\.dismiss) private var dismiss
   @AppStorage("units") private var units = "ftin"
-  let job: Job
+  @State private var job: Job
   let close: (_ rooms: Int, _ sent: Bool) -> Void
+
+  init(job: Job, close: @escaping (_ rooms: Int, _ sent: Bool) -> Void) {
+    _job = State(initialValue: job)
+    self.close = close
+  }
 
   @State private var scan: JobScan?
   @State private var capturing = false
   @State private var captureMode = CaptureMode.room
   @State private var pending: CapturedPiece?
-  @State private var preview: URL?
+  @State private var model: ShownModel?
+  @State private var plan: ShownPlan?
+  @State private var pickModel = false
   @State private var naming = false
   @State private var roomName = ""
   @State private var sending = false
   @State private var sent = false
   @State private var status: String?
   @State private var confirmClear = false
+  @State private var picking = false
+  @State private var picked: Job?
+  @State private var openRoom: UUID?
+
+  private var isDraft: Bool { job.jobNumber < 0 }
 
   var body: some View {
-    List {
-      Section {
-        VStack(alignment: .leading, spacing: 4) {
-          Text(job.address.isEmpty ? "No address in Homebase" : job.address).font(.subheadline)
-          if !job.stage.isEmpty { Text(job.stage).font(.caption).foregroundStyle(.secondary) }
+    KScreen(title: title, subtitle: subtitle, leadingIcon: isDraft ? "chevron.left" : "xmark", leading: leave, trailing: { menu }) {
+      if isDraft {
+        KField(label: "What is it? (so you can find it later)", placeholder: "Address or the owner's name", text: Binding(
+          get: { scan?.jobName ?? "" },
+          set: { v in var s = scan ?? store.scan(for: job); s.jobName = v; scan = s; if !s.rooms.isEmpty { store.save(s) } }
+        ))
+      }
+
+      if RoomCaptureSession.isSupported {
+        KButton(title: "Scan the whole house", icon: "house.fill", kind: .primary) { captureMode = .house; capturing = true }
+        KButton(title: "Scan one room", icon: "viewfinder", kind: .line) { captureMode = .room; capturing = true }
+        if scan?.rooms.isEmpty ?? true {
+          Text("Whole house: start in one room and tap Next room as you walk into each new one; Finish puts the house together. Walk slowly and keep the floor and the tops of the walls in view.")
+            .font(.system(size: 16)).foregroundStyle(K.muted)
         }
-        Button { captureMode = .house; capturing = true } label: {
-          Label("Scan the whole house", systemImage: "house.fill").font(.title3.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 50)
-        }
-        .buttonStyle(.borderedProminent)
-        .disabled(!RoomCaptureSession.isSupported)
-        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
-        Button { captureMode = .room; capturing = true } label: {
-          Label("Scan one room", systemImage: "camera.metering.matrix").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
-        }
-        .buttonStyle(.bordered)
-        .disabled(!RoomCaptureSession.isSupported)
-        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
-      } footer: {
-        Text(RoomCaptureSession.isSupported
-          ? "Whole house: start in one room and tap Next room as you walk into each new one; Finish puts the house together. Walk slowly and keep the floor and the tops of the walls in view."
-          : "This iPhone has no LiDAR scanner, so it can't measure rooms.")
+      } else {
+        Text("This iPhone has no LiDAR scanner, so it can't measure rooms.").foregroundStyle(K.warn)
       }
 
       if let scan, !scan.rooms.isEmpty {
-        if let house = houseURL {
-          Section {
-            Button { preview = house } label: { Label("Whole house in 3D", systemImage: "cube.transparent").font(.headline).frame(maxWidth: .infinity, minHeight: 40) }
-              .buttonStyle(.borderedProminent)
-          }
-        }
-        Section("Rooms") {
-          ForEach(scan.rooms) { r in
-            NavigationLink(value: r.id) {
-              VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                  Text(r.name).font(.headline)
-                  if store.modelURL(job.jobNumber, r) != nil { Image(systemName: "cube").foregroundStyle(.secondary).font(.caption) }
-                  if let n = r.notes, !n.isEmpty { Image(systemName: "note.text").foregroundStyle(.secondary).font(.caption) }
-                }
-                Text("\(Fmt.sf(r.floorAreaSF)) floor · ceiling \(Fmt.len(r.ceilingHeightFt, units))").font(.subheadline)
-                Text("Walls \(Fmt.sf(r.netWallAreaSF)) · base \(Fmt.lf(r.baseboardLF)) · \(r.doors.count) doors · \(r.windows.count) windows").font(.caption).foregroundStyle(.secondary)
-              }
-            }
-          }
-          .onDelete { idx in var s = scan; s.rooms.remove(atOffsets: idx); store.save(s); self.scan = s }
+        HStack(spacing: 10) {
+          KButton(title: "3D view", icon: "cube", kind: .line) { show3D() }
+          KButton(title: "Floor plan", icon: "square.grid.3x3", kind: .line) { plan = ShownPlan(image: FloorPlan.image(scan), title: "Floor plan") }
         }
 
-        Section("Whole job") {
-          Total("Rooms", "\(scan.rooms.count)")
-          Total("Floor", Fmt.sf(scan.floorSF))
-          Total("Walls (openings out)", Fmt.sf(scan.wallsNetSF))
-          Total("Ceilings", Fmt.sf(scan.ceilingSF))
-          Total("Drywall (walls + ceilings)", Fmt.sf(scan.drywallSF))
-          Total("Baseboard", Fmt.lf(scan.baseboardLF))
-          Total("Doors · windows", "\(scan.rooms.reduce(0) { $0 + $1.doors.count }) · \(scan.rooms.reduce(0) { $0 + $1.windows.count })")
+        KCap("Rooms (\(scan.rooms.count))")
+        ForEach(scan.rooms) { r in
+          Button { openRoom = r.id } label: {
+            KRow(title: r.name, sub: "\(Fmt.sf(r.floorAreaSF)) floor · ceiling \(Fmt.len(r.ceilingHeightFt, units)) · \(r.doors.count) door\(r.doors.count == 1 ? "" : "s") · \(r.windows.count) window\(r.windows.count == 1 ? "" : "s")", badge: (r.notes ?? "").isEmpty ? nil : "note.text")
+          }
+          .buttonStyle(.plain)
         }
 
-        Section {
-          Button { Task { await send() } } label: {
-            Label(sending ? "Sending…" : "Send to Homebase", systemImage: "paperplane.fill").font(.headline)
-          }
-          .disabled(sending)
-        } footer: {
-          Text("Sends the measurements and each room's 3D model to this job's Documents in Homebase (with a sketch page for the estimate). Keystone on the laptop puts them in the job.")
+        KCap(isDraft ? "Whole scan" : "Whole job")
+        KCard {
+          KStat("Floor", Fmt.sf(scan.floorSF))
+          KStat("Walls (openings out)", Fmt.sf(scan.wallsNetSF))
+          KStat("Ceilings", Fmt.sf(scan.ceilingSF))
+          KStat("Drywall (walls + ceilings)", Fmt.sf(scan.drywallSF))
+          KStat("Baseboard", Fmt.lf(scan.baseboardLF))
+          KStat("Doors · windows", "\(scan.rooms.reduce(0) { $0 + $1.doors.count }) · \(scan.rooms.reduce(0) { $0 + $1.windows.count })")
+        }
+
+        if isDraft {
+          KButton(title: "Put it on a job", icon: "folder.badge.plus", kind: .primary) { picking = true }
+          Text("Pick the job once it's in Homebase. Then you can send the measurements and the 3D model to it.")
+            .font(.system(size: 15)).foregroundStyle(K.muted)
+        } else {
+          KButton(title: sending ? "Sending…" : "Send to Homebase", icon: "paperplane.fill", kind: .primary, busy: sending) { Task { await send() } }
+            .disabled(sending)
+          Text("Sends the measurements, the floor plan and the 3D models to this job's Documents in Homebase. Keystone on the laptop puts them in the job.")
+            .font(.system(size: 15)).foregroundStyle(K.muted)
         }
       }
-      if let status { Section { Text(status) } }
+
+      if let status {
+        KCard { Text(status).font(.system(size: 17)).foregroundStyle(status.hasPrefix("✓") ? K.ok : K.ink) }
+      }
     }
-    .navigationTitle(job.name.isEmpty ? "Job #\(job.jobNumber)" : job.name)
-    .navigationBarTitleDisplayMode(.inline)
-    .navigationDestination(for: UUID.self) { id in
+    .navigationDestination(item: $openRoom) { id in
       if let b = roomBinding(id) {
-        RoomDetailView(jobNumber: job.jobNumber, room: b, model: store.modelURL(job.jobNumber, b.wrappedValue)) {
+        RoomDetailView(room: b, model: store.modelURL(job.jobNumber, b.wrappedValue)) {
           guard var s = scan else { return }
           s.rooms.removeAll { $0.id == id }
           store.save(s); scan = s
         }
       } else {
-        Text("This room was removed.").foregroundStyle(.secondary)
+        KScreen(title: "Room removed", leading: { openRoom = nil }) { Text("This room was removed.").foregroundStyle(K.muted) }
       }
     }
-    .toolbar {
-      ToolbarItem(placement: .cancellationAction) { Button("Done") { close(scan?.rooms.count ?? 0, sent) } }
-      ToolbarItem(placement: .primaryAction) {
-        Menu {
-          if let scan, !scan.rooms.isEmpty {
-            Button { UIPasteboard.general.string = scan.summary(units); status = "Copied. Paste it in a note, a text or an email." } label: { Label("Copy measurements", systemImage: "doc.on.doc") }
-            ShareLink(item: scan.summary(units)) { Label("Share measurements…", systemImage: "square.and.arrow.up") }
-          }
-          Picker("Show lengths as", selection: $units) {
-            Text("Feet and inches (12' 6\")").tag("ftin")
-            Text("Decimal feet (12.5 ft)").tag("decimal")
-          }
-          if !(scan?.rooms.isEmpty ?? true) {
-            Divider()
-            Button(role: .destructive) { confirmClear = true } label: { Label("Remove every room", systemImage: "trash") }
-          }
-        } label: { Image(systemName: "ellipsis.circle") }
+    .confirmationDialog("Remove every room on this \(isDraft ? "scan" : "job")?", isPresented: $confirmClear, titleVisibility: .visible) {
+      Button("Remove all", role: .destructive) { guard var s = scan else { return }; s.rooms = []; s.houseModel = nil; store.save(s); scan = s }
+    }
+    .confirmationDialog("Which room in 3D?", isPresented: $pickModel, titleVisibility: .visible) {
+      ForEach(scan?.rooms ?? []) { r in
+        if let u = store.modelURL(job.jobNumber, r) { Button(r.name) { model = ShownModel(url: u, title: r.name) } }
       }
     }
-    .confirmationDialog("Remove every room scanned on this job?", isPresented: $confirmClear, titleVisibility: .visible) {
-      Button("Remove all", role: .destructive) { guard var s = scan else { return }; s.rooms = []; store.save(s); scan = s }
+    .confirmationDialog(picked.map { "Put this scan on \($0.name.isEmpty ? "#\($0.jobNumber)" : $0.name)?" } ?? "", isPresented: Binding(get: { picked != nil }, set: { if !$0 { picked = nil } }), titleVisibility: .visible) {
+      Button("Put it on the job and send it") { attach(send: true) }
+      Button("Just put it on the job") { attach(send: false) }
+      Button("Cancel", role: .cancel) { picked = nil }
     }
     .onAppear { if scan == nil { scan = store.scan(for: job) } }
-    .quickLookPreview($preview)
+    .fullScreenCover(item: $model) { m in ModelViewer(url: m.url, title: m.title) }
+    .fullScreenCover(item: $plan) { p in FloorPlanViewer(image: p.image, title: p.title) }
+    .sheet(isPresented: $picking) {
+      JobPicker { j in picking = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { picked = j } }
+    }
     .fullScreenCover(isPresented: $capturing) {
       CaptureScreen(mode: captureMode) { result in
         capturing = false
@@ -185,6 +272,45 @@ struct JobScanView: View {
     .sheet(isPresented: $naming) { nameSheet }
   }
 
+  private var title: String {
+    if isDraft { return (scan?.jobName ?? "").isEmpty ? "New scan" : scan!.jobName }
+    return job.name.isEmpty ? "Job #\(job.jobNumber)" : job.name
+  }
+  private var subtitle: String {
+    if isDraft { return "Not on a job yet" }
+    return [job.address, job.stage].filter { !$0.isEmpty }.joined(separator: " · ")
+  }
+
+  private func leave() {
+    if isDraft { dismiss() } else { close(scan?.rooms.count ?? 0, sent) }
+  }
+
+  private var menu: some View {
+    Menu {
+      if let scan, !scan.rooms.isEmpty {
+        Button { UIPasteboard.general.string = scan.summary(units); status = "Copied. Paste it in a note, a text or an email." } label: { Label("Copy measurements", systemImage: "doc.on.doc") }
+        ShareLink(item: scan.summary(units)) { Label("Share measurements…", systemImage: "square.and.arrow.up") }
+      }
+      Picker("Show lengths as", selection: $units) {
+        Text("Feet and inches (12' 6\")").tag("ftin")
+        Text("Decimal feet (12.5 ft)").tag("decimal")
+      }
+      if !(scan?.rooms.isEmpty ?? true) {
+        Divider()
+        Button(role: .destructive) { confirmClear = true } label: { Label("Remove every room", systemImage: "trash") }
+      }
+    } label: { KRoundLabel(icon: "ellipsis") }
+  }
+
+  private func show3D() {
+    guard let scan else { return }
+    if let house = store.houseURL(scan) { model = ShownModel(url: house, title: "Whole house"); return }
+    let rooms = scan.rooms.filter { store.modelURL(job.jobNumber, $0) != nil }
+    if rooms.count == 1, let r = rooms.first, let u = store.modelURL(job.jobNumber, r) { model = ShownModel(url: u, title: r.name) }
+    else if rooms.isEmpty { status = "There's no 3D model for these rooms." }
+    else { pickModel = true }
+  }
+
   private func roomBinding(_ id: UUID) -> Binding<RoomScan>? {
     guard let room = scan?.rooms.first(where: { $0.id == id }) else { return nil }
     return Binding(
@@ -198,16 +324,23 @@ struct JobScanView: View {
 
   private var nameSheet: some View {
     NavigationStack {
-      Form {
-        TextField("Room name", text: $roomName)
-        Section("Pick one") {
-          ForEach(roomNames, id: \.self) { s in Button(s) { roomName = numbered(s) } }
+      KScreen(title: "Which room was that?", leadingIcon: "trash", leading: { pending = nil; naming = false }) {
+        KField(label: "Room name", placeholder: "Kitchen", text: $roomName)
+        KButton(title: "Save this room", icon: "checkmark", kind: .primary) { keep() }
+          .disabled(roomName.trimmingCharacters(in: .whitespaces).isEmpty)
+        KCap("Pick one")
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+          ForEach(roomNames, id: \.self) { s in
+            Button { roomName = numbered(s) } label: {
+              Text(s).font(.system(size: 17)).frame(maxWidth: .infinity, minHeight: 50)
+                .foregroundStyle(K.ink)
+                .background(K.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(K.line, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+          }
         }
-      }
-      .navigationTitle("Which room was that?")
-      .toolbar {
-        ToolbarItem(placement: .confirmationAction) { Button("Save") { keep() }.disabled(roomName.trimmingCharacters(in: .whitespaces).isEmpty) }
-        ToolbarItem(placement: .cancellationAction) { Button("Throw away", role: .destructive) { pending = nil; naming = false } }
+        Text("The trash button at the top throws this room away.").font(.system(size: 15)).foregroundStyle(K.muted)
       }
     }
     .interactiveDismissDisabled()
@@ -220,12 +353,6 @@ struct JobScanView: View {
     var i = 2
     while taken.contains("\(s) \(i)") { i += 1 }
     return "\(s) \(i)"
-  }
-
-  private var houseURL: URL? {
-    guard let m = scan?.houseModel else { return nil }
-    let u = store.modelFolder(job.jobNumber).appendingPathComponent(m)
-    return FileManager.default.fileExists(atPath: u.path) ? u : nil
   }
 
   /// A measured room with its notes and its 3D model (as Apple builds it: walls, doors, windows and fixtures).
@@ -257,11 +384,23 @@ struct JobScanView: View {
       s.rooms.append(measured(piece, name: name))
     }
     if let house = result.house {
+      let dir = store.modelFolder(job.jobNumber)
+      try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
       let file = "house-\(Int(Date().timeIntervalSince1970)).usdz"
-      if (try? house.export(to: store.modelFolder(job.jobNumber).appendingPathComponent(file))) != nil { s.houseModel = file }
+      if (try? house.export(to: dir.appendingPathComponent(file))) != nil { s.houseModel = file }
     }
     store.save(s); scan = s
-    status = "✓ \(result.pieces.count) room\(result.pieces.count == 1 ? "" : "s") added\(result.house != nil ? " and the whole house in 3D" : ""). Tap a room to rename it or check its notes."
+    status = "✓ \(result.pieces.count) room\(result.pieces.count == 1 ? "" : "s") added\(result.house != nil ? ". Tap 3D view to check the house" : ""). Tap a room to rename it or add notes."
+  }
+
+  /// A no-job scan goes onto the job picked (and is sent, if asked).
+  private func attach(send andSend: Bool) {
+    guard let j = picked, let s = scan else { return }
+    picked = nil
+    scan = store.move(s, to: j)
+    job = j
+    status = "✓ Put on \(j.name.isEmpty ? "#\(j.jobNumber)" : j.name)."
+    if andSend { Task { await send() } }
   }
 
   private func send() async {
@@ -284,7 +423,7 @@ struct JobScanView: View {
         let safe = r.name.replacingOccurrences(of: "[^A-Za-z0-9]+", with: "-", options: .regularExpression)
         if (try? await hb.upload(job: target, fileName: "\(base)-\(safe).usdz", mime: "model/vnd.usdz+zip", data: d, title: "\(r.name) in 3D (Keystone)")) != nil { models += 1 }
       }
-      if let house = houseURL, let d = try? Data(contentsOf: house),
+      if let house = store.houseURL(scan), let d = try? Data(contentsOf: house),
          (try? await hb.upload(job: target, fileName: "\(base)-whole-house.usdz", mime: "model/vnd.usdz+zip", data: d, title: "Whole house in 3D (Keystone)")) != nil { models += 1 }
       sent = true
       status = "✓ Sent \(scan.rooms.count) room\(scan.rooms.count == 1 ? "" : "s")\(models > 0 ? " and \(models) 3D model\(models == 1 ? "" : "s")" : "") to \(job.name) in Homebase."
@@ -294,96 +433,126 @@ struct JobScanView: View {
   }
 }
 
-private struct Total: View {
-  let label: String, value: String
-  init(_ label: String, _ value: String) { self.label = label; self.value = value }
+struct ShownModel: Identifiable { let id = UUID(); let url: URL; let title: String }
+struct ShownPlan: Identifiable { let id = UUID(); let image: UIImage; let title: String }
+
+/// Choose the job a no-job scan belongs to: open jobs from Homebase, or search all of them.
+struct JobPicker: View {
+  let pick: (Job) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var query = ""
+  @State private var jobs: [Job] = []
+  @State private var busy = false
+  @State private var problem: String?
+
   var body: some View {
-    HStack { Text(label); Spacer(); Text(value).monospacedDigit().foregroundStyle(.secondary) }
+    NavigationStack {
+      KScreen(title: "Which job?", leadingIcon: "xmark", leading: { dismiss() }) {
+        KField(label: "Find a job", placeholder: "Name, street or number", text: $query)
+        if busy { HStack(spacing: 10) { ProgressView().tint(K.accent); Text("Reading Homebase…").foregroundStyle(K.muted) } }
+        if let problem { Text(problem).foregroundStyle(K.warn) }
+        ForEach(jobs) { j in
+          Button { pick(j) } label: { KRow(title: j.name.isEmpty ? "#\(j.jobNumber)" : j.name, sub: ["#\(j.jobNumber)", j.address, j.stage].filter { !$0.isEmpty }.joined(separator: " · ")) }
+            .buttonStyle(.plain)
+        }
+        if !busy && jobs.isEmpty && problem == nil { Text("No jobs match.").foregroundStyle(K.muted) }
+      }
+    }
+    .task(id: query) {
+      if !query.isEmpty { try? await Task.sleep(nanoseconds: 450_000_000) }
+      if Task.isCancelled { return }
+      await load()
+    }
+  }
+
+  private func load() async {
+    guard let setup = SetupStore.load() else { problem = "This iPhone isn't connected to Keystone. Connect it from Settings in Keystone."; return }
+    busy = true; problem = nil
+    defer { busy = false }
+    do { jobs = try await HomebaseClient(setup: setup).jobs(search: query) } catch { if !Task.isCancelled { problem = error.localizedDescription } }
   }
 }
 
 /// One room in full: its sizes, every wall, the doors, windows and openings with which wall they're in, the fixtures
-/// the scanner recognised, notes, and the 3D model and floor plan.
+/// the scanner recognised, notes, and its 3D model and floor plan.
 struct RoomDetailView: View {
   @AppStorage("units") private var units = "ftin"
   @Environment(\.dismiss) private var dismiss
-  let jobNumber: Int
   @Binding var room: RoomScan
   let model: URL?
   let delete: () -> Void
 
-  @State private var preview: URL?
+  @State private var shown: ShownModel?
+  @State private var plan: ShownPlan?
   @State private var editingHeight = false
   @State private var heightText = ""
   @State private var confirmDelete = false
 
   var body: some View {
-    List {
-      Section {
-        TextField("Room name", text: $room.name).font(.title3.weight(.semibold))
-        if let model {
-          Button { preview = model } label: { Label("3D view", systemImage: "cube.transparent").frame(maxWidth: .infinity, minHeight: 34) }.buttonStyle(.borderedProminent)
+    KScreen(title: room.name, subtitle: "\(Fmt.sf(room.floorAreaSF)) floor", leading: { dismiss() }) {
+      KField(label: "Room name", placeholder: "Room name", text: $room.name)
+      HStack(spacing: 10) {
+        if let model { KButton(title: "3D view", icon: "cube", kind: .line) { shown = ShownModel(url: model, title: room.name) } }
+        KButton(title: "Floor plan", icon: "square.grid.3x3", kind: .line) {
+          plan = ShownPlan(image: FloorPlan.image(JobScan(jobNumber: 0, jobName: room.name, address: "", rooms: [room])), title: room.name)
         }
-      } footer: {
-        if model != nil { Text("3D view: drag to turn it, pinch to zoom, or tap AR to stand it in the real room.") }
       }
 
-      Section("Size") {
-        Row("Floor", Fmt.sf(room.floorAreaSF))
-        Row("Ceiling", Fmt.sf(room.ceilingAreaSF))
+      KCap("Size")
+      KCard {
+        KStat("Floor", Fmt.sf(room.floorAreaSF))
+        KStat("Ceiling", Fmt.sf(room.ceilingAreaSF))
         Button { heightText = String(format: "%.1f", room.ceilingHeightFt); editingHeight = true } label: {
-          HStack {
-            Text("Ceiling height").foregroundStyle(.primary)
+          HStack(alignment: .firstTextBaseline) {
+            Text("Ceiling height").font(.system(size: 17)).foregroundStyle(K.muted)
             Spacer()
-            Text(Fmt.len(room.ceilingHeightFt, units)).monospacedDigit().foregroundStyle(.secondary)
-            Image(systemName: "pencil").font(.caption).foregroundStyle(.tint)
+            Text(Fmt.len(room.ceilingHeightFt, units)).font(.system(size: 17, weight: .medium)).monospacedDigit().foregroundStyle(K.ink)
+            Image(systemName: "pencil").font(.system(size: 15)).foregroundStyle(K.accent)
           }
         }
-        if let m = room.measuredCeilingFt { Row("Scanner measured", Fmt.len(m, units)) }
-        Row("Perimeter", Fmt.lf(room.perimeterLF))
-        Row("Baseboard (doorways out)", Fmt.lf(room.baseboardLF))
-        Row("Walls, gross", Fmt.sf(room.wallAreaSF))
-        Row("Doors, windows, openings", Fmt.sf(room.openingsSF))
-        Row("Walls, net", Fmt.sf(room.netWallAreaSF))
-        Row("Drywall / paint (walls + ceiling)", Fmt.sf(room.drywallSF))
-        Row("Volume", "\(Int(room.volumeCF).formatted()) CF")
+        .buttonStyle(.plain)
+        if let m = room.measuredCeilingFt { KStat("Scanner measured", Fmt.len(m, units)) }
+        KStat("Perimeter", Fmt.lf(room.perimeterLF))
+        KStat("Baseboard (doorways out)", Fmt.lf(room.baseboardLF))
+        KStat("Walls, gross", Fmt.sf(room.wallAreaSF))
+        KStat("Doors, windows, openings", Fmt.sf(room.openingsSF))
+        KStat("Walls, net", Fmt.sf(room.netWallAreaSF))
+        KStat("Drywall / paint (walls + ceiling)", Fmt.sf(room.drywallSF))
+        KStat("Volume", "\(Int(room.volumeCF).formatted()) CF")
       }
 
-      Section("Walls (\(room.walls.count))") {
+      KCap("Walls (\(room.walls.count))")
+      KCard {
         ForEach(Array(room.walls.enumerated()), id: \.offset) { i, w in
-          Row("Wall \(i + 1)", "\(Fmt.len(w.lengthFt, units)) × \(Fmt.len(w.heightFt, units)) · \(Fmt.sf(w.lengthFt * w.heightFt))")
+          KStat("Wall \(i + 1)", "\(Fmt.len(w.lengthFt, units)) × \(Fmt.len(w.heightFt, units)) · \(Fmt.sf(w.lengthFt * w.heightFt))")
         }
       }
 
       let ow = room.doors + room.windows + room.openings
       if !ow.isEmpty {
-        Section("Doors, windows and openings (\(ow.count))") {
+        KCap("Doors, windows and openings (\(ow.count))")
+        KCard {
           ForEach(Array(ow.enumerated()), id: \.offset) { _, o in
-            Row(o.kind.capitalized + (room.wallNumber(of: o).map { " · wall \($0)" } ?? ""), "\(Fmt.len(o.widthFt, units)) × \(Fmt.len(o.heightFt, units))")
+            KStat(o.kind.capitalized + (room.wallNumber(of: o).map { " · wall \($0)" } ?? ""), "\(Fmt.len(o.widthFt, units)) × \(Fmt.len(o.heightFt, units))")
           }
         }
       }
 
       if !room.objects.isEmpty {
-        Section("Fixtures the scanner saw (\(room.objects.count))") {
+        KCap("Fixtures the scanner saw (\(room.objects.count))")
+        KCard {
           ForEach(Array(room.objects.enumerated()), id: \.offset) { _, o in
-            Row(o.kind.capitalized, "\(Fmt.len(o.widthFt, units)) × \(Fmt.len(o.depthFt, units)) · \(Fmt.len(o.heightFt, units)) tall")
+            KStat(o.kind.capitalized, "\(Fmt.len(o.widthFt, units)) × \(Fmt.len(o.depthFt, units)) · \(Fmt.len(o.heightFt, units)) tall")
           }
         }
       }
 
-      Section("Notes") {
-        TextField("Damage, materials, what to replace…", text: Binding(get: { room.notes ?? "" }, set: { room.notes = $0.isEmpty ? nil : $0 }), axis: .vertical)
-          .lineLimit(3...10)
-      }
+      KField(label: "Notes", placeholder: "Damage, materials, what to replace…", text: Binding(get: { room.notes ?? "" }, set: { room.notes = $0.isEmpty ? nil : $0 }), multiline: true)
 
-      Section {
-        Button("Remove this room", role: .destructive) { confirmDelete = true }
-      }
+      KButton(title: "Remove this room", icon: "trash", kind: .danger) { confirmDelete = true }
     }
-    .navigationTitle(room.name)
-    .navigationBarTitleDisplayMode(.inline)
-    .quickLookPreview($preview)
+    .fullScreenCover(item: $shown) { m in ModelViewer(url: m.url, title: m.title) }
+    .fullScreenCover(item: $plan) { p in FloorPlanViewer(image: p.image, title: p.title) }
     .alert("Ceiling height (feet)", isPresented: $editingHeight) {
       TextField("8.0", text: $heightText).keyboardType(.decimalPad)
       Button("Save") { if let v = Double(heightText.replacingOccurrences(of: ",", with: ".")), v > 3, v < 40 { room.setCeiling(v) } }
@@ -393,18 +562,6 @@ struct RoomDetailView: View {
     }
     .confirmationDialog("Remove \(room.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
       Button("Remove", role: .destructive) { dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { delete() } }
-    }
-  }
-}
-
-private struct Row: View {
-  let label: String, value: String
-  init(_ label: String, _ value: String) { self.label = label; self.value = value }
-  var body: some View {
-    HStack(alignment: .firstTextBaseline) {
-      Text(label)
-      Spacer(minLength: 12)
-      Text(value).monospacedDigit().foregroundStyle(.secondary).multilineTextAlignment(.trailing)
     }
   }
 }

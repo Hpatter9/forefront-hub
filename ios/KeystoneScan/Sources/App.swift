@@ -12,7 +12,7 @@ struct KeystoneApp: App {
       WebShellView(web: shell.web)
         .background(Color(uiColor: Shell.background).ignoresSafeArea())
         .tint(Color(red: 0.05, green: 0.36, blue: 0.75))
-        // Measure rooms for a job.
+        // Measure rooms for a job (or the scans not on a job yet).
         .fullScreenCover(item: $shell.scanRequest, onDismiss: { shell.scanDismissed(scanning); scanning = nil }) { req in
           ScanFlow(job: req.job) { rooms, sent in shell.scanClosed(rooms: rooms, sent: sent) }
             .environmentObject(shell.scans)
