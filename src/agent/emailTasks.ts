@@ -81,6 +81,7 @@ Read this email to him and list what it asks HIM to do: reply with something, se
 - due: only when the email states or clearly implies a date ("by Friday", "before the 12th", "tomorrow"); otherwise leave it out.
 - notes: one line of context if useful.
 - These tasks are already open for this conversation; don't repeat them: ${ctx.openTasks.length ? ctx.openTasks.map((t) => `"${t}"`).join(", ") : "(none)"}.
+${(await import("../workflows/covering.js")).coverNote(hub)}
 ${ctx.jobNumber ? `This email is about job #${ctx.jobNumber}${ctx.jobName ? ` (${ctx.jobName})` : ""}${ctx.jobStage ? `, now at the "${ctx.jobStage}" stage in Homebase` : ""}.` : ""}
 
 From: ${m.from}

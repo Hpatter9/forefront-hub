@@ -141,6 +141,7 @@ For each of his open Google Tasks, say:
 - outdated: it no longer makes sense (the moment has passed, the job moved on so the step doesn't apply).
 - fix: it's his and still needed, but the title names the wrong job or person, or the due date is clearly wrong; give newTitle and/or newDue.
 Give "why" as one short sentence naming the fact.
+${(await import("./covering.js")).coverNote(hub)}
 
 ${lines.join("\n")}`,
       schema: SCHEMA,

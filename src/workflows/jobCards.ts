@@ -4,6 +4,7 @@ import { jobLabels } from "../core/jobLabel.js";
 import type { Job } from "../core/job.js";
 import type { Hub } from "../hub.js";
 import { savedNotes } from "./pull.js";
+import { adjusterReview } from "./reminders.js";
 
 /**
  * Google Drive as the shared place for job info. With the job folders in Drive, Keystone keeps:
@@ -30,7 +31,7 @@ export interface JobCard {
   access: Job["access"];
   team: Job["team"];
   money: Job["money"];
-  insurance: { carrier: string; claimNumber: string; dateOfLoss: string };
+  insurance: { carrier: string; claimNumber: string; dateOfLoss: string; waitDays: number | null; waitSince: string };
   people: Job["people"];
   estimate: { status: string; total: number | null; version: number };
   lastContactAt: string;
@@ -59,7 +60,7 @@ export function jobCard(hub: Hub, j: Job, label = j.name): JobCard {
     access: j.access,
     team: j.team,
     money: j.money,
-    insurance: { carrier: j.carrier, claimNumber: j.claimNumber, dateOfLoss: j.dateOfLoss },
+    insurance: (() => { const w = adjusterReview(j); return { carrier: j.carrier, claimNumber: j.claimNumber, dateOfLoss: j.dateOfLoss, waitDays: w?.days ?? null, waitSince: w?.since ?? "" }; })(),
     people,
     estimate: { status: j.estimate.status, total: j.estimate.total ?? null, version: j.estimate.version },
     lastContactAt: j.pulse?.lastTouchAt ?? "",
@@ -91,6 +92,7 @@ export function cardText(c: JobCard): string {
     line("Carrier", c.insurance.carrier),
     line("Claim #", c.insurance.claimNumber),
     line("Date of loss", c.insurance.dateOfLoss),
+    line("With the adjuster", c.insurance.waitDays != null ? `${c.insurance.waitDays} days quiet (${c.insurance.waitSince})` : ""),
     ...(access.length ? ["", "## Access", ...access] : []),
     ...(c.people.length
       ? ["", "## People", ...c.people.map((p) => `- ${p.name}${p.role ? ` (${p.role}${p.company ? `, ${p.company}` : ""})` : p.company ? ` (${p.company})` : ""}${p.phone ? ` · ${p.phone}` : ""}${p.email ? ` · ${p.email}` : ""}`)]

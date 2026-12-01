@@ -227,6 +227,7 @@
   .tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
   .tbl th { text-align: left; font-weight: 600; font-size: 13px; color: var(--ink); padding: 0 4px 8px; border-bottom: 1px solid var(--muted); }
   .tbl th.num { text-align: right; }
+  .tbl b.bad { color: var(--bad); } .tbl b.warn { color: var(--warn); }
   .tbl td { padding: 8px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
   .tbl tr:last-child td { border-bottom: 0; }
   .tbl tr[data-stage] { cursor: pointer; } .tbl tr[data-stage]:hover td { background: var(--soft); }
@@ -1439,7 +1440,10 @@ async function loadToday() {
           </tbody></table></div>
         <div class="card"><h3><span><span class="muted small">02</span> Proposals out</span><span class="small muted">largest first</span></h3>
           ${d.proposals.length ? `<table class="tbl"><tbody>${d.proposals.map((x) => `<tr><td><a href="#" data-do="open" data-n="${x.jobNumber}">${esc(jobLabel(x.jobNumber, x.name))}</a>${x.waiting ? ` <span class="tag in">reply</span>` : ""}<div class="small muted">${x.lastTouch ? esc(x.lastTouch) : "no activity"}</div></td><td class="num">${usd(x.amount) || "—"}<div class="small muted">${daysSince(x.lastTouchAt) ?? "?"}d quiet</div></td></tr>`).join("")}</tbody></table>` : `<p class="muted">None out.</p>`}</div>
-        <div class="card"><h3><span><span class="muted small">03</span> Recent activity</span></h3>
+        <div class="card"><h3><span><span class="muted small">03</span> Waiting on insurance</span><span class="small muted">quietest first</span></h3>
+          ${(d.insurance || []).length ? `<table class="tbl"><tbody>${d.insurance.map((x) => `<tr><td><a href="#" data-do="open" data-n="${x.jobNumber}">${esc(jobLabel(x.jobNumber, x.name))}</a> <span class="small muted">${esc(x.stage)}</span><div class="small">${esc(x.adjuster.name || x.adjuster.email || "Adjuster")}${x.carrier ? ` · ${esc(x.carrier)}` : ""}${x.claimNumber ? ` · ${esc(x.claimNumber)}` : ""}</div><div class="small muted">${esc(x.since)}${x.adjuster.phone ? ` · <a href="tel:${esc(x.adjuster.phone.replace(/[^\d+]/g, ""))}">${esc(x.adjuster.phone)}</a>` : ""}${x.adjuster.email ? ` · <a href="mailto:${esc(x.adjuster.email)}">email</a>` : ""}</div></td><td class="num"><b class="${x.days >= 14 ? "bad" : x.days >= 7 ? "warn" : ""}">${x.days}d</b><div class="small muted">${x.amount ? usd(x.amount).replace(/\.\d\d$/, "") : ""}</div></td></tr>`).join("")}</tbody></table>` : `<p class="muted">Nothing with an adjuster right now.</p>`}</div>
+        ${coverCard(d.covering)}
+        <div class="card"><h3><span><span class="muted small">05</span> Recent activity</span></h3>
           ${d.activity.length ? `<ul class="items">${d.activity.map((a) => `<li><a href="#" data-do="open" data-n="${a.jobNumber}">${esc(jobLabel(a.jobNumber, a.name))}</a> <span class="small muted">${fmtWhen(a.at)}</span><div class="small">${esc(a.what)}</div></li>`).join("")}</ul>` : `<p class="muted">Nothing yet. Activity from Keystone shows here.</p>`}</div>
       </div>
     </div>`;
@@ -1476,6 +1480,7 @@ document.addEventListener("click", async (e) => {
     if (b.dataset.do === "logsent") await api(`/api/jobs/${n}/sync`, { method: "POST" });
     if (b.dataset.do === "upload") await api(`/api/jobs/${n}/files-upload`, { method: "POST", body: {} });
     if (b.dataset.do === "tostage") await api(`/api/jobs/${n}/stage`, { method: "POST", body: { stage: b.dataset.stage } });
+    if (b.dataset.do === "cover") { await api("/api/covering", { method: "POST", body: { on: b.dataset.on === "1" } }); loadToday(); return; }
     if (b.dataset.do === "checktasks") { await api("/api/tasks/check", { method: "POST" }); snack("Checking your tasks against your jobs… a card comes up if anything should change."); }
     if (b.dataset.do === "gocal") showTab("cal");
     if (b.dataset.do === "taskdone") { await api(`/api/tasks/${encodeURIComponent(b.dataset.list)}/${encodeURIComponent(b.dataset.task)}`, { method: "PATCH", body: { completed: true } }); b.closest(".row")?.remove(); log("Task done. It's checked off on your phone too."); }
@@ -1993,6 +1998,14 @@ $("#labels").addEventListener("drop", async (e) => {
   let ids = dragIds; try { ids = JSON.parse(e.dataTransfer.getData("application/x-hub-threads")) || ids; } catch {}
   await moveThreads(ids, l.dataset.label);
 });
+/** Covering for the PM: a switch, and while it's on, her jobs with who's waiting on a reply first. */
+function coverCard(c) {
+  if (!c) return "";
+  const first = (c.pm || "Shannon").split(" ")[0];
+  if (!c.on) return `<div class="card"><h3><span><span class="muted small">04</span> Covering for ${esc(first)}?</span><button class="btn small" type="button" data-do="cover" data-on="1">Turn on</button></h3><p class="muted small">While ${esc(first)} is out: her jobs show here, and her production work counts as yours in your tasks and the brief. Turn it off when she's back.</p></div>`;
+  const rows = (c.jobs || []).map((x) => `<tr><td><a href="#" data-do="open" data-n="${x.jobNumber}">${esc(jobLabel(x.jobNumber, x.name))}</a> <span class="small muted">${esc(x.stage)}</span>${x.waiting ? `<div class="small"><span class="tag in">reply</span> ${esc(x.waiting.from)}: ${esc(x.waiting.subject)}${x.waiting.threadId ? ` <a href="#" data-do="thread" data-thread="${esc(x.waiting.threadId)}">open</a>` : ""}</div>` : ""}${x.latestNote ? `<div class="small muted">${esc(x.latestNote)}</div>` : x.lastTouch ? `<div class="small muted">${esc(x.lastTouch)}</div>` : ""}</td><td class="num small muted">${x.lastTouchAt ? `${daysSince(x.lastTouchAt)}d` : ""}</td></tr>`).join("");
+  return `<div class="card"><h3><span><span class="muted small">04</span> Covering for ${esc(first)}</span><button class="btn small" type="button" data-do="cover" data-on="0">She's back</button></h3>${rows ? `<table class="tbl"><tbody>${rows}</tbody></table>` : `<p class="muted">No open jobs with ${esc(first)} as PM.</p>`}</div>`;
+}
 async function moveThreads(ids, target) {
   const change = moveChange(target), name = labelName(target);
   const leaves = change.trash || (change.remove || []).includes(mailLabel) || (target === "SPAM");

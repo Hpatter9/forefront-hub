@@ -297,8 +297,8 @@ describe("the phone answers what it can before asking the AI", () => {
 describe("the phone works from the job cards in Google Drive", () => {
   const setup = { homebase: { url: "https://hb.example", token: "tok" }, me: { name: "Hunter Patterson", email: "hunter@example.com" }, google: { clientId: "id", clientSecret: "sec", refreshToken: "ref" }, contacts: [] };
   const index = { jobs: [
-    { jobNumber: 6001, name: "Forbes", label: "Forbes", folder: "6001 Forbes", address: "412 Maple St, Denver, CO 80211", stage: "Estimating", access: { lockboxCode: "4471" }, team: { projectManager: "Shannon Hoag" }, money: { proposal: 18450, contract: null }, insurance: { carrier: "Example Mutual", claimNumber: "CL-9" },
-      people: [{ name: "Dana Forbes", role: "Homeowner", phone: "3035550199", email: "dana@example.com", company: "" }] },
+    { jobNumber: 6001, name: "Forbes", label: "Forbes", folder: "6001 Forbes", address: "412 Maple St, Denver, CO 80211", stage: "Estimating", access: { lockboxCode: "4471" }, team: { projectManager: "Shannon Hoag" }, money: { proposal: 18450, contract: null }, insurance: { carrier: "Example Mutual", claimNumber: "CL-9", waitDays: 12, waitSince: "estimate sent, no word since" },
+      people: [{ name: "Dana Forbes", role: "Homeowner", phone: "3035550199", email: "dana@example.com", company: "" }, { name: "Alex Adjuster", role: "Adjuster", phone: "3035550100", email: "alex@carrier.example", company: "Example Mutual" }] },
   ] };
   function make(o: { gate?: string } = {}) {
     const sent: any[] = [];
@@ -346,6 +346,13 @@ describe("the phone works from the job cards in Google Drive", () => {
     const { k, sent } = make({ gate: "#9911" });
     expect((await k.quick("gate code for Forbes"))!.text).toBe("Forbes (412 Maple St)\n#9911");
     expect(sent.some((x) => x.url === "https://hb.example/api/v1/projects/p1")).toBe(true);
+  });
+
+  it("puts the top of the day and the claims waiting on adjusters on the home screen", async () => {
+    const { k } = make();
+    const g = await k.homeSummary({ items: [{ title: "Reply to Dana", warn: true }, { title: "B" }, { title: "C" }, { title: "D" }] });
+    expect(g.top.map((x: any) => x.title)).toEqual(["Reply to Dana", "B", "C"]);
+    expect(g.insurance).toEqual([{ jobNumber: 6001, name: "Forbes", days: 12, since: "estimate sent, no word since", adjuster: expect.objectContaining({ name: "Alex Adjuster", phone: "3035550100" }) }]);
   });
 
   it("saves a note in the job's Drive folder as well as Homebase", async () => {

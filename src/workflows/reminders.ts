@@ -172,11 +172,11 @@ export const BRIEF_MAX_DAYS: Record<ReminderKind, number> = { reply: REPLY_DAYS,
  * are in someone else's stage (production, billing), and anything old enough that it's no longer today's work
  * (it still shows on the dashboard). Returns what was left out, so the brief can say so.
  */
-export function briefItems(list: Reminder[]): { items: Reminder[]; left: Reminder[] } {
+export function briefItems(list: Reminder[], o: { coveringPm?: boolean } = {}): { items: Reminder[]; left: Reminder[] } {
   const items: Reminder[] = [];
   const left: Reminder[] = [];
   for (const r of list) {
-    const notMine = (r.kind === "stale" || r.kind === "followup") && !ESTIMATOR_STAGES.has(r.stage);
+    const notMine = !o.coveringPm && (r.kind === "stale" || r.kind === "followup") && !ESTIMATOR_STAGES.has(r.stage);
     const old = r.days > (BRIEF_MAX_DAYS[r.kind] ?? 30);
     // Follow-ups twice a week: if the brief already asked in the last few days, it waits.
     const askedLately = (r.kind === "followup" || r.kind === "stale") && !!r.nudgedAt && days(r.nudgedAt) < FOLLOWUP_EVERY;
@@ -205,6 +205,41 @@ export function adjusterReview(j: Job): { who: string; days: number; since: stri
   const who = (j.adjuster.name || j.adjuster.email).split(/\s+/)[0] || "the adjuster";
   const since = p.adjusterTouchAt === last && p.adjusterTouch ? `last: ${p.adjusterTouch}` : sentToAdjuster === last ? "estimate sent, no word since" : `in ${j.stage} since ${j.stageSince}`;
   return { who: who.includes("@") ? "the adjuster" : who, days: days(last), since };
+}
+
+/**
+ * Waiting on insurance: every claim job whose estimate is with the adjuster (or carrier), quietest first, so Hunter can
+ * see who to nudge without Keystone drafting anything. Out-of-pocket jobs and jobs past the insurance stages aren't in it.
+ */
+export interface InsuranceWait {
+  jobNumber: number;
+  name: string;
+  stage: string;
+  carrier: string;
+  claimNumber: string;
+  adjuster: { name: string; email: string; phone: string };
+  days: number;
+  since: string;
+  amount: number | null;
+}
+export function waitingOnInsurance(hub: Hub): InsuranceWait[] {
+  const out: InsuranceWait[] = [];
+  for (const j of hub.jobs.active()) {
+    const r = adjusterReview(j);
+    if (!r) continue;
+    out.push({
+      jobNumber: j.jobNumber,
+      name: j.name,
+      stage: j.stage,
+      carrier: j.carrier,
+      claimNumber: j.claimNumber,
+      adjuster: { name: j.adjuster.name, email: j.adjuster.email, phone: j.adjuster.phone },
+      days: r.days,
+      since: r.since,
+      amount: j.money?.proposal ?? j.pulse.proposalAmount ?? null,
+    });
+  }
+  return out.sort((a, b) => b.days - a.days);
 }
 
 function hasEstimate(hub: Hub, j: Job) {

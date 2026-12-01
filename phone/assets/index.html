@@ -20,6 +20,12 @@
   .scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; overscroll-behavior: contain; }
   /* home */
   .brand { font-weight: 600; letter-spacing: .18em; font-size: 15px; flex: 1; }
+  .glance { flex: none; display: flex; flex-direction: column; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 12px 16px; font-size: 17px; }
+  .glance .row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+  .glance .lbl { color: var(--muted); font-size: 14px; text-transform: uppercase; letter-spacing: .05em; }
+  .glance a.map { flex: none; padding: 8px 14px; border-radius: 12px; background: var(--accent); color: var(--on); text-decoration: none; font-weight: 600; }
+  .glance ul { margin: 0; padding-left: 20px; }
+  .glance .warn { color: var(--warn); }
   .tile { border-radius: 24px; background: var(--panel); border: 1px solid var(--line); color: var(--ink); display: flex; align-items: center; gap: 18px; padding: 0 22px; text-align: left; flex: 1; min-height: 110px; }
   .tile svg { width: 40px; height: 40px; flex: none; color: var(--accent); }
   .tile b { display: block; font-size: 26px; font-weight: 600; }
@@ -101,6 +107,7 @@
 <section class="view" id="v-home" hidden>
   <div class="top"><span class="brand">KEYSTONE</span><button class="round" type="button" data-go="menu" aria-label="Settings"><svg><use href="#i-dots"/></svg></button></div>
   <p id="hello" style="margin:0;font-size:26px;font-weight:500;line-height:1.25;flex:none"></p>
+  <div id="h-glance" class="glance" hidden></div>
   <button class="tile talk" type="button" data-go="talk"><svg><use href="#i-mic"/></svg><span><b>Talk</b><span>Notes, calls, invites, questions</span></span></button>
   <button class="tile" type="button" data-go="day"><svg><use href="#i-check"/></svg><span><b>My day</b><span id="h-day">Tap to see your list</span></span></button>
   <button class="tile" type="button" data-go="jobs"><svg><use href="#i-case"/></svg><span><b>Jobs</b><span id="h-jobs">Your open jobs</span></span></button>
@@ -237,9 +244,26 @@ function drawHome() {
   $("#hello").textContent = `Good ${h < 12 ? "morning" : h < 17 ? "afternoon" : "evening"}, ${(s?.me?.name || "").split(" ")[0] || "there"}.`;
   if (dayData) { const n = dayData.items.length; $("#h-day").textContent = n ? `${n} thing${n === 1 ? "" : "s"}${dayData.waiting ? ` · ${dayData.waiting} waiting on you` : ""}` : "Nothing waiting. You're clear."; $("#h-day").style.color = dayData.waiting ? "var(--warn)" : ""; }
   if (jobsAll) { const n = jobsAll.filter((j) => j.mine).length; $("#h-jobs").textContent = `${n} open with you on them`; }
+  drawGlance();
+}
+// At a glance: the next appointment (Map opens Google Maps), the top of today's list, and claims waiting on adjusters.
+let glance = null;
+function drawGlance() {
+  const el = $("#h-glance"), g = glance;
+  if (!g || (!g.next && !g.top.length && !g.insurance.length)) { el.hidden = true; return; }
+  const ins = g.insurance.filter((x) => x.days >= 7);
+  el.innerHTML = [
+    g.next ? `<div class="row"><div><div class="lbl">Next</div><b>${esc(g.next.when)}</b> ${esc(g.next.title)}${g.next.location ? `<div style="color:var(--muted);font-size:15px">${esc(g.next.location.split(",")[0])}</div>` : ""}</div>${g.next.map ? `<a class="map" href="${esc(g.next.map)}">Map</a>` : ""}</div>` : "",
+    g.top.length ? `<div><div class="lbl">Top of your list</div><ul>${g.top.map((x) => `<li class="${x.warn ? "warn" : ""}">${esc(x.title)}</li>`).join("")}</ul></div>` : "",
+    ins.length ? `<div><div class="lbl">Waiting on insurance</div><ul>${ins.slice(0, 3).map((x) => `<li>${esc(x.name)}: ${x.days} days quiet${x.adjuster?.phone ? ` · <a href="tel:${esc(String(x.adjuster.phone).replace(/[^\d+]/g, ""))}">call ${esc((x.adjuster.name || "adjuster").split(" ")[0])}</a>` : ""}</li>`).join("")}${ins.length > 3 ? `<li>…and ${ins.length - 3} more</li>` : ""}</ul></div>` : "",
+  ].filter(Boolean).join("");
+  el.hidden = false;
 }
 // Fill in the counts quietly once the app is open.
-async function warm() { try { dayData = await K.dayList(false); jobsAll = await K.myJobs(false); if (view === "home") drawHome(); } catch { /* shown when the screen is opened */ } }
+async function warm() {
+  try { dayData = await K.dayList(false); jobsAll = await K.myJobs(false); if (view === "home") drawHome(); } catch { /* shown when the screen is opened */ }
+  try { glance = await K.homeSummary(dayData); if (view === "home") drawGlance(); } catch { /* the tiles still work */ }
+}
 
 // ============================================================ Talk
 const scrollDown = () => { const t = $("#talk"); t.scrollTop = t.scrollHeight; };

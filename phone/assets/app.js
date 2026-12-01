@@ -631,6 +631,23 @@
       return { at: d.at, today: d.today, items, waiting: items.filter((x) => x.warn).length, problems };
     }
 
+    /**
+     * The home screen: the next appointment (with its address for a map), the top of the day's list, and the claims
+     * waiting on an adjuster (from the job cards in Drive, quietest first). Uses what's already loaded where it can.
+     */
+    async function homeSummary(day) {
+      const now = Date.now();
+      const next = (await calendarList(new Date(now).toISOString(), new Date(now + 36 * 3600e3).toISOString()).catch(() => []))
+        .find((e) => /T/.test(e.start || "") ? Date.parse(e.end || e.start) > now : true) || null;
+      const cards = (await driveCards(false).catch(() => null))?.jobs || [];
+      const insurance = cards.filter((c) => c.insurance?.waitDays != null).map((c) => ({ jobNumber: c.jobNumber, name: c.label || c.name, days: c.insurance.waitDays, since: c.insurance.waitSince, adjuster: (c.people || []).find((p) => /adjuster/i.test(p.role)) || null })).sort((a, b) => b.days - a.days);
+      return {
+        next: next && { title: next.title, start: next.start, location: next.location || "", when: /T/.test(next.start || "") ? new Date(next.start).toLocaleString("en-US", { timeZone: TZ, weekday: dayOf(new Date(next.start)) === dayOf(new Date()) ? undefined : "short", hour: "numeric", minute: "2-digit" }) : "All day", map: next.location ? `https://maps.google.com/?q=${encodeURIComponent(next.location)}` : "" },
+        top: (day?.items || []).slice(0, 3),
+        insurance,
+      };
+    }
+
     // ------------------------------------------------------------------ Shop stock (a copy from the laptop)
     function findStock(query) {
       const words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
@@ -752,7 +769,7 @@ How to answer:
       return { text: "That took more steps than I could finish. Try asking for one thing at a time.", history: trim(contents) };
     }
 
-    return { paired, setup, ask, quick, quickContact, driveCards, phoneSave, lookupQuery, parseDay, parseTime, findJobs, getJob, photoTarget, findContact, addNote, logCall, calendarList, calendarCreate, gmailDraft, tools, fmtPhone, stages, setStage, myJobs, tasks, setTaskDone, emailWaiting, today, dayList, markDone, findStock };
+    return { paired, setup, ask, quick, quickContact, driveCards, phoneSave, homeSummary, lookupQuery, parseDay, parseTime, findJobs, getJob, photoTarget, findContact, addNote, logCall, calendarList, calendarCreate, gmailDraft, tools, fmtPhone, stages, setStage, myJobs, tasks, setTaskDone, emailWaiting, today, dayList, markDone, findStock };
   }
 
   const api = { create, fmtPhone };

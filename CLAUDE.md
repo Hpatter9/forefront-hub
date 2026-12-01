@@ -207,6 +207,19 @@
   lacks it, and saves every note and call it makes as a new file in <job>/phone/ (`phoneSave`), never editing.
   Needs the Keystone folder shared with Keystone's Google account (it is) and the token's drive scope; without
   them the phone quietly uses Homebase. Homebase stays the official record.
+- Waiting on insurance (`waitingOnInsurance` in `src/workflows/reminders.ts`, dashboard card 03): every claim job whose
+  estimate is with the adjuster (`adjusterReview`), quietest first, with the adjuster's phone/email. Nothing is drafted
+  (the automatic adjuster check-in emails stay off). The job cards carry `insurance.waitDays` for the phone.
+- Covering for the PM (`src/workflows/covering.ts`, GET/POST /api/covering, dashboard card 04 "Covering for Shannon"
+  with Turn on / She's back): while on, her jobs (Homebase PM = HANDOFF_PM_NAME, or won with no PM) are listed with
+  who's waiting first; `coverNote` tells the task check and email tasks her production work is Hunter's for now, and
+  `briefItems(..., { coveringPm })` keeps those follow-ups in the brief. Never writes to Homebase on its own.
+- Phone home (1.6.0): `homeSummary` adds an at-a-glance strip under the greeting: next appointment with a Map button,
+  the top three of My day, and claims quiet 7+ days (from the Drive job cards) with a tap-to-call for the adjuster.
+- Keystone Scan without a paid Apple account: every push to main builds an unsigned KeystoneScan.ipa onto the GitHub
+  release "keystone-scan" (public repo; https://github.com/Hpatter9/forefront-hub/releases/tag/keystone-scan). Hunter
+  installs it from Windows with Sideloadly and his own Apple ID; Apple limits such installs to 7 days (re-install or
+  Sideloadly's auto-refresh). The TestFlight path stays for if he ever gets the developer account.
 - Gemini runs on ONE key, the free one (GEMINI_FREE_API_KEY; GEMINI_API_KEY only when there's no free one, flagged in
   the status line). `FreeGemini` (`src/connectors/gemini`) reads Google's model list for the key once a day, ranks it
   best first (`rankGeminiModels`: Gemini 4 / Pro class, then Flash newest first, then Flash-Lite; no speech, image or
