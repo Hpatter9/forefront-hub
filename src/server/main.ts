@@ -516,6 +516,12 @@ const server = http.createServer(async (req, res) => {
       if (req.method === "GET") {
         if (action === "") return send(res, 200, { ...(await jobView(n)), waitingWhy: hub.jobs.exists(n) ? { ...waitingOn(hub.jobs.get(n)), why: waitingWhy(hub.jobs.get(n)) } : null });
         if (action === "timeline") return send(res, 200, await timeline(hub, n));
+        if (action === "templates" || action.startsWith("template/")) {
+          if (!hub.jobs.exists(n)) await pullJob(hub, n, { quiet: true, lookups: false });
+          const t = await import("../workflows/emailTemplates.js");
+          if (action === "templates") return send(res, 200, t.templateMenu(hub.jobs.get(n)));
+          return send(res, 200, t.templateDraft(hub, n, decodeURIComponent(action.slice("template/".length))));
+        }
         if (action === "conversation") {
           if (!hub.jobs.exists(n)) await pullJob(hub, n, { quiet: true, lookups: false });
           const { jobConversation } = await import("../workflows/conversation.js");

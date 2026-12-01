@@ -143,6 +143,11 @@
   seconds after typing stops and on close (POST /api/mail/compose/save, same draft updated each time); Send saves, then
   asks on a card, then sends that draft (POST /api/mail/compose/send). Saves don't emit "mail changed", and the reader
   isn't redrawn while a reply is being typed (`readerBusy`).
+- Job page "Email ▾" menu (`emailMenu` in ui.html, `src/workflows/emailTemplates.ts`, GET /api/jobs/:n/templates and
+  /template/:id): Blank, the skill's send-off dialog, and everyday emails filled in from the job in Hunter's wording
+  (hand-off via `handoffBody`, scope walk, homeowner and adjuster follow-ups, ask for the approved estimate, supplement,
+  agreement + deposit), stage-fitting ones first; adjuster emails follow the carrier rules; the estimate folder's PDFs are
+  attached. Opens in the compose window as a draft. Rewordable in <data>/email-templates.json ({first}, {street}...).
 - Homebase log copies (a message sent only to office+<job#>, no Cc: `isLogCopy` / `isHomebaseLog` in
   `src/workflows/inbox.ts`) are left out of every Gmail tab list (pages topped up from the next one) unless the search
   names "office"; inside a conversation the thread is summarised by its real emails (`GoogleGmail.summary`), the Sent

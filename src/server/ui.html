@@ -1578,7 +1578,7 @@ function renderJob() {
       <div class="actions">
         <button class="btn primary" data-act="sendoff">Draft send-off…</button>
         <button class="btn" data-act="sync" ${drafts.length ? "" : "disabled"} title="After you send the drafts: log the proposal in Homebase">Check sent &amp; log</button>
-        <button class="btn" data-act="compose">Email…</button>
+        <button class="btn" data-act="emailmenu">Email ▾</button>
         <button class="btn" data-act="log">Log call…</button>
         <button class="btn" data-act="addfiles">Add files</button>
         <button class="btn" data-act="schedule">Schedule…</button>
@@ -1607,6 +1607,7 @@ $("#job").addEventListener("click", async (e) => {
     if (act === "sendoff") openSendoff();
     if (act === "log") $("#logdlg").showModal();
     if (act === "compose") openCompose({ job: n, to: view.customer?.email || "" });
+    if (act === "emailmenu") return emailMenu(b, n);
     if (act === "adjuster") openAdjuster(Number(b.dataset.slot));
     if (act === "save") saveDetails();
     if (act === "revert") renderJobTab();
@@ -2601,6 +2602,26 @@ const readerBusy = () => [...editors].some((e) => e.inline && e.host.isConnected
 
 // ---- the New Message window (bottom right, like Gmail's). One at a time: opening another saves the first as a draft.
 let popEd = null;
+/** The job page's Email menu: a blank email, the send-off (written by the estimator with the PDFs), and the
+ *  everyday emails filled in from the job (the ones that fit its stage first). Each opens as a draft to read and send. */
+async function emailMenu(anchor, n) {
+  let list = [];
+  try { list = await api(`/api/jobs/${n}/templates`); } catch (e) { log(e.message, "t-err"); }
+  const open = async (id) => {
+    try {
+      const d = await api(`/api/jobs/${n}/template/${encodeURIComponent(id)}`);
+      openCompose({ job: n, to: d.to.join(", "), cc: d.cc.join(", "), subject: d.subject, body: d.body, focus: "body", files: d.attach.map((f) => ({ label: f, ref: { job: n, path: "estimate/" + f } })), dirty: true });
+      if (d.note) log(`#${n}: ${d.note}`);
+    } catch (e) { log(e.message, "t-err"); }
+  };
+  const fits = list.filter((x) => x.fits), rest = list.filter((x) => !x.fits);
+  gmMenu(anchor, [
+    { icon: "edit", label: "Blank email", run: () => openCompose({ job: n, to: view.customer?.email || "" }) },
+    { icon: "send", label: "Estimate send-off (with the PDFs)…", run: () => openSendoff() },
+    ...(fits.length ? [{ head: "For this stage" }, ...fits.map((x) => ({ icon: "mail", label: x.label, run: () => open(x.id) }))] : []),
+    ...(rest.length ? [{ head: "Other emails" }, ...rest.map((x) => ({ icon: "mail", label: x.label, run: () => open(x.id) }))] : []),
+  ]);
+}
 function openCompose(o) {
   const d = $("#composedlg");
   if (popEd) { popEd.flush(); popEd = null; }
