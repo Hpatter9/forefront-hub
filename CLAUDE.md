@@ -251,6 +251,10 @@
   with Turn on / She's back): while on, her jobs (Homebase PM = HANDOFF_PM_NAME, or won with no PM) are listed with
   who's waiting first; `coverNote` tells the task check and email tasks her production work is Hunter's for now, and
   `briefItems(..., { coveringPm })` keeps those follow-ups in the brief. Never writes to Homebase on its own.
+- Phone My day has the dashboard's clean-up (`dayList` in app.js): leads walked or booked (the job card's `calendar`,
+  or a today/tomorrow event naming the job) and email needing no answer (`noReply`: the same plain rules, then the card's
+  `replyCheck`) drop off; ✕ takes a line off for good (`removeItem`, "dayRemoved", 60 days; a changed line comes back);
+  kinds taken off on the laptop ride along in the card's `dismissed` (cards are rewritten on each ✕ there).
 - Phone home (1.6.0): `homeSummary` adds an at-a-glance strip under the greeting: next appointment with a Map button,
   the top three of My day, and claims quiet 7+ days (from the Drive job cards) with a tap-to-call for the adjuster.
 - Keystone Scan without a paid Apple account: every push to main builds an unsigned KeystoneScan.ipa onto the GitHub

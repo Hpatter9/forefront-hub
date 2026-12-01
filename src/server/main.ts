@@ -343,6 +343,8 @@ const server = http.createServer(async (req, res) => {
       const { dismiss } = await import("../workflows/dismissed.js");
       if (!b.key) return send(res, 400, { error: "Nothing to remove." });
       dismiss(hub, String(b.key), !!b.undo);
+      // The job cards in Drive carry what was taken off, so the phone's My day hides it too.
+      try { (await import("../workflows/jobCards.js")).writeJobCards(hub); } catch { /* next sync writes them */ }
       return send(res, 200, { ok: true });
     }
     if (p === "/api/handoffs/check" && req.method === "POST") {

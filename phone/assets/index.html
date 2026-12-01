@@ -43,6 +43,10 @@
   .rowbtn.warn .s { color: var(--warn); }
   .rowbtn input[type=checkbox] { width: 30px; height: 30px; flex: none; accent-color: var(--accent); margin: 0; }
   .rowbtn.done .t { text-decoration: line-through; color: var(--muted); }
+  .rowbtn .x { flex: none; width: 44px; height: 44px; border: 0; background: none; color: var(--muted); font-size: 22px; padding: 0; }
+  .undo { position: fixed; left: 16px; right: 16px; bottom: calc(18px + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 16px; font-size: 17px; z-index: 50; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+  .undo span { flex: 1; }
+  .undo button { border: 0; background: none; color: var(--accent); font-size: 17px; font-weight: 600; padding: 6px 4px; }
   .more { min-height: 52px; border-radius: 14px; border: 1px dashed var(--line); background: none; color: var(--muted); font-size: 17px; flex: none; }
   .btn { min-height: 56px; border-radius: 14px; border: 1px solid var(--line); background: none; color: var(--ink); font-size: 19px; font-weight: 500; padding: 0 16px; flex: none; }
   .btn.yes { background: var(--accent); color: var(--on); border-color: var(--accent); font-weight: 600; }
@@ -349,13 +353,28 @@ function drawDay() {
   const d = dayData, n = d.items.length, SHOWN = 5;
   $("#d-sub").textContent = `${new Date().toLocaleDateString("en-US", { weekday: "long" })} · ${n ? `${n} thing${n === 1 ? "" : "s"}` : "all clear"}`;
   const list = dayAll ? d.items : d.items.slice(0, SHOWN);
-  $("#day").innerHTML = (list.map((x, i) => `<div class="rowbtn ${x.warn ? "warn" : ""}" data-i="${i}"><input type="checkbox" aria-label="Done: ${esc(x.title)}"><button type="button" class="b" style="background:none;border:0;padding:0;text-align:left" data-open="${i}"><span class="t">${esc(x.title)}</span><span class="s">${esc(x.sub)}</span></button></div>`).join("") || `<p class="note" style="margin-top:40px">Nothing needs you right now.</p>`)
+  $("#day").innerHTML = (list.map((x, i) => `<div class="rowbtn ${x.warn ? "warn" : ""}" data-i="${i}"><input type="checkbox" aria-label="Done: ${esc(x.title)}"><button type="button" class="b" style="background:none;border:0;padding:0;text-align:left" data-open="${i}"><span class="t">${esc(x.title)}</span><span class="s">${esc(x.sub)}</span></button><button type="button" class="x" data-x="${i}" aria-label="Take off the list: ${esc(x.title)}">✕</button></div>`).join("") || `<p class="note" style="margin-top:40px">Nothing needs you right now.</p>`)
     + (n > SHOWN ? `<button class="more" type="button" id="d-more">${dayAll ? "Show less" : `Show ${n - SHOWN} more`}</button>` : "")
     + (d.problems.length ? `<p class="small" style="margin:6px 0 0;color:var(--warn)">Some of this couldn't be read: ${esc(d.problems[0])}</p>` : "");
 }
 $("#d-refresh").onclick = () => { dayData = null; loadDay(true); };
 $("#day").addEventListener("click", (e) => {
   if (e.target.closest("#d-more")) { dayAll = !dayAll; return drawDay(); }
+  const rm = e.target.closest("[data-x]");
+  if (rm) {
+    // Off the list for good (not just today); a changed line (a new email, a new stage) comes back. Undo for a few seconds.
+    const shown = dayAll ? dayData.items : dayData.items.slice(0, 5), x = shown[Number(rm.dataset.x)];
+    K.removeItem(x, false);
+    dayData.items = dayData.items.filter((y) => y !== x);
+    drawDay();
+    document.querySelector(".undo")?.remove();
+    const u = document.createElement("div"); u.className = "undo";
+    u.innerHTML = `<span>Taken off your list.</span><button type="button">Undo</button>`;
+    document.body.appendChild(u);
+    const t = setTimeout(() => u.remove(), 6000);
+    u.querySelector("button").onclick = () => { clearTimeout(t); u.remove(); K.removeItem(x, true); dayData = null; loadDay(true); };
+    return;
+  }
   const o = e.target.closest("[data-open]"); if (!o) return;
   const x = (dayAll ? dayData.items : dayData.items.slice(0, 5))[Number(o.dataset.open)];
   if (x.kind === "job") return openJob(x.jobNumber);

@@ -4,6 +4,7 @@ import { jobLabels } from "../core/jobLabel.js";
 import type { Job } from "../core/job.js";
 import type { Hub } from "../hub.js";
 import { savedNotes } from "./pull.js";
+import { dismissed } from "./dismissed.js";
 import { adjusterReview } from "./reminders.js";
 
 /**
@@ -37,10 +38,16 @@ export interface JobCard {
   lastContactAt: string;
   recent: string[];
   teamNotes: string[];
+  /** From his calendar: the last walk that happened and the next thing booked (the phone's My day uses these). */
+  calendar: { walkedAt: string; nextAt: string; nextTitle: string };
+  /** Whether the email waiting on him needs an answer (the free AI's or the plain rules' call). */
+  replyCheck: { subject: string; needsReply: boolean };
+  /** Kinds of dashboard items he took off with ✕ for this job ("walk", "reply", "followup"...), so the phone hides them too. */
+  dismissed: string[];
   syncedAt: string;
 }
 
-export function jobCard(hub: Hub, j: Job, label = j.name): JobCard {
+export function jobCard(hub: Hub, j: Job, label = j.name, gone: Record<string, string> = dismissed(hub)): JobCard {
   const notes = (() => { try { return savedNotes(hub, j.jobNumber); } catch { return []; } })();
   // Everyone on the job: Homebase's people first, then the job file's own customer/adjuster/occupant if they're missing.
   const people = [...j.people];
@@ -66,6 +73,9 @@ export function jobCard(hub: Hub, j: Job, label = j.name): JobCard {
     lastContactAt: j.pulse?.lastTouchAt ?? "",
     recent: j.log.slice(-8).map((l) => `${l.at.slice(0, 10)} ${l.what}`),
     teamNotes: notes.slice(0, 3).map((n) => `${n.postedAt?.slice(0, 10) ?? ""} ${n.author}: ${n.body}`.slice(0, 300)),
+    calendar: { walkedAt: j.calendar.walkedAt, nextAt: j.calendar.nextAt, nextTitle: j.calendar.nextTitle },
+    replyCheck: { subject: j.replyCheck.key ? j.replyCheck.key.slice(j.replyCheck.key.indexOf("|") + 1) : "", needsReply: j.replyCheck.needsReply },
+    dismissed: [...new Set(Object.keys(gone).filter((k) => k.split(":")[1] === String(j.jobNumber)).map((k) => k.split(":")[0]))],
     syncedAt: j.syncedAt,
   };
 }
@@ -121,7 +131,8 @@ function writeIfChanged(file: string, text: string): boolean {
 export function writeJobCards(hub: Hub): number {
   const jobs = hub.jobs.active();
   const labels = jobLabels(jobs.map((j) => ({ jobNumber: j.jobNumber, name: j.name, address: j.address, company: j.customer.company })));
-  const cards = jobs.map((j) => jobCard(hub, j, labels.get(j.jobNumber) ?? j.name)).sort((a, b) => b.jobNumber - a.jobNumber);
+  const gone = dismissed(hub);
+  const cards = jobs.map((j) => jobCard(hub, j, labels.get(j.jobNumber) ?? j.name, gone)).sort((a, b) => b.jobNumber - a.jobNumber);
   let changed = 0;
   for (const c of cards) if (writeIfChanged(path.join(hub.jobs.folder(c.jobNumber), CARD_FILE), cardText(c))) changed++;
   const index = {

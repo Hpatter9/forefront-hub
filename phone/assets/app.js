@@ -571,7 +571,7 @@
           const from = emailOf(h("from"));
           const person = byEmail.get(from);
           if (!from || from === me || !person || !emailOf(h("to")) || !h("to").toLowerCase().includes(me)) continue;
-          out.push({ threadId: t.id, at: new Date(Number(last.internalDate) || h("date")).toISOString(), from: person.name, subject: h("subject") || "(no subject)", snippet: (last.snippet || "").slice(0, 160), job: person.jobs?.[0] ? `#${person.jobs[0].jobNumber} ${person.jobs[0].name}` : "" });
+          out.push({ threadId: t.id, at: new Date(Number(last.internalDate) || h("date")).toISOString(), from: person.name, fromEmail: from, subject: h("subject") || "(no subject)", snippet: (last.snippet || "").slice(0, 160), jobNumber: person.jobs?.[0]?.jobNumber || null, job: person.jobs?.[0] ? `#${person.jobs[0].jobNumber} ${person.jobs[0].name}` : "" });
         }
       }));
       return out.sort((a, b) => b.at.localeCompare(a.at));
@@ -615,18 +615,58 @@
       if (done) ids.push(id);
       io.set("dayDone", JSON.stringify({ day, ids }));
     }
+    /**
+     * The same clean-up as the laptop's dashboard: a lead already walked or with a walk booked (his calendar, here or
+     * in the job card) isn't "book a walk"; "Thanks!", out-of-office and automated mail isn't waiting on him (plain
+     * rules, then the laptop's free-AI check from the card); and a line he took off with ✕ stays off until it changes.
+     */
+    const NO_REPLY_FROM = /(no-?reply|donotreply|do-not-reply|notifications?@|mailer-daemon|calendar-notification|docusign|dropbox|quickbooks|intuit|automated)/i;
+    const THANKS = /^(thanks?|thank you|thx|ty|sounds good|perfect|great|awesome|ok(ay)?|got it|will do|appreciate (it|you|that)|you too|have a (great|good|nice)|received|confirmed|👍)\b/i;
+    const bareSubject = (s) => String(s || "").replace(/^((re|fwd?|fw)\s*:\s*)+/i, "").trim().toLowerCase();
+    function noReply(m, cards) {
+      if (/^(automatic reply|auto-?reply|out of office|accepted:|declined:|tentative:|invitation:|updated invitation|cancel+ed event)/i.test(m.subject || "")) return true;
+      if (NO_REPLY_FROM.test(m.fromEmail || "")) return true;
+      const s = String(m.snippet || "").trim();
+      if (s && s.length < 140 && THANKS.test(s) && !s.includes("?")) return true;
+      const c = m.jobNumber ? cards.find((x) => x.jobNumber === Number(m.jobNumber)) : null;
+      return !!(c?.replyCheck && c.replyCheck.needsReply === false && c.replyCheck.subject && bareSubject(c.replyCheck.subject) === bareSubject(m.subject));
+    }
+    function walkKnown(j, card, events) {
+      if (card?.calendar?.walkedAt) return true;
+      if (card?.calendar?.nextAt && Date.parse(card.calendar.nextAt) > Date.now()) return true;
+      const street = String(j.address || "").match(/^\s*(\d+)\s+(?:[NSEW]\.?\s+)?([A-Za-z]{3,})/);
+      return (events || []).some((e) => {
+        const t = `${e.title} ${e.location || ""}`.toLowerCase();
+        return t.includes(`#${j.jobNumber}`) || (street && new RegExp(`\\b${street[1]}\\s+(?:[nsew]\\.?\\s+)?${street[2].toLowerCase()}\\b`).test(t)) || (j.name && j.name.length >= 4 && t.includes(j.name.toLowerCase()));
+      });
+    }
+    // Lines taken off with ✕: kept by what they say, so news (a new email, a new stage) comes back. Let go after 60 days.
+    const hideKey = (x) => x.kind === "email" ? `e:${x.threadId}:${x.at || ""}` : `${x.id}|${x.title}|${x.kind === "task" ? "" : x.sub}`.replace(/ · \d+ days?$/, "").replace(/(Proposal out) \d+ days?/, "$1");
+    function removed() {
+      try { return JSON.parse(io.get("dayRemoved") || "{}") || {}; } catch { return {}; }
+    }
+    function removeItem(x, undo) {
+      const r = removed(), cut = Date.now() - 60 * 864e5;
+      if (undo) delete r[hideKey(x)]; else r[hideKey(x)] = new Date().toISOString();
+      for (const [k, at] of Object.entries(r)) if (Date.parse(at) < cut) delete r[k];
+      io.set("dayRemoved", JSON.stringify(r));
+    }
     async function dayList(force) {
       const d = await today(force);
+      // The laptop's job cards (in Drive) know what the calendar and the reply check found, and what he took off.
+      const cards = (await driveCards(false).catch(() => null))?.jobs || [];
+      const cardOf = (n) => cards.find((c) => c.jobNumber === Number(n)) || null;
+      const gone = (n, kind) => !!n && (cardOf(n)?.dismissed || []).includes(kind);
       const time = (iso) => (/T/.test(iso || "") ? new Date(iso).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }).replace(":00", "").replace(" ", "").toLowerCase() : "All day");
       const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
       const now = [], later = [];
-      for (const m of d.email.items) now.push({ id: `e:${m.threadId}`, kind: "email", warn: true, title: `Reply to ${m.from}`, sub: `Waiting on you · ${m.subject}`, threadId: m.threadId, from: m.from, subject: m.subject, snippet: m.snippet });
+      for (const m of d.email.items) if (!noReply(m, cards) && !gone(m.jobNumber, "reply")) now.push({ id: `e:${m.threadId}`, kind: "email", warn: true, title: `Reply to ${m.from}`, sub: `Waiting on you · ${m.subject}`, threadId: m.threadId, at: m.at, from: m.from, subject: m.subject, snippet: m.snippet });
       for (const e of d.calendar.items) (e.day === d.today ? now : later).push({ id: `c:${e.start}:${e.title}`, kind: "cal", title: `${e.day === d.today ? "" : "Tomorrow "}${time(e.start)} ${e.title}`, sub: e.location || "", location: e.location || "" });
       for (const t of d.tasks.items) (t.due && t.due <= d.today ? now : later).push({ id: `t:${t.id}`, kind: "task", task: t.id, list: t.list, title: t.title, sub: !t.due ? "Task" : t.due < d.today ? "Task · overdue" : t.due === d.today ? "Task · due today" : "Task · due tomorrow" });
-      for (const j of d.leads.items) if (!j.walk) now.push({ id: `l:${j.jobNumber}`, kind: "job", jobNumber: j.jobNumber, title: `Book a walk with ${j.name}`, sub: `${j.stage}${j.days != null ? ` · ${plural(j.days, "day")}` : ""}` });
-      for (const j of d.proposals.items) (j.days != null && j.days >= 3 ? now : later).push({ id: `p:${j.jobNumber}`, kind: "job", jobNumber: j.jobNumber, title: `Follow up with ${j.name}`, sub: `Proposal out${j.days != null ? ` ${plural(j.days, "day")}` : ""}` });
-      const gone = new Set(doneToday(d.today));
-      const items = [...now, ...later].filter((x) => !gone.has(x.id));
+      for (const j of d.leads.items) if (!j.walk && !walkKnown(j, cardOf(j.jobNumber), d.calendar.items) && !gone(j.jobNumber, "walk")) now.push({ id: `l:${j.jobNumber}`, kind: "job", jobNumber: j.jobNumber, title: `Book a walk with ${j.name}`, sub: `${j.stage}${j.days != null ? ` · ${plural(j.days, "day")}` : ""}` });
+      for (const j of d.proposals.items) if (!gone(j.jobNumber, "followup")) (j.days != null && j.days >= 3 ? now : later).push({ id: `p:${j.jobNumber}`, kind: "job", jobNumber: j.jobNumber, title: `Follow up with ${j.name}`, sub: `Proposal out${j.days != null ? ` ${plural(j.days, "day")}` : ""}` });
+      const ticked = new Set(doneToday(d.today)), hidden = removed();
+      const items = [...now, ...later].filter((x) => !ticked.has(x.id) && !hidden[hideKey(x)]);
       const problems = [...new Set([d.email, d.calendar, d.tasks, d.leads].map((x) => x.problem).filter(Boolean))];
       return { at: d.at, today: d.today, items, waiting: items.filter((x) => x.warn).length, problems };
     }
@@ -769,7 +809,7 @@ How to answer:
       return { text: "That took more steps than I could finish. Try asking for one thing at a time.", history: trim(contents) };
     }
 
-    return { paired, setup, ask, quick, quickContact, driveCards, phoneSave, homeSummary, lookupQuery, parseDay, parseTime, findJobs, getJob, photoTarget, findContact, addNote, logCall, calendarList, calendarCreate, gmailDraft, tools, fmtPhone, stages, setStage, myJobs, tasks, setTaskDone, emailWaiting, today, dayList, markDone, findStock };
+    return { paired, setup, ask, quick, quickContact, driveCards, phoneSave, homeSummary, lookupQuery, parseDay, parseTime, findJobs, getJob, photoTarget, findContact, addNote, logCall, calendarList, calendarCreate, gmailDraft, tools, fmtPhone, stages, setStage, myJobs, tasks, setTaskDone, emailWaiting, today, dayList, markDone, removeItem, noReply, walkKnown, findStock };
   }
 
   const api = { create, fmtPhone };

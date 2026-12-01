@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { syncAll } from "../src/workflows/background.js";
+import { dismiss } from "../src/workflows/dismissed.js";
 import { CARD_FILE, INDEX_FILE, PHONE_DIR, readPhoneInbox, writeJobCards } from "../src/workflows/jobCards.js";
 import { testHub } from "./helpers.js";
 
@@ -21,6 +22,12 @@ describe("job cards in the (Drive) job folders", () => {
     expect(md).not.toMatch(/\n\n\n/);
     // Nothing changed: nothing is rewritten (Drive isn't asked to upload the same files again).
     expect(writeJobCards(hub)).toBe(0);
+    // What he took off the dashboard with ✕, the calendar and the reply check ride along for the phone's My day.
+    hub.jobs.upsert(9001, { calendar: { walkedAt: "2026-11-30T17:00:00.000Z", lastVisitAt: "", nextAt: "", nextTitle: "", checkedAt: "" }, replyCheck: { key: "2026-11-30T10:00:00Z|Re: Flooring", needsReply: false, why: "a thank-you" } });
+    dismiss(hub, "walk:9001:Set up the scope walk");
+    writeJobCards(hub);
+    const c2 = JSON.parse(readFileSync(path.join(hub.jobs.root, INDEX_FILE), "utf8")).jobs.find((x: any) => x.jobNumber === 9001);
+    expect(c2).toMatchObject({ calendar: { walkedAt: "2026-11-30T17:00:00.000Z" }, replyCheck: { subject: "Re: Flooring", needsReply: false }, dismissed: ["walk"] });
   });
 
   it("puts what the phone saved into the job's log, once", async () => {

@@ -177,6 +177,29 @@ describe("the phone app's logic", () => {
     expect((await k.dayList(false)).items.map((x: any) => x.jobNumber)).toEqual([6001, 6003]);
     k.markDone(d.items[0].id, false);
     expect((await k.dayList(false)).items).toHaveLength(3);
+    // ✕ takes a line off for good (not just today); undo brings it back.
+    k.removeItem(d.items[1], false);
+    expect((await k.dayList(false)).items.map((x: any) => x.jobNumber)).toEqual([6002, 6003]);
+    k.removeItem(d.items[1], true);
+    expect((await k.dayList(false)).items).toHaveLength(3);
+    // The laptop's job cards: a walk on the calendar and dashboard items he took off there drop off here too.
+    store.jobCards = JSON.stringify({ at: Date.now(), jobs: [{ jobNumber: 6002, calendar: { walkedAt: "2026-11-30T17:00:00Z", nextAt: "", nextTitle: "" }, dismissed: [] }, { jobNumber: 6003, calendar: {}, dismissed: ["followup"] }] });
+    const k2 = K.create(io);
+    expect((await k2.dayList(false)).items.map((x: any) => x.jobNumber)).toEqual([6001]);
+  });
+
+  it("my day leaves out email that needs no answer and leads already walked or booked", () => {
+    const k = K.create({ get: () => "", set: () => {}, confirm: async () => true, http: async () => ({ status: 200, body: "{}" }) });
+    expect(k.noReply({ subject: "Re: Flooring", snippet: "Thanks Hunter!", fromEmail: "dana@example.com" }, [])).toBe(true);
+    expect(k.noReply({ subject: "Automatic reply: Estimate", snippet: "I'm out", fromEmail: "a@example.com" }, [])).toBe(true);
+    expect(k.noReply({ subject: "Envelope", snippet: "Please sign", fromEmail: "dse@docusign.net" }, [])).toBe(true);
+    expect(k.noReply({ subject: "Re: Flooring", snippet: "Thanks, when can you start?", fromEmail: "dana@example.com" }, [])).toBe(false);
+    const cards = [{ jobNumber: 7102, replyCheck: { subject: "Flooring", needsReply: false } }];
+    expect(k.noReply({ subject: "RE: Flooring", snippet: "Here is the photo of the hallway as promised", fromEmail: "dana@example.com", jobNumber: 7102 }, cards)).toBe(true);
+    const lead = { jobNumber: 7101, name: "Forbes", address: "412 Maple St, Denver" };
+    expect(k.walkKnown(lead, null, [{ title: "Scope walk", location: "412 Maple Street" }])).toBe(true);
+    expect(k.walkKnown(lead, null, [{ title: "Dentist", location: "" }])).toBe(false);
+    expect(k.walkKnown(lead, { calendar: { nextAt: new Date(Date.now() + 864e5).toISOString() } }, [])).toBe(true);
   });
 });
 
