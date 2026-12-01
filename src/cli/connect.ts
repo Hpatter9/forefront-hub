@@ -172,8 +172,8 @@ export async function connectGemini() {
  */
 export async function connectTexts() {
   console.log("Connecting your iPhone's texts to Keystone.");
-  console.log("Keystone reads the iPhone backup on this PC and keeps only texts with people on your jobs");
-  console.log("(matched by phone number). Personal texts are never saved, shown or sent anywhere.\n");
+  console.log("Keystone reads the iPhone backup on this PC, files texts with people on your jobs into each job,");
+  console.log("and keeps every conversation in the Texts folder of your Keystone jobs (this is a work phone).\n");
   const { IphoneBackupTexts, backupRoots } = await import("../connectors/texts/index.js");
   const cfg = loadConfig();
   let client = new IphoneBackupTexts(cfg.texts.backupDir || undefined, cfg.texts.password);
