@@ -59,7 +59,6 @@ struct JobScanView: View {
   @State private var sending = false
   @State private var sent = false
   @State private var status: String?
-  @State private var showPlan = false
   @State private var confirmClear = false
 
   var body: some View {
@@ -110,13 +109,12 @@ struct JobScanView: View {
         }
 
         Section {
-          Button { showPlan = true } label: { Label("Floor plan", systemImage: "square.split.2x2") }
           Button { Task { await send() } } label: {
             Label(sending ? "Sending…" : "Send to Homebase", systemImage: "paperplane.fill").font(.headline)
           }
           .disabled(sending)
         } footer: {
-          Text("Sends the measurements, the floor plan and each room's 3D model to this job's Documents in Homebase. Keystone on the laptop puts them in the job for the estimate.")
+          Text("Sends the measurements and each room's 3D model to this job's Documents in Homebase (with a sketch page for the estimate). Keystone on the laptop puts them in the job.")
         }
       }
       if let status { Section { Text(status) } }
@@ -138,7 +136,6 @@ struct JobScanView: View {
       ToolbarItem(placement: .cancellationAction) { Button("Done") { close(scan?.rooms.count ?? 0, sent) } }
       ToolbarItem(placement: .primaryAction) {
         Menu {
-          Button { showPlan = true } label: { Label("Floor plan", systemImage: "square.split.2x2") }.disabled(scan?.rooms.isEmpty ?? true)
           if let scan, !scan.rooms.isEmpty {
             Button { UIPasteboard.general.string = scan.summary(units); status = "Copied. Paste it in a note, a text or an email." } label: { Label("Copy measurements", systemImage: "doc.on.doc") }
             ShareLink(item: scan.summary(units)) { Label("Share measurements…", systemImage: "square.and.arrow.up") }
@@ -166,9 +163,6 @@ struct JobScanView: View {
       .ignoresSafeArea()
     }
     .sheet(isPresented: $naming) { nameSheet }
-    .sheet(isPresented: $showPlan) {
-      if let scan { PlanSheet(scan: scan) }
-    }
   }
 
   private func roomBinding(_ id: UUID) -> Binding<RoomScan>? {
@@ -269,7 +263,6 @@ struct RoomDetailView: View {
   let delete: () -> Void
 
   @State private var preview: URL?
-  @State private var showPlan = false
   @State private var editingHeight = false
   @State private var heightText = ""
   @State private var confirmDelete = false
@@ -278,11 +271,8 @@ struct RoomDetailView: View {
     List {
       Section {
         TextField("Room name", text: $room.name).font(.title3.weight(.semibold))
-        HStack(spacing: 10) {
-          if let model {
-            Button { preview = model } label: { Label("3D view", systemImage: "cube.transparent") }.buttonStyle(.borderedProminent)
-          }
-          Button { showPlan = true } label: { Label("Floor plan", systemImage: "square.split.2x2") }.buttonStyle(.bordered)
+        if let model {
+          Button { preview = model } label: { Label("3D view", systemImage: "cube.transparent").frame(maxWidth: .infinity, minHeight: 34) }.buttonStyle(.borderedProminent)
         }
       } footer: {
         if model != nil { Text("3D view: drag to turn it, pinch to zoom, or tap AR to stand it in the real room.") }
@@ -344,9 +334,6 @@ struct RoomDetailView: View {
     .navigationTitle(room.name)
     .navigationBarTitleDisplayMode(.inline)
     .quickLookPreview($preview)
-    .sheet(isPresented: $showPlan) {
-      PlanSheet(scan: JobScan(jobNumber: jobNumber, jobName: room.name, address: "", rooms: [room]))
-    }
     .alert("Ceiling height (feet)", isPresented: $editingHeight) {
       TextField("8.0", text: $heightText).keyboardType(.decimalPad)
       Button("Save") { if let v = Double(heightText.replacingOccurrences(of: ",", with: ".")), v > 3, v < 40 { room.setCeiling(v) } }
@@ -368,34 +355,6 @@ private struct Row: View {
       Text(label)
       Spacer(minLength: 12)
       Text(value).monospacedDigit().foregroundStyle(.secondary).multilineTextAlignment(.trailing)
-    }
-  }
-}
-
-/// The floor plan, big enough to read, with pinch to zoom, and a way to save or send it.
-struct PlanSheet: View {
-  let scan: JobScan
-  @Environment(\.dismiss) private var dismiss
-  @State private var zoom: CGFloat = 1
-  @GestureState private var pinch: CGFloat = 1
-
-  var body: some View {
-    let image = FloorPlan.image(scan)
-    NavigationStack {
-      ScrollView([.horizontal, .vertical]) {
-        Image(uiImage: image).resizable().scaledToFit()
-          .frame(width: max(340, UIScreen.main.bounds.width - 20) * zoom * pinch)
-          .gesture(MagnificationGesture().updating($pinch) { v, s, _ in s = v }.onEnded { zoom = min(4, max(1, zoom * $0)) })
-      }
-      .background(Color.white)
-      .navigationTitle("Floor plan")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-        ToolbarItem(placement: .primaryAction) {
-          ShareLink(item: Image(uiImage: image), preview: SharePreview("Floor plan", image: Image(uiImage: image))) { Image(systemName: "square.and.arrow.up") }
-        }
-      }
     }
   }
 }
