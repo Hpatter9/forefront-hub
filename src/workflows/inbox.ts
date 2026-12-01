@@ -22,7 +22,23 @@ export interface Unfiled {
   from: string;
   subject: string;
   at: string;
+  /** The start of the email (quoted replies and signatures cut), so it can be filed without opening it. */
+  snippet?: string;
+  /** Its attachments' names. */
+  files?: string[];
   candidates: { jobNumber: number; name: string }[];
+}
+
+/** The first few lines someone actually wrote: no quoted earlier emails, no signature, spaces tidied. */
+export function emailSnippet(body: string, max = 280): string {
+  const lines: string[] = [];
+  for (const l of (body || "").split(/\r?\n/)) {
+    if (/^\s*>/.test(l) || /^On .+wrote:\s*$/.test(l.trim()) || /^-{2,}\s*(Original Message)?/i.test(l.trim()) || /^(From|Sent):\s/.test(l.trim())) break;
+    if (/^--\s*$/.test(l)) break;
+    lines.push(l.trim());
+  }
+  const t = lines.join(" ").replace(/\s+/g, " ").trim();
+  return t.length > max ? `${t.slice(0, max).replace(/\s+\S*$/, "")}…` : t;
 }
 
 interface State {
@@ -127,6 +143,12 @@ export async function autoFile(hub: Hub): Promise<{ filed: { jobNumber: number; 
   const s = inboxState(hub);
   // Start from when auto-filing was first switched on, so old mail isn't forwarded in bulk.
   s.since ??= new Date().toISOString();
+  // Emails listed before the list showed what they say: read their start once so they can be filed at a glance.
+  for (const u of s.unfiled.filter((x) => x.snippet === undefined).slice(0, 25)) {
+    const m = (await hub.gmail.getThread(u.threadId).catch(() => null))?.messages.find((x) => x.id === u.messageId);
+    u.snippet = m ? emailSnippet(m.body) : "";
+    u.files = m ? (m.attachments ?? []).map((a) => a.filename).filter(Boolean).slice(0, 6) : [];
+  }
   save(hub, s);
   const me = hub.cfg.gmail.address.toLowerCase();
   const { threads } = await hub.gmail.listThreads({ q: "newer_than:3d -from:me -in:sent -in:chats", max: 40 });
@@ -147,7 +169,7 @@ export async function autoFile(hub: Hub): Promise<{ filed: { jobNumber: number; 
         out.filed.push({ jobNumber: match.jobNumber, subject: m.subject });
         Object.assign(s, inboxState(hub));
       } else if (match.candidates.length) {
-        s.unfiled.push({ messageId: m.id, threadId: th.id, from: m.from, subject: m.subject, at: m.date, candidates: match.candidates.slice(0, 4) });
+        s.unfiled.push({ messageId: m.id, threadId: th.id, from: m.from, subject: m.subject, at: m.date, snippet: emailSnippet(m.body), files: (m.attachments ?? []).map((a) => a.filename).filter(Boolean).slice(0, 6), candidates: match.candidates.slice(0, 4) });
       }
     }
   }

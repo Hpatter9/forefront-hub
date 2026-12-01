@@ -44,3 +44,12 @@ describe("the job page's everyday emails", () => {
     expect(menu.filter((x) => x.fits).map((x) => x.id)).toEqual(expect.arrayContaining(["homeownerFollowup", "adjusterFollowup"]));
   });
 });
+
+describe("emails to file show what they say", () => {
+  it("keeps what the person wrote, without the quoted email or signature", async () => {
+    const { emailSnippet } = await import("../src/workflows/inbox.js");
+    const body = "Hi Hunter,\n\nThe tile for the hall bath came in. Can you swing by Thursday?\n\nThanks,\nDana\n--\nDana Forbes\n\nOn Mon, Nov 30, 2026 at 9:00 AM Hunter wrote:\n> old stuff";
+    expect(emailSnippet(body)).toBe("Hi Hunter, The tile for the hall bath came in. Can you swing by Thursday? Thanks, Dana");
+    expect(emailSnippet("x ".repeat(400), 50).endsWith("…")).toBe(true);
+  });
+});

@@ -218,6 +218,12 @@
   .group h3 .muted { font-weight: 400; font-size: 13px; }
   .rem { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; border-top: 1px solid var(--line); padding: 10px 0; }
   .group .rem:first-of-type { border-top: 0; }
+  .fileme { border-top: 1px solid var(--line); padding: 12px 0; display: grid; gap: 4px; }
+  .fileme .fm-top { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .fileme .fm-subj { font-weight: 600; }
+  .fileme .fm-snip { color: var(--muted); line-height: 1.4; }
+  .fileme .fm-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .fileme .fm-other { width: auto; max-width: 280px; padding: 4px 8px; }
   .rem .l { min-width: 0; } .rem .r { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .rem .ttl { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .needs { display: grid; gap: 18px; }
@@ -1445,7 +1451,7 @@ async function loadToday() {
         ${d.walks?.length && !dashFilter ? `<div class="group"><h3>Walk recordings <span class="muted">${d.walks.length} · pick the job, or try again</span></h3><datalist id="dl-jobs">${jobs.map((j) => `<option value="#${j.jobNumber} ${esc(jobLabel(j.jobNumber, j.name))}">`).join("")}</datalist>
           ${d.walks.map((w) => `<div class="rem"><div class="l"><div class="ttl">${esc(w.name)} <span class="muted small">${fmtDate(w.recordedAt)}</span></div><div class="small muted">${w.status === "error" ? `<span style="color:var(--bad)">${esc(w.error || "Couldn't process it")}</span>` : esc((w.summary || "").slice(0, 220))}</div></div><div class="r">${w.status === "needs-job" ? `${(w.candidates || []).map((c) => `<button class="btn small primary" data-walk="${esc(w.id)}" data-walkjob="${c.jobNumber}">${esc(jobLabel(c.jobNumber, c.name))}</button>`).join("")}<input type="text" class="walkpick" data-walk="${esc(w.id)}" list="dl-jobs" placeholder="Job # or name…" style="width:150px"><button class="btn small" data-walk="${esc(w.id)}" data-walkgo="1">File</button>` : `<button class="btn small" data-walk="${esc(w.id)}" data-walkretry="1">Try again</button>`}<button class="btn small" data-walk="${esc(w.id)}" data-walkdrop="1" title="Leave this recording out">Dismiss</button></div></div>`).join("")}</div>` : ""}
         ${d.unfiled?.length && (!dashFilter || dashFilter === "reply") ? `<div class="group"><h3>Emails to file <span class="muted">${d.unfiled.length} · couldn't tell which job; pick one</span></h3>
-          ${d.unfiled.map((u) => `<div class="rem"><div class="l"><div class="ttl">${esc(u.subject || "(no subject)")}</div><div class="small muted">from ${esc(u.from)} · ${fmtDate(u.at)}</div></div><div class="r">${u.candidates.map((c) => `<button class="btn small primary" data-do="fileto" data-thread="${esc(u.threadId)}" data-msg="${esc(u.messageId)}" data-n="${c.jobNumber}">${esc(jobLabel(c.jobNumber, c.name))}</button>`).join("")}<button class="btn small" data-do="thread" data-thread="${esc(u.threadId)}">Open</button><button class="btn small" data-do="notjob" data-msg="${esc(u.messageId)}">Not a job email</button></div></div>`).join("")}</div>` : ""}
+          ${d.unfiled.map((u) => { const who = String(u.from || "").replace(/<.*>/, "").replace(/"/g, "").trim(), em = (String(u.from || "").match(/[\w.+'-]+@[\w.-]+\.\w+/) || [""])[0]; return `<div class="fileme"><div class="fm-top"><b>${esc(who || em)}</b>${who && em ? ` <span class="small muted">${esc(em)}</span>` : ""}<span class="small muted" style="margin-left:auto">${fmtDate(u.at)}</span></div><div class="fm-subj">${esc(u.subject || "(no subject)")}</div>${u.snippet ? `<div class="fm-snip">${esc(u.snippet)}</div>` : `<div class="fm-snip muted">Open it to read the email.</div>`}${u.files?.length ? `<div class="small muted">📎 ${u.files.map(esc).join(", ")}</div>` : ""}<div class="fm-acts"><span class="small muted">File it to:</span>${u.candidates.map((c) => `<button class="btn small primary" data-do="fileto" data-thread="${esc(u.threadId)}" data-msg="${esc(u.messageId)}" data-n="${c.jobNumber}" title="#${c.jobNumber} ${esc(c.name)}">${esc(jobLabel(c.jobNumber, c.name))}</button>`).join("")}<select class="fm-other" data-thread="${esc(u.threadId)}" data-msg="${esc(u.messageId)}"><option value="">${u.candidates.length ? "Another job…" : "Pick the job…"}</option>${jobs.slice().sort((a, b) => jobLabel(a.jobNumber, a.name).localeCompare(jobLabel(b.jobNumber, b.name))).map((j) => `<option value="${j.jobNumber}">${esc(jobLabel(j.jobNumber, j.name))}${j.address ? ` · ${esc(String(j.address).split(",")[0])}` : ""}</option>`).join("")}</select><span style="flex:1"></span><button class="btn small" data-do="thread" data-thread="${esc(u.threadId)}">Open</button><button class="btn small" data-do="notjob" data-msg="${esc(u.messageId)}">Not a job email</button></div></div>`; }).join("")}</div>` : ""}
         ${groups.map((g) => `<div class="group"><h3>${esc(g.label)} <span class="muted">${by[g.kind].length} · ${esc(g.hint)}</span></h3>${groupRows(by[g.kind])}</div>`).join("") || `<div class="alldone">${d.lastSync || d.folders ? "Nothing is waiting on you." : "The first sync is still running. This fills in when it finishes (about a minute)."}</div>`}
         </div></div>
       <div class="side">
@@ -1519,8 +1525,8 @@ document.addEventListener("click", async (e) => {
     if (b.dataset.do === "checktasks") { await api("/api/tasks/check", { method: "POST" }); snack("Checking your tasks against your jobs… a card comes up if anything should change."); }
     if (b.dataset.do === "gocal") showTab("cal");
     if (b.dataset.do === "taskdone") { await api(`/api/tasks/${encodeURIComponent(b.dataset.list)}/${encodeURIComponent(b.dataset.task)}`, { method: "PATCH", body: { completed: true } }); b.closest(".row")?.remove(); log("Task done. It's checked off on your phone too."); }
-    if (b.dataset.do === "fileto") { await api("/api/inbox/file", { method: "POST", body: { threadId: b.dataset.thread, messageId: b.dataset.msg, jobNumber: n } }); b.closest(".rem")?.remove(); }
-    if (b.dataset.do === "notjob") { await api("/api/inbox/dismiss", { method: "POST", body: { messageId: b.dataset.msg } }); b.closest(".rem")?.remove(); }
+    if (b.dataset.do === "fileto") { await api("/api/inbox/file", { method: "POST", body: { threadId: b.dataset.thread, messageId: b.dataset.msg, jobNumber: n } }); (b.closest(".fileme") || b.closest(".rem"))?.remove(); }
+    if (b.dataset.do === "notjob") { await api("/api/inbox/dismiss", { method: "POST", body: { messageId: b.dataset.msg } }); (b.closest(".fileme") || b.closest(".rem"))?.remove(); }
     if (b.dataset.do === "filethread") { const sel = $("#fileto-job"); const jn = n || Number(sel?.value); if (!jn) return; await api("/api/inbox/file", { method: "POST", body: { threadId: b.dataset.thread, jobNumber: jn } }); }
   } catch (err) { log(err.message, "t-err"); }
 });
@@ -2622,6 +2628,14 @@ async function emailMenu(anchor, n) {
     ...(rest.length ? [{ head: "Other emails" }, ...rest.map((x) => ({ icon: "mail", label: x.label, run: () => open(x.id) }))] : []),
   ]);
 }
+// "Emails to file": picking a job from the list files the email there (with a quick yes first, since it's a list).
+document.addEventListener("change", async (e) => {
+  const sel = e.target.closest?.(".fm-other"); if (!sel || !sel.value) return;
+  const n = Number(sel.value), label = sel.selectedOptions[0]?.textContent || `#${n}`;
+  if (!confirm(`File this email to ${label}?`)) { sel.value = ""; return; }
+  try { await api("/api/inbox/file", { method: "POST", body: { threadId: sel.dataset.thread, messageId: sel.dataset.msg, jobNumber: n } }); sel.closest(".fileme")?.remove(); }
+  catch (err) { log(err.message, "t-err"); sel.value = ""; }
+});
 function openCompose(o) {
   const d = $("#composedlg");
   if (popEd) { popEd.flush(); popEd = null; }
