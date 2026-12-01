@@ -194,8 +194,14 @@ export async function connectTexts() {
       st = client.status();
       break;
     } catch (e) {
-      console.log(`  ${(e as Error).message}`);
-      if (!/password/i.test((e as Error).message) || tries === 2) return console.log("\nNot connected. Run Connect iPhone texts again to retry.");
+      const msg = (e as Error).message;
+      const wrong = /password/i.test(msg);
+      console.log(wrong
+        ? (newPassword ? "  That password didn't open this iPhone backup." : "  The backup password saved earlier doesn't open this iPhone's backup any more (the password was changed, or this is a new backup).")
+        : `  ${msg}`);
+      if (wrong && tries < 2) console.log("  Type the BACKUP password below (the one set in Apple Devices when \"Encrypt local backup\" was turned on).");
+      if (wrong && tries === 2) console.log("\n  Forgot it? On the iPhone: Settings > General > Transfer or Reset iPhone > Reset > Reset All Settings clears the backup\n  password (your photos, apps and texts stay; Wi-Fi passwords and settings are reset). Then in Apple Devices turn\n  \"Encrypt local backup\" on with a new password, click Back Up Now, and run Connect iPhone texts again.");
+      if (!wrong || tries === 2) return console.log("\nNot connected. Run Connect iPhone texts again to retry.");
       st = { ...st, connected: false };
     }
   }
