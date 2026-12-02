@@ -180,6 +180,10 @@
   drag across empty time to make an event that long, drag an event to another time or day, drag its bottom edge to
   resize, drag a chip to another day in Month; 15-minute steps. A move saves at once (PATCH) with Undo in the notice;
   a plain click still opens the event. Events on calendars that aren't writable don't drag.
+- Speed with the jobs in Drive: `JobStore` (src/core/job.ts) remembers the root listing (5 s) and each parsed job.json
+  (re-read only when its mtime changes, checked at most every 2 s; its own writes update it) and hands out copies.
+  Opening an email (`mailThread` in main.ts): contacts are saved after the reply, Homebase's job lookup is remembered per
+  thread and never waits over 2.5 s; the Gmail list starts loading a thread when the mouse rests on it (`threadFetch`).
 - Jobs closed in Homebase drop out after `RETIRE_DAYS` (30): the sync stamps `closedSince` on a local job Homebase no
   longer lists as open (cleared if it reopens); `hub.jobs.active()` (used by the sync, reminders, dashboard, mail By
   job, places, travel, inbox matching) leaves retired ones out. The folder stays; `jobs.list()` still has them.

@@ -140,17 +140,40 @@ export function retired(j: { closedSince?: string }, now = Date.now()): boolean 
 export class JobStore {
   constructor(readonly root: string) {}
 
+  /*
+   * With the job folders in Google Drive (a slow, network-backed G: drive) reading them is costly, so the store
+   * remembers: which folder is which job (one listing of the root, refreshed every few seconds or on a miss) and each
+   * job.json it parsed (reused until the file's modified time changes; Keystone's own writes update it directly).
+   * Callers always get their own copy, so changing a returned job never changes the remembered one.
+   */
+  private index: { at: number; dirs: Map<number, string> } | null = null;
+  private cache = new Map<number, { mtimeMs: number; checkedAt: number; job: Job }>();
+  private static readonly INDEX_MS = 5_000;
+  private static readonly RECHECK_MS = 2_000;
+
+  private dirs(fresh = false): Map<number, string> {
+    if (!fresh && this.index && Date.now() - this.index.at < JobStore.INDEX_MS) return this.index.dirs;
+    const dirs = new Map<number, string>();
+    if (existsSync(this.root)) {
+      for (const d of readdirSync(this.root)) {
+        const m = d.match(/^(\d+)(?: |$)/);
+        if (m && !dirs.has(Number(m[1]))) dirs.set(Number(m[1]), d);
+      }
+    }
+    this.index = { at: Date.now(), dirs };
+    return dirs;
+  }
+
   /** The folder for a job number: an existing "3226" / "3226 Augustine" folder, else a new one. */
   folder(jobNumber: number, name = ""): string {
-    if (existsSync(this.root)) {
-      const hit = readdirSync(this.root).find((d) => d === String(jobNumber) || d.startsWith(`${jobNumber} `));
-      if (hit) return path.join(this.root, hit);
-    }
+    const hit = this.dirs().get(jobNumber) ?? this.dirs(true).get(jobNumber);
+    if (hit) return path.join(this.root, hit);
     const clean = name.trim() ? safeFileName(name.replace(/[<>:"/\\|?*]/g, ""), "") : "";
     return path.join(this.root, clean ? `${jobNumber} ${clean}` : String(jobNumber));
   }
 
   exists(jobNumber: number): boolean {
+    if (this.cache.has(jobNumber)) return true;
     return existsSync(path.join(this.folder(jobNumber), "job.json"));
   }
 
@@ -160,16 +183,32 @@ export class JobStore {
   }
 
   list(): Job[] {
-    if (!existsSync(this.root)) return [];
-    return readdirSync(this.root)
-      .filter((d) => /^\d+/.test(d) && existsSync(path.join(this.root, d, "job.json")))
-      .map((d) => this.get(Number.parseInt(d, 10)));
+    const out: Job[] = [];
+    for (const n of this.dirs().keys()) {
+      const j = this.read(n);
+      if (j) out.push(structuredClone(j));
+    }
+    return out;
   }
 
   get(jobNumber: number): Job {
+    const j = this.read(jobNumber);
+    if (!j) throw new Error(`No job folder for #${jobNumber} under ${this.root}. Run: hub pull ${jobNumber}`);
+    return structuredClone(j);
+  }
+
+  /** The parsed job.json, from memory when the file hasn't changed; null when there isn't one. */
+  private read(jobNumber: number): Job | null {
+    const hit = this.cache.get(jobNumber);
+    const now = Date.now();
+    if (hit && now - hit.checkedAt < JobStore.RECHECK_MS) return hit.job;
     const file = path.join(this.folder(jobNumber), "job.json");
-    if (!existsSync(file)) throw new Error(`No job folder for #${jobNumber} under ${this.root}. Run: hub pull ${jobNumber}`);
-    return JobSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+    let mtimeMs: number;
+    try { mtimeMs = statSync(file).mtimeMs; } catch { this.cache.delete(jobNumber); return null; }
+    if (hit && hit.mtimeMs === mtimeMs) { hit.checkedAt = now; return hit.job; }
+    const job = JobSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+    this.cache.set(jobNumber, { mtimeMs, checkedAt: now, job });
+    return job;
   }
 
   /** Create the folder (and subfolders) if needed, merge `patch` into job.json, and return the result. */
@@ -182,6 +221,10 @@ export class JobStore {
     const tmp = `${file}.tmp`;
     writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n");
     renameSync(tmp, file);
+    if (!this.dirs().has(jobNumber)) this.index = null; // a new folder: list the root again next time
+    let mtimeMs = 0;
+    try { mtimeMs = statSync(file).mtimeMs; } catch { /* re-read next time */ }
+    this.cache.set(jobNumber, { mtimeMs, checkedAt: Date.now(), job: structuredClone(next) });
     return next;
   }
 

@@ -192,15 +192,28 @@ async function photosView(n: number) {
 
 // ---------------------------------------------------------------- mail
 
+/** Which jobs a thread is about, remembered per thread (Homebase's lookup is a network trip). */
+const threadJobs = new Map<string, { at: number; jobs: { jobNumber: number; name: string; address: string; stage: string }[] }>();
 async function mailThread(id: string) {
   const t = await hub.gmail.getThread(id);
-  noteMessages(hub, t.messages);
+  // Contacts are saved after the email is on screen, not before (the data folder can be a slow Drive folder).
+  setImmediate(() => { try { noteMessages(hub, t.messages); } catch { /* next time */ } });
   // Which job is this about? Homebase's suggest door, from the addresses, job numbers and streets in it.
   const addresses = [...new Set(t.messages.flatMap((m) => [m.from, ...m.to, ...m.cc]).map((a) => a.match(/[\w.+-]+@[\w.-]+/)?.[0]?.toLowerCase()).filter((a): a is string => !!a && !a.endsWith("@forefrontteam.com")))];
   const text = t.messages.map((m) => `${m.subject} ${m.body}`).join(" ");
   const numbers = [...new Set([...text.matchAll(/(?:#|job\s*)(\d{4})\b/gi)].map((x) => x[1]))];
   const streets = [...new Set([...text.matchAll(/\b\d{2,6}\s+(?:[NSEW]\.?\s+)?[A-Z][a-z]+(?:\s[A-Z][a-z]+)?\s(?:St|Street|Ave|Avenue|Ct|Court|Dr|Drive|Rd|Road|Ln|Lane|Way|Blvd|Cir|Circle|Pl|Place|Pkwy|Trl|Ter)\b/g)].map((x) => x[0]))].slice(0, 10);
-  const jobs = (await hub.homebase.suggestJobs?.({ addresses: addresses.slice(0, 50), numbers, streets }).catch(() => [])) ?? [];
+  // Homebase is asked once per thread (remembered 10 minutes) and never holds the email up more than 2.5 seconds.
+  const known = threadJobs.get(id);
+  let jobs = known && Date.now() - known.at < 10 * 60_000 ? known.jobs : null;
+  if (!jobs) {
+    const ask = (hub.homebase.suggestJobs?.({ addresses: addresses.slice(0, 50), numbers, streets }).catch(() => []) ?? Promise.resolve([])).then((r) => {
+      const list = (r ?? []).slice(0, 3).map((j) => ({ jobNumber: j.jobNumber, name: j.name, address: j.address, stage: j.stage }));
+      threadJobs.set(id, { at: Date.now(), jobs: list });
+      return list;
+    });
+    jobs = await Promise.race([ask, new Promise<null>((r) => setTimeout(() => r(null), 2500))]) ?? [];
+  }
   // Drafts in the thread are marked (and Claude's say what made them), so they can't be mistaken for sent mail.
   const { generatedDrafts } = await import("../workflows/generated.js");
   const gen = generatedDrafts(hub);
@@ -212,7 +225,7 @@ async function mailThread(id: string) {
     const g = gen.find((x) => (m.messageIdHeader && x.messageId === m.messageIdHeader) || x.draftId === m.id);
     return { ...m, draft: { generated: !!g, source: g?.source, jobNumber: g?.jobNumber } };
   });
-  return { ...t, messages, jobs: jobs.slice(0, 3).map((j) => ({ jobNumber: j.jobNumber, name: j.name, address: j.address, stage: j.stage })) };
+  return { ...t, messages, jobs };
 }
 
 function resolveAttachments(list: { job: number; path: string }[] = []) {

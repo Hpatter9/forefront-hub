@@ -2124,6 +2124,22 @@ document.addEventListener("click", async (e) => {
   e.preventDefault();
   try { await navigator.clipboard.writeText(c.dataset.copy); snack(`Copied ${c.dataset.copy}`); } catch { snack(c.dataset.copy); }
 });
+// An email starts loading as soon as the mouse rests on it in the list, so it's usually there by the click.
+const threadPre = new Map();
+function threadFetch(id) {
+  const hit = threadPre.get(id);
+  if (hit && Date.now() - hit.at < 60_000) return hit.p;
+  const p = api(`/api/mail/threads/${id}`);
+  threadPre.set(id, { at: Date.now(), p });
+  p.catch(() => threadPre.delete(id));
+  return p;
+}
+let hoverTimer = 0;
+document.addEventListener("mouseover", (e) => {
+  const row = e.target.closest?.("#threads .gr"); if (!row?.dataset.t) return;
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(() => { if (!threadPre.has(row.dataset.t)) threadFetch(row.dataset.t).catch(() => {}); }, 120);
+});
 async function openThread(id) {
   $("#gm").classList.remove("byjob"); // one thread at a time uses the reader; Back returns to By job
   if (!mailLoaded) await loadMail();
@@ -2133,7 +2149,8 @@ async function openThread(id) {
   rd.innerHTML = `<div class="gm-bar"><button class="gm-ib" id="gm-back" title="Back">${msI("arrow_back")}</button></div><div class="gm-empty">Loading…</div>`;
   $("#gm-back").onclick = () => { showList(); loadThreads(); };
   let t;
-  try { t = await api(`/api/mail/threads/${id}`); } catch (e) { rd.querySelector(".gm-empty").textContent = e.message; return; }
+  try { t = await threadFetch(id); } catch (e) { rd.querySelector(".gm-empty").textContent = e.message; return; }
+  threadPre.delete(id); // used once: the next open reads it fresh
   threadView = t;
   if (t.messages.some((m) => m.labelIds?.includes("UNREAD"))) api(`/api/mail/threads/${id}/modify`, { method: "POST", body: { remove: ["UNREAD"] } }).then(loadMailCounts).catch(() => {});
   const last = t.messages.at(-1), job = t.jobs[0], starred = t.messages.some((m) => m.labelIds?.includes("STARRED"));
