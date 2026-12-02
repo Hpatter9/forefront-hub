@@ -60,7 +60,8 @@ export function newRateSheets(hub: Hub): { items: string; components?: string; k
   const pdfs = readdirSync(dir).filter((f) => /^PRICELIST.*\.pdf$/i.test(f));
   const market = (f: string) => f.replace(/^PRICELIST[_ -]*/i, "").split(/[_ .-]/)[0].toUpperCase();
   const out: { items: string; components?: string; key: string }[] = [];
-  for (const f of pdfs.filter((x) => !/COMPONENT/i.test(x))) {
+  // (A trade summary isn't a price list: it's left for its own reader.)
+  for (const f of pdfs.filter((x) => !/COMPONENT|TRADE|SUMMARY/i.test(x))) {
     const file = path.join(dir, f);
     const key = `${f}|${Math.round(statSync(file).mtimeMs)}`;
     if (s.imported[key]) continue;

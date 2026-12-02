@@ -13,6 +13,7 @@ describe("keeping prices current", () => {
     writeFileSync(path.join(dl, "PRICELIST_DENVER_FINAL_DRAFT_CON.pdf"), "%PDF");
     writeFileSync(path.join(dl, "PRICELIST_DENVER_COMPONENTS_CON.pdf"), "%PDF");
     writeFileSync(path.join(dl, "Smith - Reconstruction Estimate.pdf"), "%PDF");
+    writeFileSync(path.join(dl, "PRICELIST_DENVER_TRADE_SUMMARY.pdf"), "%PDF");
     const found = newRateSheets(hub);
     expect(found.map((x) => [path.basename(x.items), path.basename(x.components ?? "")])).toEqual([["PRICELIST_DENVER_FINAL_DRAFT_CON.pdf", "PRICELIST_DENVER_COMPONENTS_CON.pdf"]]);
     hub.approver.confirm = async () => false; // Hunter says no: nothing loaded, and it isn't asked again
