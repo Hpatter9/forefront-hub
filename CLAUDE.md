@@ -329,3 +329,9 @@
   the free tier is skipped and left resting (`restFor`: until the daily reset at midnight Pacific, minutes when only
   busy). A request whose model name contains "lite" is a quick job and uses the Flash-only ladder. No paid key, no
   models picked by name, no Gemini spending (the budget panel is Claude only).
+- Homebase team (`src/workflows/teamFix.ts`, Hunter's rule): every open recon job has Hunter (`cfg.homebase.me`) as
+  Estimator and Shannon (`cfg.handoff.pmName`) as PM. After each sync `fixTeams` lists the jobs that differ on ONE
+  To-review card ("skip <name>" spares some; a No isn't asked again until the list changes, `.hub team-fix.json` in
+  stateDir), then `updateFields` sets only the wrong fields and reports any Homebase refuses. Dashboard "Homebase team"
+  group / POST /api/team/fix asks at once. Proposal Submitted Notes cover jobs where Hunter is in any role or the
+  estimator is blank (some had none, so they were skipped).

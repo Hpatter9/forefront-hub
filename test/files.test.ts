@@ -63,7 +63,7 @@ describe("Homebase file sync", () => {
 describe("background sync", () => {
   it("creates folders for my open jobs, mirrors files and spots sent send-offs, without writing to Homebase", async () => {
     const { hub, homebase, gmail, root } = testHub(true);
-    for (const j of homebase.jobs) j.people = { estimator: "Hunter Patterson" };
+    for (const j of homebase.jobs) j.people = { estimator: "Hunter Patterson", projectManager: "Shannon Hoag" }; // (a team already right: nothing to set)
     const f = path.join(root, "Example - Xactimate Estimate.pdf");
     writeFileSync(f, "%PDF-1.4 x");
     homebase.docs.set(9002, [{ doc: mockDoc(f, "estimate"), file: f }]);

@@ -350,9 +350,16 @@ const server = http.createServer(async (req, res) => {
     // ---- Today
     if (p === "/api/today") {
       const upload = new Set((lastSync?.needsUpload ?? []).map((x) => x.jobNumber));
-      return send(res, 200, { reminders: reminders(hub, { needsUpload: upload }), groups: REMINDER_GROUPS, lastSync: lastSync?.at ?? null, folders: hub.jobs.list().length, unfiled: inboxState(hub).unfiled, autoFiling: hub.gmail.kind === "google" && (hub.gmail.fullAccess?.() ?? false) });
+      return send(res, 200, { reminders: reminders(hub, { needsUpload: upload }), groups: REMINDER_GROUPS, lastSync: lastSync?.at ?? null, folders: hub.jobs.list().length, unfiled: inboxState(hub).unfiled, autoFiling: hub.gmail.kind === "google" && (hub.gmail.fullAccess?.() ?? false), teamChanges: (await import("../workflows/teamFix.js")).teamChanges(hub).length });
     }
     // ---- the dashboard: everything on one page, from the job folders the sync keeps fresh (no extra Homebase calls)
+    if (p === "/api/team/fix" && req.method === "POST") {
+      const { fixTeams, teamChanges } = await import("../workflows/teamFix.js");
+      const n = teamChanges(hub).length;
+      if (!n) return send(res, 200, { ok: true, changes: 0 });
+      task(`Set the team on ${n} job${n === 1 ? "" : "s"}`, undefined, async () => { await fixTeams(hub, { now: true }); bus.emit({ type: "changed", what: "job" }); }, "job");
+      return send(res, 202, { ok: true, changes: n });
+    }
     if (p === "/api/dismiss" && req.method === "POST") {
       const b = await body(req);
       const { dismiss } = await import("../workflows/dismissed.js");
@@ -437,6 +444,7 @@ const server = http.createServer(async (req, res) => {
         reminders: rem,
         groups: REMINDER_GROUPS,
         unfiled: inboxState(hub).unfiled,
+        teamChanges: (await import("../workflows/teamFix.js")).teamChanges(hub).length,
         autoFiling: hub.gmail.kind === "google" && (hub.gmail.fullAccess?.() ?? false),
         lastSync: lastSync?.at ?? null,
         folders: all.length,

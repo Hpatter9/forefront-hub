@@ -72,6 +72,8 @@ export async function syncAll(hub: Hub, opts: { mine?: boolean; concurrency?: nu
     const gone = await (await import("./generated.js")).clearOldDrafts(hub);
     if (gone.length) hub.say(`Removed ${gone.length} draft${gone.length === 1 ? "" : "s"} Keystone wrote that sat unsent 10+ days: ${gone.map((g) => g.subject).slice(0, 5).join("; ")}${gone.length > 5 ? "…" : ""}`);
   } catch (e) { out.errors.push({ jobNumber: 0, error: `Old drafts: ${(e as Error).message}` }); }
+  // Every recon job: Hunter as Estimator, Shannon as PM (one card in To review for the ones that differ; not awaited).
+  void import("./teamFix.js").then((m) => m.fixTeams(hub)).catch(() => {});
   // Homebase's proposal amount kept to the newest estimate on Homebase or sent (cards wait in To review; not awaited).
   void import("./proposalRefresh.js").then((m) => m.refreshProposals(hub)).catch(() => {});
   // Prices: a new Xactimate rate sheet in Downloads is offered (To review); the price history is rebuilt monthly.

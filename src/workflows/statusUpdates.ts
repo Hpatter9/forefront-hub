@@ -199,7 +199,9 @@ export async function updateProposalJobs(hub: Hub, o: { force?: boolean } = {}):
   if (aiProvider(hub) !== "gemini") return { written: 0, skipped: 0, problem: "Status updates are written by the free AI (Gemini), which is off on this machine." };
   const card = !!(hub.homebase.holdNotes && hub.homebase.addHoldNote);
   if (!card && (!hub.homebase.rawJob || !hub.homebase.updateFields)) return { written: 0, skipped: 0, problem: "This Homebase connection can't write the Proposal Submitted Notes." };
-  const jobs = (await hub.homebase.listJobs({ openOnly: true, mine: hub.cfg.homebase.me })).filter((j) => j.stage === UPDATE_STAGE);
+  // Hunter's jobs: him in any role, or no estimator named at all (many of his jobs have the Estimator field blank).
+  const me = hub.cfg.homebase.me.toLowerCase();
+  const jobs = (await hub.homebase.listJobs({ openOnly: true, details: true })).filter((j) => j.stage === UPDATE_STAGE && (Object.values(j.people ?? {}).some((p) => (p ?? "").toLowerCase() === me) || !(j.people?.estimator ?? "").trim()));
   const override = hub.cfg.homebase.updateField ?? "";
   const plan: { n: number; name: string; key: string; text: string; basedOn: string }[] = [];
   let skipped = 0;
