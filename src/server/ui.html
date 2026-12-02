@@ -1274,8 +1274,11 @@ $("#logo").addEventListener("click", (e) => { e.preventDefault(); showTab("today
 // What Claude and Gemini have cost this month and what's left of the budgets Hunter set. Keystone counts every run
 // itself; with an Anthropic Admin key it also shows Anthropic's own (slower) figure and uses the larger.
 let budget = null;
+const SHOW_BUDGET_CHIP = false;
 const money = (n) => `$${Number(n || 0).toFixed(2)}`;
 function showBudget() {
+  // Hunter took the API chip off the top bar (Gemini is free; Claude runs still ask first once past the budget).
+  if (!SHOW_BUDGET_CHIP) return;
   let el = $("#budgetchip");
   if (!el) { el = document.createElement("button"); el.id = "budgetchip"; el.type = "button"; el.className = "chip"; el.style.cssText = "cursor:pointer;font:inherit"; ($("#verchip") || $("#chips")).after(el); el.addEventListener("click", openBudget); }
   if (!budget) { el.hidden = true; return; }
@@ -1287,7 +1290,7 @@ function showBudget() {
   el.title = budget.lines.map((l) => `${l.label}: ${money(l.spent)} spent this month${l.budget != null ? ` of ${money(l.budget)} (${money(l.left)} left)` : " (no budget set)"}`).join("\n") + "\n\nClick to set your monthly budgets.";
 }
 async function loadBudget() { try { budget = await api("/api/budget"); } catch { budget = null; } showBudget(); }
-setInterval(loadBudget, 5 * 60_000); // Gemini runs in the background; keep the chip current
+if (SHOW_BUDGET_CHIP) setInterval(loadBudget, 5 * 60_000); // Gemini runs in the background; keep the chip current
 function renderBudget() {
   const bar = (l) => l.budget == null ? "" : `<div style="height:8px;border-radius:4px;background:var(--pill);margin:6px 0"><div style="height:8px;border-radius:4px;width:${Math.min(100, Math.round((l.used || 0) * 100))}%;background:${l.level === "over" ? "var(--bad)" : l.level === "low" ? "var(--warn)" : "var(--ok)"}"></div></div>`;
   $("#bd-lines").innerHTML = budget.lines.map((l) => `<div style="margin:12px 0">

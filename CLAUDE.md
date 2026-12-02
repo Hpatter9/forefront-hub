@@ -129,7 +129,7 @@
   `files/ITEL/` with a Gemini summary (material, rooms, matched product, unit price, installed or not), and the
   estimators are pointed at the skill's "ITEL pricing" rule (in the skill, not here). The free check validates
   `price_source: "itel"` lines against the reports.
-- API budget (`src/workflows/spend.ts`, chip + panel at the top of the page): every Claude run's `total_cost_usd`
+- API budget (`src/workflows/spend.ts`; its chip at the top of the page is switched off, `SHOW_BUDGET_CHIP`, at Hunter's request): every Claude run's `total_cost_usd`
   is tallied per month in `.hub/spend.json` (Gemini is free, so it isn't on the budget any more); Hunter sets a
   monthly budget and sees what's left. No API reports prepaid credit
   left. With `ANTHROPIC_ADMIN_KEY` the panel also shows Anthropic's own month-to-date cost
