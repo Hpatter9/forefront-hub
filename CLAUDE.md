@@ -126,9 +126,10 @@
   fast-forwards to origin/main, keeps hand edits that don't clash and stashes ones that do, and never blocks the start.
   It then does the same for the Estimator folder
   (`ESTIMATOR_DIR`), following GitHub's default branch, so skill changes reach the PC (a downloaded, non-git folder is
-  turned into a git copy, with changed files stashed and `data/` left alone). It only acts on Windows (or `KEYSTONE_UPDATE=1`), so a developer's copy is left alone. The estimator repo is PRIVATE
-  (Hunter's call, it holds Xactimate and Forefront prices): the PC signs in once with `Connect GitHub.bat`
-  (`scripts/connect-github.mjs`, Git Credential Manager); without it the updater says so and keeps the local copy. The app shows the running
+  turned into a git copy, with changed files stashed and `data/` left alone). It only acts on Windows (or `KEYSTONE_UPDATE=1`), so a developer's copy is left alone. The estimator repo is public; new
+  Xactimate rate sheets are loaded on the PC from Downloads (priceUpkeep.ts) and stay off GitHub (Hunter's choice). If
+  the repo is ever made private, the PC signs in once with `Connect GitHub.bat` (`scripts/connect-github.mjs`, Git
+  Credential Manager); without it the updater says so and keeps the local copy. The app shows the running
   version and an "Update ready" chip (`src/server/version.ts`); exit code 75 means "restart me" to `Start Keystone.bat`.
 - Before every brief, `src/workflows/autopilot.ts` does what Keystone can itself (Gemini only, draft-only tools):
   closes tasks already done, drafts ONLY replies to emails waiting on Hunter and email-only tasks (no unasked-for
