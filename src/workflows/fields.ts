@@ -102,11 +102,20 @@ export async function setAdjuster(hub: Hub, jobNumber: number, slot: 1 | 2, a: {
   const r = await hub.homebase.updateFields(jobNumber, { [`adjuster${slot}`]: c.id });
   const res = r[`adjuster${slot}`];
   if (res && !res.ok) throw new Error(`Homebase refused the adjuster: ${res.message ?? res.code}`);
+  // Read the job back from Homebase to be sure it took, rather than trusting the write.
+  const back = await hub.homebase.getJob(jobNumber).catch(() => null);
+  const full = `${a.first} ${a.last}`.trim().toLowerCase();
+  const inHb = back?.contacts.find((x) => x.role === "adjuster" && ((!!a.email && x.email.toLowerCase() === a.email.toLowerCase()) || x.name.trim().toLowerCase() === full));
   if (hub.jobs.exists(jobNumber)) {
-    hub.jobs.upsert(jobNumber, { adjuster: { name: `${a.first} ${a.last}`.trim(), email: a.email ?? "", phone: a.phone ?? "" }, insurance: "claim" });
-    hub.jobs.log(jobNumber, `Homebase: adjuster ${slot} = ${a.first} ${a.last}`);
+    const j = hub.jobs.get(jobNumber);
+    hub.jobs.upsert(jobNumber, { adjuster: { name: `${a.first} ${a.last}`.trim(), email: a.email ?? "", phone: a.phone ?? "" }, insurance: "claim", homebaseAdjuster: inHb || !back ? (inHb?.email || a.email || "set").toLowerCase() : "", pulse: { ...j.pulse, adjusterGuess: null } });
+    hub.jobs.log(jobNumber, `Homebase: adjuster ${slot} = ${a.first} ${a.last}${a.email ? ` <${a.email}>` : ""}`);
   }
-  hub.say(`${a.first} ${a.last} is adjuster ${slot} on Homebase #${jobNumber}.`);
+  if (back && !inHb) {
+    hub.say(`Homebase took the change for #${jobNumber}, but the job doesn't show ${a.first} ${a.last} as its adjuster yet. Open the job in Homebase and check the Adjuster field.`);
+    return c.id;
+  }
+  hub.say(`${a.first} ${a.last} is adjuster ${slot} on Homebase #${jobNumber}${back ? " (checked in Homebase)" : ""}.`);
   return c.id;
 }
 

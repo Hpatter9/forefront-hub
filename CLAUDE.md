@@ -194,7 +194,9 @@
   stage route, which asks first); adjuster items carry `fix: "adjuster"` (POST /api/jobs/:n/fix-adjuster,
   `src/workflows/adjusterFix.ts`: the job's threads plus emails naming the claim number, `guessAdjuster` (claim number,
   carrier domain, or an insurer / adjusting-firm domain, `INSURER`), phone from their own signature
-  (`signaturePhone`), then `setAdjuster`'s Yes/No card). Not found: a notice says so and ✕ removes the item.
+  (`signaturePhone`), then `setAdjuster`'s Yes/No card, which reads the job back from Homebase to confirm). Whether the
+  item shows is decided by `job.homebaseAdjuster` (what Homebase itself has, set at each pull and after a confirmed fix),
+  not the job's own `adjuster` (that can come from the emails). Not found: a notice says so and ✕ removes the item.
 - Pop-ups (question cards, the notice at the bottom left, game toasts) name the job, not its number: `jobNames` in
   `src/server/ui.html` turns "#3212 Gorrell" and a bare "#3212" into "Gorrell" (the number stays only when two jobs
   share a name or Keystone doesn't know the job). Write messages with `#<number>` as before; the page swaps it.

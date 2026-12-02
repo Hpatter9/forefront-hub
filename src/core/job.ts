@@ -48,6 +48,9 @@ export const JobSchema = z.object({
   /** Property-management jobs: the owner or tenant Homebase lists, for site access only (never the customer). */
   occupant: Person.nullable().default(null),
   adjuster: Person.default({ name: "", email: "", phone: "", company: "", attention: "" }),
+  /** The adjuster's email as Homebase itself has it on the job ("" = none), from the last pull. The job's own
+   *  `adjuster` can be filled from the emails, so this is what says whether Homebase still needs fixing. */
+  homebaseAdjuster: z.string().default(""),
   carrier: z.string().default(""),
   claimNumber: z.string().default(""),
   dateOfLoss: z.string().default(""),

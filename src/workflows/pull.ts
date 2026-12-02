@@ -62,6 +62,7 @@ export async function pullJob(hub: Hub, jobNumber: number, opts: { quiet?: boole
         ? { name: keep(customer.name, prior?.customer.name) ?? "", email: keep(customer.email, prior?.customer.email) ?? "", phone: keep(customer.phone, prior?.customer.phone) ?? "", company: "", attention: "" }
         : undefined,
     occupant: occupant ? { name: occupant.name, email: occupant.email, phone: occupant.phone, company: "", attention: "" } : managed ? null : prior?.occupant ?? null,
+    homebaseAdjuster: hb.contacts.find((c) => c.role === "adjuster" && c.email)?.email.toLowerCase() ?? "",
     adjuster: adjuster
       ? { name: keep(adjuster.name, prior?.adjuster.name) ?? "", email: keep(adjuster.email, prior?.adjuster.email) ?? "", phone: keep(adjuster.phone, prior?.adjuster.phone) ?? "" }
       : undefined,

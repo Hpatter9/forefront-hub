@@ -674,7 +674,11 @@ const server = http.createServer(async (req, res) => {
         case "adjuster":
           return send(res, 202, task(`Set adjuster on #${n}`, n, () => setAdjuster(hub, n, b.slot === 2 ? 2 : 1, { first: b.first ?? "", last: b.last ?? "", email: b.email || undefined, phone: b.phone || undefined }), "job"));
         case "fix-adjuster":
-          return send(res, 202, task(`Find the adjuster for #${n}`, n, async () => (await import("../workflows/adjusterFix.js")).fixAdjuster(hub, n), "job"));
+          return send(res, 202, task(`Find the adjuster for #${n}`, n, async () => {
+            const r = await (await import("../workflows/adjusterFix.js")).fixAdjuster(hub, n);
+            bus.emit({ type: "changed", what: "job" }); // the dashboard redraws without the fixed item
+            return r;
+          }, "job"));
         case "contact":
           return send(res, 202, task(`Update ${b.name ?? "contact"}`, n, () => editContact(hub, n, b.contactId, b.name ?? "contact", { first: b.first || undefined, last: b.last || undefined, email: b.email || undefined, phone: b.phone || undefined }), "job"));
         case "note":

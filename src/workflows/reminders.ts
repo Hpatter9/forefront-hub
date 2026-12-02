@@ -155,8 +155,12 @@ export function homebaseFixes(j: Job): { title: string; detail: string; days: nu
   const claim = j.insurance === "claim" || !!j.claimNumber || !!j.carrier;
   const guess = j.pulse.adjusterGuess;
   if (claim && !DONE.has(j.stage) && j.stage !== "Job Won") {
-    if (!j.adjuster.email) out.push({ title: "Adjuster email missing", detail: `${j.carrier || "Insurance"}${j.claimNumber ? ` claim ${j.claimNumber}` : ""}: add the adjuster on the job's contacts`, days: days(j.stageSince), fix: "adjuster" });
-    else if (guess && guess.email.toLowerCase() === j.adjuster.email.toLowerCase()) out.push({ title: "Adjuster isn't in Homebase", detail: `Keystone found ${guess.name || guess.email} <${guess.email}> in the emails (${guess.why}); add them to the job's contacts`, days: days(j.stageSince), fix: "adjuster" });
+    // What Homebase itself has decides it (the job's own copy may have been filled from the emails). A job pulled
+    // before Homebase's adjuster was recorded counts its Homebase-sourced adjuster as there.
+    const inHomebase = !!j.homebaseAdjuster || (!!j.adjuster.email && !guess);
+    if (inHomebase) { /* nothing to fix */ }
+    else if (!j.adjuster.email) out.push({ title: "Adjuster email missing", detail: `${j.carrier || "Insurance"}${j.claimNumber ? ` claim ${j.claimNumber}` : ""}: add the adjuster on the job's contacts`, days: days(j.stageSince), fix: "adjuster" });
+    else out.push({ title: "Adjuster isn't in Homebase", detail: `Keystone found ${j.adjuster.name || j.adjuster.email} <${j.adjuster.email}> in the emails${guess?.why ? ` (${guess.why})` : ""}; Fix it adds them in Homebase`, days: days(j.stageSince), fix: "adjuster" });
   }
   if (j.calendar?.walkedAt && ["Qualify", "Lead", "FDA", "Scope Walk"].includes(j.stage)) {
     const day = new Date(j.calendar.walkedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Denver" });
@@ -357,7 +361,8 @@ export async function pulse(hub: Hub, j: Job): Promise<Job["pulse"]> {
   const gmailCheckedAt = hub.gmail.kind === "google" && !gmailFresh ? new Date().toISOString() : j.pulse.gmailCheckedAt ?? "";
   if (gmailFresh && j.pulse.lastTouchAt && (!touches[0] || j.pulse.lastTouchAt > touches[0].at)) touches.unshift({ at: j.pulse.lastTouchAt, what: j.pulse.lastTouch });
   // Homebase rarely names the adjuster: work it out from who writes about the claim.
-  let adjusterGuess: Job["pulse"]["adjusterGuess"] = j.pulse.adjusterGuess ?? null;
+  // (Once Homebase has the adjuster, the guess from the emails is done with.)
+  let adjusterGuess: Job["pulse"]["adjusterGuess"] = j.homebaseAdjuster ? null : j.pulse.adjusterGuess ?? null;
   if (!adjEmail && j.insurance !== "oop" && (j.claimNumber || j.carrier || j.insurance === "claim")) {
     const people = emails.flatMap((e) => (e.direction === "in" ? [{ addr: e.from, name: e.fromName ?? "", text: `${e.subject} ${e.preview ?? ""}`, at: e.sentAt }] : e.to.map((t) => ({ addr: t, name: "", text: `${e.subject} ${e.preview ?? ""}`, at: e.sentAt }))));
     if (hub.gmail.kind === "google" && j.claimNumber && !gmailFresh) {
