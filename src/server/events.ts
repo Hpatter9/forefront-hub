@@ -11,6 +11,8 @@ export type HubEvent =
   | { type: "task"; id: string; state: "running" | "done" | "error"; label: string; error?: string; job?: number }
   | { type: "changed"; job?: number; what: "timeline" | "mail" | "job" | "calendar" | "plan" | "summaries" | "tasks" }
   | ({ type: "studio" } & StudioEvent)
+  /** A draft made for something Hunter pressed: the page opens it in the compose window. */
+  | { type: "draft-open"; threadId?: string; jobNumber?: number; subject: string; source: string }
   | { type: "answer"; id: string; ai?: string; conv?: string; turns?: number; prompt: string; text: string; error?: string; drafts: { threadId?: string; subject: string; to: string[] }[]; jobs: number[]; contacts: string[] };
 
 /** Server-sent events to every open window. */

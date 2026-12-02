@@ -40,6 +40,8 @@ export interface Hub {
   skill: EstimateSkill;
   approver: Approver;
   say: (msg: string) => void;
+  /** A draft was made for something Hunter asked for (the page opens it in Keystone's compose window). */
+  onDraft?: (d: { threadId?: string; jobNumber?: number; subject: string; source: string }) => void;
 }
 
 export function makeHub(cfg: Config = loadConfig(), approver: Approver = new CliApprover()): Hub {

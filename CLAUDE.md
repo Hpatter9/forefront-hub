@@ -163,6 +163,10 @@
   `src/workflows/inbox.ts`) are left out of every Gmail tab list (pages topped up from the next one) unless the search
   names "office"; inside a conversation the thread is summarised by its real emails (`GoogleGmail.summary`), the Sent
   list drops threads that are there only because of a copy, and the reader doesn't show the copies.
+- Drafts open in Keystone: a draft made for something Hunter pressed (Send-off, Estimator: `OPENS` in generated.ts,
+  `hub.onDraft` -> "draft-open" event -> `openMadeDraft`; the Ask box's in `onAnswer`) opens in the compose window via
+  `reviewDraft` (one at a time; the rest wait in AI drafts with a notice). Background drafts don't pop up. The
+  dashboard's draft rows open AI drafts in the Gmail tab, never gmail.com.
 - Every Estimator writer can make Gmail drafts (never send): Claude through the hub tools, Gemini via
   `gmail_create_draft` in `HUB_TOOLS`, the Claude app via `keystone_create_draft` on the bridge.
 - Proposal Submitted status (`src/workflows/statusUpdates.ts`): the "Proposal Submitted Notes" card on a recon job's

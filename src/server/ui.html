@@ -1390,7 +1390,7 @@ const ACTIONS = {
   estimate: (r) => `<button class="btn small" data-do="claude" data-p="Start the estimate for job #${r.jobNumber}: check what's in the job folder (DocuSketch files, photos, walk notes, emails and texts) and tell me what's missing before you price it.">Start estimate with Claude</button>`,
   adjuster: (r) => `<button class="btn small primary" data-do="claude" data-p="Draft a short check-in email to the adjuster on job #${r.jobNumber}, in my voice, asking where they are on their review of our estimate and whether they need anything else from us (photos, measurements, a call). Reply in the existing thread with them if there is one. Gmail draft only.">Draft check-in with ${AI()}</button>`,
   followup: (r) => `<button class="btn small" data-do="claude" data-p="Draft a short follow-up email for job #${r.jobNumber}'s proposal in my voice (Gmail draft only), to whoever is waiting on it.">Draft follow-up</button>`,
-  draft: () => `<a class="btn small" href="https://mail.google.com/mail/u/0/#drafts" target="_blank" rel="noopener">Open Gmail drafts</a>`,
+  draft: () => `<button class="btn small" data-do="aidrafts">Open drafts</button>`,
   upload: (r) => `<button class="btn small primary" data-do="upload" data-n="${r.jobNumber}">Upload</button>`,
   fix: (r) => r.toStage ? `<button class="btn small primary" data-do="tostage" data-n="${r.jobNumber}" data-stage="${esc(r.toStage)}" title="Moves the job to ${esc(r.toStage)} in Homebase (asks first)">Fix it</button>` : r.fix === "adjuster" ? `<button class="btn small primary" data-do="fixadjuster" data-n="${r.jobNumber}" title="Finds the adjuster in this job's emails and adds them in Homebase (asks first)">Fix it</button>` : `<button class="btn small" data-do="open" data-n="${r.jobNumber}">Open job</button>`,
   stale: (r) => `<button class="btn small" data-do="claude" data-p="Job #${r.jobNumber} hasn't been touched in a week. Look at where it stands and tell me the next step; draft any email that's needed (draft only).">What's next?</button>`,
@@ -1512,6 +1512,7 @@ document.addEventListener("click", async (e) => {
     if (b.dataset.do === "logsent") await api(`/api/jobs/${n}/sync`, { method: "POST" });
     if (b.dataset.do === "upload") await api(`/api/jobs/${n}/files-upload`, { method: "POST", body: {} });
     if (b.dataset.do === "tostage") await api(`/api/jobs/${n}/stage`, { method: "POST", body: { stage: b.dataset.stage } });
+    if (b.dataset.do === "aidrafts") { if (!mailLoaded) await loadMail(); showTab("mail"); setTimeout(() => $('#labels [data-label="HUB_DRAFTS"]')?.click(), 300); return; }
     if (b.dataset.do === "fixadjuster") await api(`/api/jobs/${n}/fix-adjuster`, { method: "POST", body: {} });
     if (b.dataset.do === "dismiss") {
       const row = b.closest(".rem"), key = b.dataset.key;
@@ -3593,6 +3594,14 @@ function renderAskCard() {
   el.innerHTML = [...asking.values()].map((p) => `<div><span class="spin"></span><span><b>${AI()} is working on it</b><small>${esc(p.length > 90 ? p.slice(0, 90) + "…" : p)}</small></span></div>`).join("");
 }
 let ansConv = null, ansPast = [];
+/** A draft Keystone just made for you opens in the compose window, ready to read, change and send. One at a time:
+ *  while one is open, the next waits in AI drafts with a notice. */
+async function openMadeDraft(d) {
+  if (!d.threadId) { snack(`Drafted “${d.subject}”. It's in AI drafts.`); return; }
+  if (popEd || $("#composedlg").open) { snack(`Also drafted “${d.subject}”. It's in AI drafts.`, null); return; }
+  try { await reviewDraft(d.threadId, d.jobNumber || undefined); snack(`Drafted “${d.subject}”. Review it, then press Send.`); }
+  catch { snack(`Drafted “${d.subject}”. It's in AI drafts.`); }
+}
 async function onAnswer(e) {
   if (!asking.has(e.id)) return; // asked from another window
   asking.delete(e.id); renderAskCard();
@@ -3603,10 +3612,9 @@ async function onAnswer(e) {
   if (e.error) { log(`✗ ${e.error}`, "t-err"); }
   const d = e.drafts.find((x) => x.threadId) || e.drafts[0];
   if (d && !e.error) {
-    if (!mailLoaded) await loadMail(); // let Gmail finish loading first, or it would reset to the list on top of the draft
-    showTab("mail");
-    if (d.threadId) openThread(d.threadId);
-    else setTimeout(() => $('#labels [data-label="HUB_DRAFTS"]')?.click(), 400);
+    // The draft opens right here in the compose window (send, change or delete it without leaving the page).
+    if (d.threadId) { try { await reviewDraft(d.threadId, e.jobs?.[0]); } catch { if (!mailLoaded) await loadMail(); showTab("mail"); openThread(d.threadId); } }
+    else { if (!mailLoaded) await loadMail(); showTab("mail"); setTimeout(() => $('#labels [data-label="HUB_DRAFTS"]')?.click(), 400); }
     snack(`${e.ai ? e.ai.split(" (")[0] : AI()} drafted “${d.subject}”${e.drafts.length > 1 ? ` and ${e.drafts.length - 1} more (in AI drafts)` : ""}. Review it, then press Send.`);
     if (e.text) log(e.text);
     return;
@@ -4457,6 +4465,7 @@ es.onmessage = (m) => {
   if (e.type === "studio") onStudio(e);
   if (e.type === "subreport") onSubReport(e);
   if (e.type === "answer") onAnswer(e);
+  if (e.type === "draft-open") openMadeDraft(e);
   if (e.type === "approval") { if (!approvals.some((a) => a.id === e.id)) approvals.push(e); showApproval(); }
   if (e.type === "approval-done") { const i = approvals.findIndex((a) => a.id === e.id); if (i >= 0) { if (apCur === approvals[i]) apCur = null; approvals.splice(i, 1); showApproval(); } }
   if (e.type === "task") {

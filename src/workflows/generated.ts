@@ -98,6 +98,8 @@ export async function deleteThread(hub: Hub, threadId: string): Promise<{ drafts
 }
 
 const BRIEF_SOURCES = ["Morning brief", "Plan my day"];
+/** Draft sources that open in the compose window as soon as they're made. */
+const OPENS = ["Send-off", "Estimator"];
 
 export async function createGeneratedDraft(hub: Hub, d: DraftInput, meta: { jobNumber?: number; source?: string; /** It's the adjuster's email, even if the address isn't recognisably the carrier's. */ toInsurance?: boolean } = {}): Promise<DraftRef> {
   // Writing the brief is planning, not drafting: Hunter asked for far fewer AI drafts, so the brief makes none.
@@ -141,6 +143,10 @@ export async function createGeneratedDraft(hub: Hub, d: DraftInput, meta: { jobN
   });
   save(hub, list);
   where.getStore()?.made?.push(list[list.length - 1]);
+  // Drafts from something Hunter pressed (the send-off, the Estimator) open in Keystone's compose window; the Ask box
+  // opens its own when the answer comes back, and background drafts (autopilot, hand-offs) wait in AI drafts.
+  const src = list[list.length - 1].source;
+  if (OPENS.includes(src)) hub.onDraft?.({ threadId: ref.threadId, jobNumber: meta.jobNumber, subject: d.subject, source: src });
   return ref;
 }
 

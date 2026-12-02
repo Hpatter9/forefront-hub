@@ -49,6 +49,7 @@ hub.say = (text) => {
   console.log(text);
   bus.emit({ type: "log", text, job: currentJob });
 };
+hub.onDraft = (d) => bus.emit({ type: "draft-open", ...d });
 
 const MIME: Record<string, string> = { ".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".json": "application/json", ".txt": "text/plain; charset=utf-8", ".eml": "message/rfc822", ".html": "text/html; charset=utf-8", ".esx": "application/octet-stream" };
 
