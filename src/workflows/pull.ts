@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { photoFileName, pickProject } from "../connectors/companycam/index.js";
+import { photoFileName, pickProject, projectConflicts } from "../connectors/companycam/index.js";
 import type { Contact, HbNote, JobDetail } from "../connectors/homebase/types.js";
 import { noteJobContacts } from "./contacts.js";
 import { lastName, type Job } from "../core/job.js";
@@ -84,10 +84,22 @@ export async function pullJob(hub: Hub, jobNumber: number, opts: { quiet?: boole
   // The Notes tab (Forefront's internal conversation), kept in the folder for the dashboard's team-notes card.
   if (hb.noteFeed) saveNotes(hub, jobNumber, hb.noteFeed);
 
+  // A link Keystone made earlier is checked against the job's street: one at some other address (matched on a number
+  // alone, as "Huffor - 3270 Centennial Blvd" once was for job #3270) is dropped and looked up again.
+  if (lookups && job.companycamProjectId && !job.companycamPinned && hub.photos.project) {
+    try {
+      const cur = await hub.photos.project(job.companycamProjectId);
+      if (projectConflicts(cur, job.address)) {
+        hub.jobs.log(jobNumber, `CompanyCam: unlinked "${cur.name}" (a different address than ${job.address.split(",")[0]})`);
+        job = hub.jobs.upsert(jobNumber, { companycamProjectId: "" });
+      }
+    } catch { /* keep the link if CompanyCam can't be asked */ }
+  }
   if (lookups && !job.companycamProjectId) {
     try {
       const street = job.address.split(",")[0];
-      const found = [...(await hub.photos.findProjects(String(jobNumber))), ...(street ? await hub.photos.findProjects(street) : [])];
+      // The street first (it's what decides), then the job number.
+      const found = [...(street ? await hub.photos.findProjects(street) : []), ...(await hub.photos.findProjects(String(jobNumber)))];
       const p = pickProject(found, jobNumber, job.address);
       if (p) {
         job = hub.jobs.upsert(jobNumber, { companycamProjectId: p.id });

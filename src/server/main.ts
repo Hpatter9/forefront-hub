@@ -673,6 +673,17 @@ const server = http.createServer(async (req, res) => {
           return send(res, 202, task(`Save fields on #${n}`, n, () => editFields(hub, n, b.changes ?? {}, b.labels ?? {}), "job"));
         case "adjuster":
           return send(res, 202, task(`Set adjuster on #${n}`, n, () => setAdjuster(hub, n, b.slot === 2 ? 2 : 1, { first: b.first ?? "", last: b.last ?? "", email: b.email || undefined, phone: b.phone || undefined }), "job"));
+        case "companycam": {
+          // Set the job's CompanyCam project by hand (a link or the number from it): pinned, never changed by Keystone.
+          const id = String(b.project ?? "").match(/(\d{5,})/)?.[1];
+          if (!id) return send(res, 400, { error: "Paste the CompanyCam project's link or its number." });
+          const proj = hub.photos.project ? await hub.photos.project(id).catch(() => null) : null;
+          if (hub.photos.project && !proj) return send(res, 400, { error: `CompanyCam has no project ${id} (or it can't be read).` });
+          hub.jobs.upsert(n, { companycamProjectId: id, companycamPinned: true });
+          hub.jobs.log(n, `CompanyCam set by hand: ${proj?.name ?? id}`);
+          bus.emit({ type: "changed", what: "job", job: n });
+          return send(res, 200, { ok: true, name: proj?.name ?? id });
+        }
         case "fix-adjuster":
           return send(res, 202, task(`Find the adjuster for #${n}`, n, async () => {
             const r = await (await import("../workflows/adjusterFix.js")).fixAdjuster(hub, n);

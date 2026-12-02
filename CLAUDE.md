@@ -197,6 +197,11 @@
   (`signaturePhone`), then `setAdjuster`'s Yes/No card, which reads the job back from Homebase to confirm). Whether the
   item shows is decided by `job.homebaseAdjuster` (what Homebase itself has, set at each pull and after a confirmed fix),
   not the job's own `adjuster` (that can come from the emails). Not found: a notice says so and ✕ removes the item.
+- CompanyCam link (`pickProject` / `projectConflicts` in src/connectors/companycam): the job's street (house number +
+  street word, the unit when a building has several) decides; a project named for the job number counts only when it
+  isn't at another street (a bare number can be someone's street: "Huffor - 3270 Centennial Blvd" isn't job #3270).
+  Each pull re-checks a saved link and drops one at another address; "Wrong CompanyCam?" on the job page (POST
+  /api/jobs/:n/companycam) sets it by hand, `companycamPinned`, never changed after.
 - Pop-ups (question cards, the notice at the bottom left, game toasts) name the job, not its number: `jobNames` in
   `src/server/ui.html` turns "#3212 Gorrell" and a bare "#3212" into "Gorrell" (the number stays only when two jobs
   share a name or Keystone doesn't know the job). Write messages with `#<number>` as before; the page swaps it.

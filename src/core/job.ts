@@ -56,6 +56,8 @@ export const JobSchema = z.object({
   dateOfLoss: z.string().default(""),
   insurance: z.enum(["claim", "oop", "unknown"]).default("unknown"),
   companycamProjectId: z.string().default(""),
+  /** Set by hand on the job page: Keystone never re-checks or changes this link. */
+  companycamPinned: z.boolean().default(false),
   docusketchProjectId: z.string().default(""),
   estimate: z
     .object({

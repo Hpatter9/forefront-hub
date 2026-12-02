@@ -36,13 +36,39 @@ export interface PhotoClient {
   download(photos: CCPhoto[], destDir: string, size?: "original" | "web"): Promise<string[]>;
 }
 
-/** "3226 - Augustine - 1071 Acapulco Ct - ..." is how Forefront names CompanyCam projects. */
+/** A street address's house number and the first word of its street name ("1313 N Williams St" -> 1313 williams). */
+export function streetKey(address: string): { num: string; word: string } | null {
+  const m = (address || "").match(/^\s*(\d+)\s+(?:[NSEW]\.?\s+)?([A-Za-z]{3,}|\d+(?:st|nd|rd|th))\b/i);
+  return m ? { num: m[1], word: m[2].toLowerCase() } : null;
+}
+const onStreet = (text: string, k: { num: string; word: string }) => new RegExp(`\\b${k.num}\\s+(?:[nsew]\\.?\\s+)?${k.word}\\b`, "i").test(text);
+const unitOf = (address: string) => (address.match(/(?:#|\bunit\s+|\bapt\.?\s+|\bste\.?\s+)(\w+)/i)?.[1] ?? "").toLowerCase();
+
+/** A project at some other street than the job's (it has an address, and it isn't the job's). */
+export function projectConflicts(p: Pick<CCProject, "name" | "address">, address: string): boolean {
+  const k = streetKey(address.split(",")[0]);
+  return !!k && !!streetKey(p.address) && !onStreet(`${p.address} ${p.name}`, k);
+}
+
+/**
+ * The job's CompanyCam project. Forefront names them "3226 - Augustine - 1071 Acapulco Ct - ...", but the number there
+ * isn't always the Homebase job number, and a bare number can be another job's street ("Huffor - 3270 Centennial
+ * Blvd" is not job #3270). So the job's street address decides: a project on the job's street wins (the right unit
+ * when the building has several), and a project named for the job number is only taken when it isn't at some other
+ * street.
+ */
 export function pickProject(projects: CCProject[], jobNumber: number, address = ""): CCProject | undefined {
-  const street = address.split(",")[0].trim().toLowerCase();
+  const k = streetKey(address.split(",")[0]);
+  const unit = unitOf(address);
+  const seen = new Set<string>();
+  const list = projects.filter((p) => !seen.has(p.id) && seen.add(p.id));
+  const named = (p: CCProject) => new RegExp(`^\\s*#?${jobNumber}\\s*[-–—:|]`).test(p.name) || new RegExp(`(?:#|\\bjob\\s*#?\\s*)${jobNumber}\\b`, "i").test(p.name);
+  const street = k ? list.filter((p) => onStreet(`${p.address} ${p.name}`, k)) : [];
+  const byUnit = unit ? street.filter((p) => new RegExp(`(?:#|\\bunit\\s+|\\bapt\\.?\\s+|\\bste\\.?\\s+)${unit}\\b`, "i").test(`${p.name} ${p.address}`)) : [];
   return (
-    projects.find((p) => new RegExp(`^\\s*${jobNumber}\\b`).test(p.name)) ??
-    projects.find((p) => p.name.includes(String(jobNumber))) ??
-    (street ? projects.find((p) => p.address.toLowerCase().includes(street) || p.name.toLowerCase().includes(street)) : undefined)
+    byUnit.find(named) ?? byUnit[0] ??
+    street.find(named) ?? (street.length === 1 || !unit ? street.sort((a, b) => b.photoCount - a.photoCount)[0] : undefined) ??
+    list.find((p) => named(p) && !projectConflicts(p, address))
   );
 }
 

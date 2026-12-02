@@ -1594,7 +1594,7 @@ function renderJob() {
         <button class="btn" data-act="pull">Refresh</button>
         ${status.gmail === "mock" && drafts.some((x) => !x.sentAt) ? `<button class="btn" data-act="mocksend">Pretend I sent them</button>` : ""}
         <a class="btn" href="${esc(h.url)}" target="_blank" rel="noopener">Homebase ↗</a>
-        ${ccId ? `<a class="btn" href="https://app.companycam.com/projects/${esc(ccId)}" target="_blank" rel="noopener">CompanyCam ↗</a>` : ""}
+        ${ccId ? `<a class="btn" href="https://app.companycam.com/projects/${esc(ccId)}" target="_blank" rel="noopener">CompanyCam ↗</a>` : ""}<button class="btn" data-act="ccset" title="${ccId ? "Linked to the wrong CompanyCam project? Paste the right one." : "Link this job's CompanyCam project"}">${ccId ? "Wrong CompanyCam?" : "Link CompanyCam"}</button>
       </div>
       <div class="subtabs" id="subtabs">${[["overview", "Dashboard"], ["notes", "Notes"], ["selections", "Selections"], ["details", "Details"], ["timeline", "Timeline"], ["photos", "Photos"], ["files", `Documents ${(view.hbFiles?.docs?.length ?? 0) + (view.files?.estimate?.length ?? 0)}`]].map(([k, v]) => `<button data-sub="${k}" class="${jobTab === k ? "active" : ""}">${v}</button>`).join("")}</div>
     </div>
@@ -1617,6 +1617,11 @@ $("#job").addEventListener("click", async (e) => {
     if (act === "log") $("#logdlg").showModal();
     if (act === "compose") openCompose({ job: n, to: view.customer?.email || "" });
     if (act === "emailmenu") return emailMenu(b, n);
+    if (act === "ccset") {
+      const v = prompt("Paste the CompanyCam project's link (or its number). Keystone will keep this one and never change it.");
+      if (v && v.trim()) { const r = await api(`/api/jobs/${n}/companycam`, { method: "POST", body: { project: v.trim() } }); log(`#${n}: CompanyCam is now ${r.name}.`); openJob(n, true); }
+      return;
+    }
     if (act === "adjuster") openAdjuster(Number(b.dataset.slot));
     if (act === "save") saveDetails();
     if (act === "revert") renderJobTab();
