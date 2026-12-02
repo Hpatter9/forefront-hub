@@ -53,20 +53,21 @@ export async function refreshPriceHistory(hub: Hub, o: { force?: boolean; now?: 
 }
 
 /** Xactimate rate sheets in Downloads not loaded yet: each market's items PDF with its components PDF, if there is one. */
-export function newRateSheets(hub: Hub): { items: string; components?: string; key: string }[] {
+export function newRateSheets(hub: Hub): { items: string; components?: string; trade?: string; key: string }[] {
   const dir = hub.cfg.docusketch.downloadsDir;
   if (!existsSync(dir)) return [];
   const s = load(hub);
   const pdfs = readdirSync(dir).filter((f) => /^PRICELIST.*\.pdf$/i.test(f));
   const market = (f: string) => f.replace(/^PRICELIST[_ -]*/i, "").split(/[_ .-]/)[0].toUpperCase();
-  const out: { items: string; components?: string; key: string }[] = [];
-  // (A trade summary isn't a price list: it's left for its own reader.)
+  const out: { items: string; components?: string; trade?: string; key: string }[] = [];
+  // (The components and the trade summary go with their market's price list, not on their own.)
   for (const f of pdfs.filter((x) => !/COMPONENT|TRADE|SUMMARY/i.test(x))) {
     const file = path.join(dir, f);
     const key = `${f}|${Math.round(statSync(file).mtimeMs)}`;
     if (s.imported[key]) continue;
     const comp = pdfs.find((x) => /COMPONENT/i.test(x) && market(x) === market(f));
-    out.push({ items: file, components: comp ? path.join(dir, comp) : undefined, key });
+    const trade = pdfs.find((x) => /TRADE|SUMMARY/i.test(x) && market(x) === market(f));
+    out.push({ items: file, components: comp ? path.join(dir, comp) : undefined, trade: trade ? path.join(dir, trade) : undefined, key });
   }
   return out;
 }
@@ -79,15 +80,17 @@ export async function offerRateSheets(hub: Hub): Promise<number> {
     if (offering.has(sheet.key)) continue; // its card is still waiting
     offering.add(sheet.key);
     const yes = await asLater(() => hub.approver.confirm("Load this Xactimate price list into the estimator?", [
-      `Found in Downloads: ${path.basename(sheet.items)}${sheet.components ? ` (with ${path.basename(sheet.components)})` : " (no components PDF beside it)"}`,
-      "The estimator prices from it from now on; the market's old prices are replaced.",
+      `Found in Downloads: ${path.basename(sheet.items)}`,
+      sheet.components ? `With its components: ${path.basename(sheet.components)}` : "No components PDF beside it",
+      sheet.trade ? `With its trade summary: ${path.basename(sheet.trade)}` : "No trade summary beside it",
+      "The estimator prices from it from now on; the same market's older month is removed.",
     ]));
     offering.delete(sheet.key);
     const s = load(hub);
     s.imported[sheet.key] = yes ? new Date().toISOString() : "skipped";
     save(hub, s);
     if (!yes) continue;
-    const r = await estimator(hub, ["import-pricelist", sheet.items, ...(sheet.components ? ["--components", sheet.components] : [])]);
+    const r = await estimator(hub, ["import-pricelist", sheet.items, ...(sheet.components ? ["--components", sheet.components] : []), ...(sheet.trade ? ["--trade-summary", sheet.trade] : [])]);
     hub.say(r.ok ? `Price list loaded: ${r.out.split("\n")[0]}` : `Couldn't load ${path.basename(sheet.items)}: ${r.out.split("\n").slice(-2).join(" ")}`);
     if (r.ok) loaded++;
   }

@@ -162,7 +162,12 @@ function updateEstimator() {
     say(`Estimating skill: the folder is now kept up to date from GitHub (${about(tryGit, "HEAD")}).${differs ? ` Files that were different here are set aside (git stash, "keystone-auto ${stamp}").` : ""}`);
     return;
   }
+  // Xactimate's price files live only on this PC (loaded from Downloads, never on GitHub): kept safe across the update,
+  // so an update that stops tracking them (or sets aside local changes) never takes this PC's prices away.
+  const refs = path.join(dir, "skill", "forefront-estimate", "references");
+  const keep = ["xactimate_prices.csv", "component_costs.csv", "trade_summary.csv"].map((f) => path.join(refs, f)).filter((f) => existsSync(f)).map((f) => [f, readFileSync(f)]);
   const r = updateRepo(dir, branch, "The skill folder");
+  for (const [f, data] of keep) { try { if (!existsSync(f) || !readFileSync(f).equals(data)) writeFileSync(f, data); } catch { /* next start */ } }
   if (!r.ok) { say(`Estimating skill: ${r.note} Using the copy that's here.`); return; }
   for (const n of r.notes) say(n);
   if (!r.updated) { say(`Estimating skill is up to date (${r.version}).`); return; }

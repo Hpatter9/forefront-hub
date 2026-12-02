@@ -97,8 +97,10 @@
 - Keeping prices current (`src/workflows/priceUpkeep.ts`, after each sync; only the Estimator's own commands): monthly
   `python -m estimator refresh-prices` in ESTIMATOR_DIR rebuilds the skill's price book from data/library.db (recent
   price, last used, `now_price` raised by Forefront's own yearly increase; the skill prices from `now`); a new Xactimate
-  rate sheet in Downloads (`PRICELIST_<MARKET>...pdf` + its `..._COMPONENTS_...pdf`) is offered on a To-review card and
-  loaded with `import-pricelist`. The free estimate check accepts `now_price` or the median.
+  rate sheet in Downloads (`PRICELIST_<MARKET>...pdf` + its `..._COMPONENTS_...pdf` + its `..._TRADE_SUMMARY...pdf`) is
+  offered on a To-review card and loaded with `import-pricelist` (the trade summary becomes labor hours / material per
+  unit in references/trade_summary.csv; the market's older month is dropped). The updater keeps the PC's
+  xactimate_prices.csv / component_costs.csv / trade_summary.csv through skill updates (they're to come off GitHub). The free estimate check accepts `now_price` or the median.
 - The shop's overstock is the newest `.xlsx` in `inventory/` on the PC (git-ignored: its notes can name customers),
   read by `src/workflows/inventory.ts`. Keystone only reminds (job page card, `shop_stock` tool, a line in the AI's
   instructions); it never puts stock on an estimate itself.
