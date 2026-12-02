@@ -142,7 +142,14 @@ function updateEstimator() {
   }
   // GitHub's default branch is the one that counts.
   const head = tryGit(["ls-remote", "--symref", "origin", "HEAD"]);
-  if (!head.ok) { say(`Couldn't reach GitHub for the estimating skill. Using the copy that's here.`); return; }
+  if (!head.ok) {
+    // A private repo this PC hasn't signed in to looks like "not found" / "authentication failed".
+    const locked = /not found|authentication|could not read username|403|terminal prompts disabled/i.test(head.out);
+    say(locked
+      ? "Estimating skill: GitHub needs this PC signed in to download updates (the skill's repo is private). Double-click Connect GitHub once. Using the copy that's here."
+      : "Couldn't reach GitHub for the estimating skill. Using the copy that's here.");
+    return;
+  }
   const branch = process.env.ESTIMATOR_BRANCH || (head.out.match(/ref: refs\/heads\/(\S+)\s+HEAD/) || [])[1] || "main";
   if (!tryGit(["rev-parse", "--verify", "--quiet", "HEAD"]).ok) {
     // Freshly made git copy with no history yet: line it up with GitHub's version.
