@@ -140,8 +140,9 @@
   (a draft inside a conversation opens where it sits; a draft on its own opens in the window). Recipients are chips,
   the body is formatted HTML (`DraftInput.html` / `quoteHtml`; `messageHtml` puts the signature above the quoted
   original), files come from the job folder or the PC (POST /api/mail/upload). It saves itself as a Gmail draft two
-  seconds after typing stops and on close (POST /api/mail/compose/save, same draft updated each time); Send saves, then
-  asks on a card, then sends that draft (POST /api/mail/compose/send). Saves don't emit "mail changed", and the reader
+  seconds after typing stops and on close (POST /api/mail/compose/save, same draft updated each time); Send asks on a
+  card at once while the draft is saved behind it (skipped when it's `unchanged` since the last save), then sends that
+  draft (POST /api/mail/compose/send). Saves don't emit "mail changed", and the reader
   isn't redrawn while a reply is being typed (`readerBusy`).
 - Job page "Email ▾" menu (`emailMenu` in ui.html, `src/workflows/emailTemplates.ts`, GET /api/jobs/:n/templates and
   /template/:id): Blank, the skill's send-off dialog, and everyday emails filled in from the job in Hunter's wording

@@ -934,13 +934,19 @@ const server = http.createServer(async (req, res) => {
       const list = (v: unknown) => String(v ?? "").split(/[,;]/).map((x) => x.trim()).filter(Boolean);
       const to = list(b.to), cc = list(b.cc), bcc = list(b.bcc);
       if (!to.length && !cc.length && !bcc.length) return send(res, 400, { error: "Please specify at least one recipient." });
-      // Saved first, so what goes out is exactly what's in the box; if you say no it's still there as a draft.
-      const saved = await saveCompose(hub, b);
+      // What goes out is exactly what's in the box, saved as the Gmail draft (if you say no it's still there as a draft).
+      // An email already saved and unchanged since isn't uploaded again; otherwise the save runs WHILE the card is up,
+      // so the card shows at once and sending doesn't wait for attachments to upload twice.
       const job = b.jobNumber ? Number(b.jobNumber) : undefined;
+      const saving = b.unchanged && b.draftId ? Promise.resolve({ draftId: String(b.draftId) }) : saveCompose(hub, b);
+      saving.catch(() => {}); // a failed save is reported below, after the card
       const names = [...(b.keep ?? []), ...(b.attachments ?? []).map((a: { path?: string; upload?: string; name?: string }) => path.basename(String(a.name ?? a.path ?? a.upload ?? "")))];
       task(`Send "${b.subject ?? ""}"`, job, async () => {
         const lines = [to.length ? `To: ${to.join(", ")}` : "", cc.length ? `Cc: ${cc.join(", ")}` : "", bcc.length ? `Bcc: ${bcc.join(", ")}` : "", `Subject: ${b.subject ?? ""}`, names.length ? `Attached: ${names.join(", ")}` : ""].filter(Boolean);
-        if (!(await approver.confirm("Send this email now?", lines))) { bus.emit({ type: "changed", what: "mail" }); return hub.say("Not sent. It's saved in Drafts."); }
+        const yes = await approver.confirm("Send this email now?", lines);
+        const saved = await saving.catch((e: Error) => { throw new Error(`The email couldn't be saved to Gmail, so it wasn't sent: ${e.message}`); });
+        if (!yes) { bus.emit({ type: "changed", what: "mail" }); return hub.say("Not sent. It's saved in Drafts."); }
+        bus.emit({ type: "notice", text: "Sending…" });
         await hub.gmail.sendDraft!(saved.draftId);
         proposalCheckSoon();
         bus.emit({ type: "notice", text: "Message sent." });
@@ -951,7 +957,7 @@ const server = http.createServer(async (req, res) => {
           await noteAfter(job, "email", `To ${to.join(", ")}${cc.length ? `, cc ${cc.join(", ")}` : ""}\nSubject: ${b.subject ?? ""}\n\n${b.body ?? ""}`);
         }
       }, "mail");
-      return send(res, 202, { ok: true, ...saved });
+      return send(res, 202, { ok: true });
     }
     if (p === "/api/mail/send" && req.method === "POST") {
       const b = await body(req);

@@ -2568,7 +2568,9 @@ function mkEditor(host, o, ui = {}) {
     if (st.busy) return snack("An attachment is still uploading. Press Send again in a moment.");
     if (!(showSubj ? subj.value.trim() : st.subject) && !bodyEl.innerText.trim() && !confirm("Send this message without a subject or text in the body?")) return;
     clearTimeout(st.timer); sendBtn.disabled = true; note("Sending…"); await st.chain;
-    try { await api("/api/mail/compose/send", { method: "POST", body: data() }); st.dirty = false; done("sent"); }
+    // Saved already and nothing changed since: Keystone sends that draft as it is (no second upload).
+    const unchanged = !st.dirty && !!st.draftId && st.saved;
+    try { await api("/api/mail/compose/send", { method: "POST", body: { ...data(), unchanged } }); st.dirty = false; done("sent"); }
     catch (err) { sendBtn.disabled = false; note(""); snack(err.message); }
   };
   const discard = async () => {
