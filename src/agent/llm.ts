@@ -39,7 +39,7 @@ export function aiOffReason(hub: Hub): string {
  * One question, one answer: plain text, or JSON shaped by `schema` (a JSON Schema). `fast` uses the quicker,
  * cheaper model (summaries, tasks from email).
  */
-export async function complete<T = string>(hub: Hub, o: { system: string; prompt: string; schema?: Record<string, unknown>; fast?: boolean; images?: { mimeType: string; data: string }[]; /** Files uploaded with hub.gemini.uploadFile (recordings). */ files?: { mimeType: string; uri: string }[]; /** For long answers (a transcript): stream it so it doesn't time out. */ stream?: boolean; used?: Set<string> }): Promise<T> {
+export async function complete<T = string>(hub: Hub, o: { system: string; prompt: string; schema?: Record<string, unknown>; fast?: boolean; images?: { mimeType: string; data: string }[]; /** Files uploaded with hub.gemini.uploadFile (recordings). */ files?: { mimeType: string; uri: string }[]; /** For long answers (a transcript): stream it so it doesn't time out. */ stream?: boolean; used?: Set<string>; /** Room for a long answer (Gemini). */ maxOutputTokens?: number; /** Filled in: the model that answered and whether it was cut off. */ meta?: { model?: string; truncated?: boolean } }): Promise<T> {
   const p = aiProvider(hub);
   if (p === "off") throw new Error(aiOffReason(hub));
   if (p === "gemini") {
@@ -48,13 +48,14 @@ export async function complete<T = string>(hub: Hub, o: { system: string; prompt
     let r: Awaited<ReturnType<NonNullable<Hub["gemini"]>["generate"]>> | undefined;
     for (let attempt = 0; !r; attempt++) {
       try {
-        r = await hub.gemini!.generate({ model: o.fast ? hub.cfg.ai.geminiFastModel : hub.cfg.ai.geminiModel, fallbackModels: o.fast ? [hub.cfg.ai.geminiModel, ...(hub.cfg.ai.geminiFallbacks ?? [])] : hub.cfg.ai.geminiFallbacks, system: o.system, contents: [{ role: "user", parts }], jsonSchema: o.schema, stream: o.stream });
+        r = await hub.gemini!.generate({ model: o.fast ? hub.cfg.ai.geminiFastModel : hub.cfg.ai.geminiModel, fallbackModels: o.fast ? [hub.cfg.ai.geminiModel, ...(hub.cfg.ai.geminiFallbacks ?? [])] : hub.cfg.ai.geminiFallbacks, system: o.system, contents: [{ role: "user", parts }], jsonSchema: o.schema, stream: o.stream, maxOutputTokens: o.maxOutputTokens });
       } catch (e) {
         if (attempt >= BUSY_WAITS.length || !BUSY_RX.test((e as Error).message)) throw e;
         await new Promise((res) => setTimeout(res, BUSY_WAITS[attempt]));
       }
     }
     o.used?.add(`Gemini (${r.model ?? (o.fast ? hub.cfg.ai.geminiFastModel : hub.cfg.ai.geminiModel)})`);
+    if (o.meta) { o.meta.model = r.model; o.meta.truncated = !!r.truncated; }
     if (!o.schema) return r.text as T;
     try {
       return JSON.parse(r.text) as T;

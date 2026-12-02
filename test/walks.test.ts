@@ -96,6 +96,31 @@ describe("walk recordings", () => {
     expect(g.requests[1].jsonSchema).toBeTruthy(); // then the notes from the words
   });
 
+  it("a long recording is transcribed in 8-minute pieces, Spanish kept with its English, and cut-off or lighter-model pieces are flagged", async () => {
+    const { spawnSync } = await import("node:child_process");
+    if (spawnSync("ffmpeg", ["-version"]).status !== 0) return; // needs ffmpeg
+    const t = setup();
+    t.hub.cfg.ai = { provider: "gemini", geminiKey: "k", geminiModel: "m", geminiFastModel: "f" };
+    t.hub.gemini = new MockGemini((req, i) => {
+      if (req.jsonSchema) return JSON.stringify(notes());
+      if (i === 1) return { text: "[Left out 1:00-2:30: radio, about 2 minutes]\nCustomer: Aquí se mojó la pared. [English: The wall got wet here.]", model: "gemini-flash-lite" };
+      if (i === 2) return { text: "Hunter: last part", truncated: true };
+      return "Hunter: kitchen ceiling is stained";
+    });
+    const f = t.rec("Voice 020.m4a", new Date(Date.now() - 3600e3));
+    spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "1200", "-c:a", "aac", "-f", "mp4", f]);
+    const n = await transcribe(t.hub, f);
+    const g = t.hub.gemini as MockGemini;
+    expect(g.uploads.length).toBe(3); // 20 minutes: three pieces
+    expect(g.requests[1].contents[0].parts[0].text).toMatch(/part 2 of 3 .* starts 7:50 into the recording/);
+    expect(g.requests[0].maxOutputTokens).toBe(65536);
+    expect(n.transcript).toContain("[English: The wall got wet here.]");
+    expect(n.cuts).toEqual([[530, 620]]); // part 2's 1:00-2:30, moved to the whole recording's 8:50-10:20
+    expect(n.transcript).toMatch(/stops early/);
+    expect(n.transcript).toMatch(/lighter Gemini model/);
+    expect(existsSync(f)).toBe(true);
+  });
+
   it("matches a calendar visit that names the job (\"Sanders walk\"), lists the folder with reasons, and can move a recording", async () => {
     const { refileWalk, walkFolder, walkNotesText } = await import("../src/workflows/walks.js");
     const t = setup();

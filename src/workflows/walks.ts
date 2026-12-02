@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { aiProvider, BUSY_RX, complete } from "../agent/llm.js";
 import { confirmText } from "../core/approval.js";
@@ -121,37 +122,94 @@ const SCHEMA = {
   required: ["summary", "rooms", "measurements", "customerWants", "promises"],
 };
 
+const PART_SECONDS = 8 * 60;
+const OVERLAP = 10;
+const mmss = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+/** "[Left out 1:20-3:05: ...]" in a part's own times, moved to the whole recording's times. */
+export function shiftLeftOut(text: string, offset: number): string {
+  if (!offset) return text;
+  return text.replace(/^(\s*\[\s*left out\s*)(\d{1,2}(?::\d{2}){1,2})\s*[-–]\s*(\d{1,2}(?::\d{2}){1,2})/gim, (_m, head, a, b) => `${head}${mmss(secs(a) + offset)}-${mmss(secs(b) + offset)}`);
+}
+
+/** The recording in 8-minute pieces (ffmpeg, small mono files), so each is transcribed whole. One piece without ffmpeg. */
+function audioParts(file: string): { file: string; start: number; tmp?: string }[] {
+  const ff = ffmpegPath();
+  if (!ff) return [{ file, start: 0 }];
+  const total = duration(ff, file);
+  if (!total || total <= PART_SECONDS + 60) return [{ file, start: 0 }];
+  // (Pieces go in the computer's temp folder, never beside the recording: the recordings folder is watched.)
+  const dir = mkdtempSync(path.join(os.tmpdir(), "keystone-walk-"));
+  mkdirSync(dir, { recursive: true });
+  const out: { file: string; start: number; tmp?: string }[] = [];
+  for (let start = 0, i = 1; start < total; start += PART_SECONDS, i++) {
+    const from = Math.max(0, start - (start ? OVERLAP : 0));
+    const f = path.join(dir, `part-${String(i).padStart(2, "0")}.mp3`);
+    const r = spawnSync(ff, ["-hide_banner", "-loglevel", "error", "-y", "-ss", String(from), "-t", String(PART_SECONDS + (start ? OVERLAP : 0)), "-i", file, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", f], { timeout: 180_000 });
+    if (r.status !== 0 || !existsSync(f)) { rmSync(dir, { recursive: true, force: true }); return [{ file, start: 0 }]; }
+    out.push({ file: f, start: from, tmp: dir });
+  }
+  return out;
+}
+
+const TRANSCRIBE_SYSTEM = "You transcribe site-walk recordings for a reconstruction estimator (water, fire and mold repairs), word for word. Write down everything said at the property, in order, in full: never summarize, shorten or skip. Unclear words: [unclear].";
+const transcribePrompt = (part: { n: number; of: number; from: number; overlap: boolean }) => `This is ${part.of > 1 ? `part ${part.n} of ${part.of} of ` : ""}a recording from Hunter's scope walk at a customer's property: his own spoken notes and his conversation with the customer${part.of > 1 ? ` (this part starts ${mmss(part.from)} into the recording${part.overlap ? `; its first ${OVERLAP} seconds repeat the end of the last part, so start after them` : ""})` : ""}. Transcribe it as plain text, one speaker turn per line. Start a line with "Hunter:" for the estimator, "Customer:" (or the person's name) for others when you can tell, and "Note:" when Hunter is talking to himself.
+
+Languages: customers and family members often speak Spanish (or mix Spanish and English). Write every line in the language it was spoken, word for word, and when a line isn't in English add the English translation in brackets on the same line, like:
+Customer: Aquí se mojó toda la pared y el piso. [English: The whole wall and the floor got wet here.]
+A conversation in another language is part of the walk: never leave it out or summarize it.
+
+Hunter sometimes forgets to stop the recorder, or starts it early. Leave out ONLY a stretch you're sure has nothing to do with this property and lasts over a minute: an audiobook, podcast, radio, music or TV; a phone call about something else; driving with no talk about this job. In its place write one line (times from the start of this ${part.of > 1 ? "part" : "recording"}, minutes:seconds):
+[Left out <start>-<end>: <what kind of thing it was>, about <N> minutes]
+When unsure, keep it and transcribe it.
+
+No headings, no summary, nothing but the transcript and those lines.`;
+
 /**
- * Transcribes and structures one recording with Gemini, in two steps: the words first (plain text, streamed, so an
- * hour-long walk doesn't time out or get cut off), then the estimator's notes from those words.
+ * Transcribes and structures one recording with Gemini. A long recording is cut into 8-minute pieces, each transcribed
+ * on its own with room for its whole transcript (one request for an hour of audio came back short), Spanish kept word
+ * for word with the English beside it; then the estimator's notes are made from the whole transcript. A piece that
+ * still comes back cut off, or from a lighter model, is said so in the transcript.
  */
 export async function transcribe(hub: Hub, file: string): Promise<WalkNotes> {
   if (aiProvider(hub) !== "gemini" || !hub.gemini) throw new Error("Transcribing recordings needs Gemini (double-click Connect Gemini).");
-  const ext = path.extname(file).slice(1).toLowerCase();
-  const up = await hub.gemini.uploadFile(file, MIME[ext] ?? "audio/mp4");
-  const { transcript, leftOut, cuts } = splitLeftOut(
-    await complete<string>(hub, {
-      system: "You transcribe site-walk recordings for a reconstruction estimator (water, fire and mold repairs). Write down only what is actually said during the walk, all of it, in order. Unclear words: [unclear].",
-      prompt: `This is a recording from Hunter's scope walk at a customer's property: his own spoken notes and his conversation with the customer. Transcribe the walk as plain text, one speaker turn per line. Start a line with "Hunter:" for the estimator, "Customer:" (or the person's name) for others when you can tell, and "Note:" when Hunter is talking to himself.
-
-Hunter sometimes forgets to stop the recorder, or starts it early. Transcribe ONLY the walk itself: time at the property looking at the damage, and talk about this property's damage, repairs, measurements, schedule or price (including a phone call about this same job). Do NOT transcribe anything else, wherever it falls in the recording: an audiobook, podcast, radio, music or TV; a phone call about something else; talk with a coworker or anyone else about other jobs or personal things; driving, errands, or background voices that aren't part of the walk. In place of each such stretch write exactly one line, with no words from it, giving where it starts and ends in the recording (minutes:seconds):
-[Left out <start>-<end>: <what kind of thing it was, e.g. "audiobook playing while driving" or "phone call not about this job">, about <N> minutes]
-For example: [Left out 12:30-18:45: phone call not about this job, about 6 minutes]
-When unsure whether a stretch is about this property, keep it.
-
-No headings, no summary, nothing but the transcript and those lines.`,
-      files: [up],
-      stream: true,
-    }),
-  );
+  const parts = audioParts(file);
+  const pieces: string[] = [];
+  const flags: string[] = [];
+  // Over ~15 minutes of audio (about 15 MB) in one piece: say why, so a short transcript can be fixed.
+  if (parts.length === 1 && !ffmpegPath() && statSync(file).size > 15e6) flags.push("This long recording went to Gemini in one piece because ffmpeg isn't installed on this PC, so the transcript may stop early. Install ffmpeg, then Transcribe again.");
+  try {
+    for (const [i, part] of parts.entries()) {
+      const ext = path.extname(part.file).slice(1).toLowerCase();
+      const up = await hub.gemini.uploadFile(part.file, MIME[ext] ?? "audio/mp4");
+      const meta: { model?: string; truncated?: boolean } = {};
+      const text = await complete<string>(hub, {
+        system: TRANSCRIBE_SYSTEM,
+        prompt: transcribePrompt({ n: i + 1, of: parts.length, from: part.start, overlap: i > 0 }),
+        files: [up],
+        stream: true,
+        maxOutputTokens: 65_536,
+        meta,
+      });
+      pieces.push(shiftLeftOut(String(text ?? "").trim(), part.start));
+      const where = parts.length > 1 ? ` (part ${i + 1}, from ${mmss(part.start)})` : "";
+      if (meta.truncated) flags.push(`The transcript${where} stops early: Gemini hit its length limit. Use Transcribe again later.`);
+      if (meta.model && /lite/i.test(meta.model)) flags.push(`Transcribed${where} by a lighter Gemini model (${meta.model}) because the better ones were busy: Transcribe again later for a fuller one.`);
+    }
+  } finally {
+    const tmp = parts.find((p) => p.tmp)?.tmp;
+    if (tmp) rmSync(tmp, { recursive: true, force: true });
+  }
+  const { transcript, leftOut, cuts } = splitLeftOut(pieces.join("\n"));
   if (!transcript) throw new Error(leftOut.length ? `Nothing in that recording was a walk (left out: ${leftOut.join("; ")}).` : "Nothing could be heard in that recording.");
   const notes = await complete<Omit<WalkNotes, "transcript">>(hub, {
-    system: "You organize site-walk transcripts for a reconstruction estimator. Use only what is in the transcript; never invent rooms, measurements or promises. If part of the transcript plainly isn't about this property (another job, a personal call, something playing in the background), leave it out of the notes.",
-    prompt: `From this transcript of Hunter's scope walk, pull out what an estimator needs to write the scope.\n\n${transcript.slice(0, 200_000)}`,
+    system: "You organize site-walk transcripts for a reconstruction estimator. Use only what is in the transcript; never invent rooms, measurements or promises. Lines in Spanish carry their English in brackets: use the English. Write the notes in English. If part of the transcript plainly isn't about this property (another job, a personal call, something playing in the background), leave it out of the notes.",
+    prompt: `From this transcript of Hunter's scope walk, pull out what an estimator needs to write the scope.\n\n${transcript.slice(0, 400_000)}`,
     schema: SCHEMA,
+    maxOutputTokens: 32_768,
   });
   const n = (notes ?? {}) as Partial<WalkNotes>;
-  return { summary: n.summary ?? "", rooms: n.rooms ?? [], measurements: n.measurements ?? [], customerWants: n.customerWants ?? [], promises: n.promises ?? [], address: n.address, names: n.names, transcript, leftOut: leftOut.length ? leftOut : undefined, cuts: cuts.length ? cuts : undefined };
+  const full = flags.length ? `${flags.map((f) => `[Note: ${f}]`).join("\n")}\n\n${transcript}` : transcript;
+  return { summary: n.summary ?? "", rooms: n.rooms ?? [], measurements: n.measurements ?? [], customerWants: n.customerWants ?? [], promises: n.promises ?? [], address: n.address, names: n.names, transcript: full, leftOut: leftOut.length ? leftOut : undefined, cuts: cuts.length ? cuts : undefined };
 }
 
 /** Which job a recording belongs to: the calendar visit at that time, else the address or names said in it. */

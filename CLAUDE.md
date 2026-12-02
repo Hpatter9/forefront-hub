@@ -74,7 +74,12 @@
   `.github/workflows/ios-scan.yml` compiles it on GitHub's Macs on every push; run by hand with the Apple secrets
   (APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8) it signs and uploads to TestFlight. No Swift compiler here:
   check a change by pushing and reading that run (mcp github actions tools).
-- Walk recordings (`src/workflows/walks.ts`, Walks tab): Gemini marks stretches that aren't the walk as
+- Walk recordings (`src/workflows/walks.ts`, Walks tab): with ffmpeg, a recording over 9 minutes is cut into 8-minute
+  mono pieces (`audioParts`, 10 s overlap, in the OS temp folder, never beside the recording) and each is transcribed on
+  its own with `maxOutputTokens` 65536 (one request for an hour came back short); "[Left out]" times are shifted back
+  (`shiftLeftOut`). Spanish is kept word for word with "[English: ...]" on the line; leaving out is only for stretches
+  surely not about the property. A piece cut off (`truncated`, finishReason MAX_TOKENS) or answered by a Lite model is
+  flagged at the top of the transcript. Gemini marks stretches that aren't the walk as
   "[Left out 12:30-18:45: ...]" (`splitLeftOut` returns the `cuts` in seconds); after filing, `trimWalkAudio` cuts
   those and every silence over 4 s (kept to 1.5 s) out of the JOB's copy with ffmpeg (FFMPEG in .env or on the PATH;
   no ffmpeg means the copy stays whole and that's said). The original in the recordings folder is never touched.

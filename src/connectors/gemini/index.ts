@@ -35,6 +35,8 @@ export interface GenerateRequest {
   stream?: boolean;
   /** Models to try in turn when the first is busy, gone or failing (Google retires and overloads models). */
   fallbackModels?: string[];
+  /** How long the answer may be (a transcript needs room: the default can stop an hour-long walk partway). */
+  maxOutputTokens?: number;
 }
 export interface GenerateResult {
   /** The model's turn as-is (kept whole when it's sent back, as Gemini asks for function-call turns). */
@@ -45,6 +47,8 @@ export interface GenerateResult {
   model?: string;
   /** Tokens used, as Google reports them (output includes thinking). */
   usage?: { input: number; output: number };
+  /** The answer stopped because it hit the length limit (it's incomplete). */
+  truncated?: boolean;
 }
 
 export interface GeminiClient {
@@ -125,6 +129,7 @@ export class LiveGemini implements GeminiClient {
     const body: Record<string, unknown> = { contents: req.contents };
     if (req.system) body.systemInstruction = { parts: [{ text: req.system }] };
     if (req.jsonSchema) body.generationConfig = { responseMimeType: "application/json", responseJsonSchema: req.jsonSchema };
+    if (req.maxOutputTokens) body.generationConfig = { ...((body.generationConfig as object) ?? {}), maxOutputTokens: req.maxOutputTokens };
     if (req.tools?.length) body.tools = [{ functionDeclarations: req.tools }];
     // Free-tier keys hit per-minute limits: wait as Google asks and try again (a few times).
     for (let attempt = 0; ; attempt++) {
@@ -158,6 +163,11 @@ export class LiveGemini implements GeminiClient {
         continue;
       }
       if (r.status === 400 && /api key not valid|API_KEY_INVALID/i.test(msg)) throw new Error("Google didn't accept the Gemini API key (GEMINI_API_KEY in Keystone's .env).");
+      // An older model with a smaller answer limit: ask again with its own default.
+      if (r.status === 400 && /max_?output_?tokens/i.test(msg) && (body.generationConfig as any)?.maxOutputTokens) {
+        delete (body.generationConfig as any).maxOutputTokens;
+        continue;
+      }
       if (r.status === 404) throw new Error(`Gemini: model ${req.model} not found or no longer available (${msg})`);
       if (r.status >= 500) throw new Error(`Gemini: ${req.model} is busy or unavailable (${msg})`);
       throw new Error(`Gemini: ${msg}`);
@@ -197,6 +207,7 @@ function toResult(j: any): GenerateResult {
   }
   const u = j?.usageMetadata;
   return {
+    ...(cand?.finishReason === "MAX_TOKENS" ? { truncated: true } : {}),
     ...(u ? { usage: { input: Number(u.promptTokenCount) || 0, output: (Number(u.candidatesTokenCount) || 0) + (Number(u.thoughtsTokenCount) || 0) } } : {}),
     turn: { role: "model", parts },
     text: parts.filter((p) => typeof p.text === "string" && !p.thought).map((p) => p.text).join("").trim(),
@@ -220,7 +231,7 @@ export class MockGemini implements GeminiClient {
     const r = typeof out === "string" ? { text: out } : out;
     const calls = r.calls ?? [];
     const text = r.text ?? "";
-    return { text, calls, model: req.model, turn: r.turn ?? { role: "model", parts: [...(text ? [{ text }] : []), ...calls.map((c) => ({ functionCall: { name: c.name, args: c.args } }))] } };
+    return { text, calls, model: r.model ?? req.model, ...(r.truncated ? { truncated: true } : {}), turn: r.turn ?? { role: "model", parts: [...(text ? [{ text }] : []), ...calls.map((c) => ({ functionCall: { name: c.name, args: c.args } }))] } };
   }
 }
 
