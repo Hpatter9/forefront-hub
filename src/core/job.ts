@@ -51,6 +51,8 @@ export const JobSchema = z.object({
   /** The adjuster's email as Homebase itself has it on the job ("" = none), from the last pull. The job's own
    *  `adjuster` can be filled from the emails, so this is what says whether Homebase still needs fixing. */
   homebaseAdjuster: z.string().default(""),
+  /** The newest estimate PDF the proposal-amount check last asked about (asked once per file). */
+  proposalRefresh: z.object({ key: z.string(), answeredAt: z.string() }).nullable().default(null),
   carrier: z.string().default(""),
   claimNumber: z.string().default(""),
   dateOfLoss: z.string().default(""),

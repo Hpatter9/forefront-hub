@@ -35,7 +35,7 @@ export interface FileSyncResult {
   toUpload: LocalOnlyFile[];
 }
 
-type Index = Record<string, { file: string; sha256: string }>;
+type Index = Record<string, { file: string; sha256: string; /** When it was put on Homebase. */ createdAt?: string; title?: string }>;
 
 export function sha256(file: string): string {
   return createHash("sha256").update(readFileSync(file)).digest("hex");
@@ -56,11 +56,14 @@ export async function syncFiles(hub: Hub, jobNumber: number): Promise<FileSyncRe
 
   for (const doc of docs) {
     const known = index[doc.id];
-    if (known && known.sha256 === doc.sha256 && existsSync(path.join(dir, known.file))) continue;
+    if (known && known.sha256 === doc.sha256 && existsSync(path.join(dir, known.file))) {
+      if (!known.createdAt) { known.createdAt = doc.createdAt; known.title = doc.title; }
+      continue;
+    }
     let name = known?.file ?? safeName(doc.fileName || doc.title || doc.id);
     if (!known && taken.has(name)) name = `${doc.createdAt.slice(0, 10)} ${name}`;
     await hub.homebase.downloadDocument(doc, path.join(dir, name));
-    index[doc.id] = { file: name, sha256: doc.sha256 };
+    index[doc.id] = { file: name, sha256: doc.sha256, createdAt: doc.createdAt, title: doc.title };
     taken.add(name);
     downloaded.push(name);
     const kind = standardKind(doc.fileName);

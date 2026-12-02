@@ -17,6 +17,10 @@
   writes amount + date and moves the job to Proposal Submitted. At Proposal Submitted it only refreshes the amount;
   past it, nothing. Handled emails are remembered in `.hub/proposals-sent.json`.
 - Test data is fictional (fixtures/). Don't commit real customer data, Homebase snapshots, `.env` or `auth/`.
+- Real job information is NOT in this repo (it's code only). Asked about a job (texts, emails, notes, estimates,
+  access codes), look in Hunter's Google Drive with the Drive connector: "Keystone/Jobs/<job# name>/" (job-card.md
+  first, then notes/texts.md, email/, estimate/), "Keystone/Jobs/keystone-jobs.json" (every open job) and
+  "Keystone/Jobs/Texts/". Never answer from fixtures/: those jobs are made up.
 - DocuSketch's .ESX is encrypted and nothing reads it: Keystone never asks for, attaches or mentions an ESX. Room
   measurements come from DocuSketch's floor plans (its PDF and measurement images) and the walk transcript.
 - Tests expect the estimator repo at `../estimator` (or `ESTIMATOR_DIR`) and `python3` with reportlab, pdfplumber
@@ -85,6 +89,11 @@
   no ffmpeg means the copy stays whole and that's said). The original in the recordings folder is never touched.
   "Remove this recording" (`removeWalk`, POST /api/walks/remove) takes its notes and audio copies out of the job and
   keeps it off the list for good (works on untranscribed ones by file name too); "Trim the audio" re-runs the cut.
+- Proposal amount follows the newest estimate (`src/workflows/proposalRefresh.ts`, started after each sync, not
+  awaited): for jobs at Proposal Submitted, the newest estimate/agreement PDF on the job in Homebase (Documents,
+  `homebase/index.json` now keeps `createdAt`) or sent to the customer (`estimate/sent`) is read with `pdfTotal`;
+  if it differs from Homebase's amount (or what Keystone last wrote) a To-review card offers to update it (typed amount
+  wins), asked once per file (`job.proposalRefresh`). Past Proposal Submitted nothing changes.
 - Keeping prices current (`src/workflows/priceUpkeep.ts`, after each sync; only the Estimator's own commands): monthly
   `python -m estimator refresh-prices` in ESTIMATOR_DIR rebuilds the skill's price book from data/library.db (recent
   price, last used, `now_price` raised by Forefront's own yearly increase; the skill prices from `now`); a new Xactimate

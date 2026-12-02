@@ -3,6 +3,7 @@ import path from "node:path";
 import type { Message, ThreadSummary } from "../connectors/gmail/types.js";
 import { confirmOrReply } from "../core/approval.js";
 import { AT_OR_PAST_PROPOSAL } from "../core/job.js";
+import { HUB_ROOT } from "../core/config.js";
 import type { Hub } from "../hub.js";
 import { runPython } from "../agent/geminiEstimator.js";
 import { allSigns, jobOfMail } from "./jobMail.js";
@@ -135,7 +136,7 @@ async function sentPdfAmount(hub: Hub, p: { jobNumber: number; messageId: string
     // The customer's estimate / agreement first, then any other proposal PDF (an Xactimate export).
     const order = [...saved.filter((f) => /reconstruction|agreement/i.test(path.basename(f))), ...saved.filter((f) => !/reconstruction|agreement/i.test(path.basename(f)) && isProposalFile(path.basename(f)))];
     for (const f of order) {
-      const text = await runPython(hub, path.join(hub.cfg.hubRoot, "scripts", "pdf_text.py"), [f, "--max-pages", "12"], hub.jobs.folder(p.jobNumber));
+      const text = await runPython(hub, path.join(HUB_ROOT, "scripts", "pdf_text.py"), [f, "--max-pages", "12"], hub.jobs.folder(p.jobNumber));
       const amount = pdfTotal(text);
       if (amount !== undefined) return { amount, file: path.basename(f) };
     }
