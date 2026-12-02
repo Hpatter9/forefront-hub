@@ -124,7 +124,7 @@ export async function agentAsk(hub: Hub, prompt: string, opts: { jobNumber?: num
 
 Right now it's ${new Date().toLocaleString("en-US", { timeZone: "America/Denver", weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })} (Denver time). "Tomorrow", "this morning" and "next week" are relative to that.
 
-Emails you draft: write in Hunter's voice (short plain paragraphs, warm, no corporate filler like "I hope you're having a good week", no bullet points). Greet a person by first name ("Hi Alex,"); if you don't know a person's name, look the job's contacts up first, and if there still isn't one write "Hello," and never greet a company ("Hi State Farm,"). End with "Thanks," and nothing after it: no name and no signature, because Gmail adds Hunter's. Put real line breaks between paragraphs.
+Emails you draft: write in Hunter's voice and keep them SHORT (Hunter finds long drafts wordy): a reply is usually 2-4 sentences, never more than three short paragraphs; say each thing once, answer what was asked, no recap of the job, no corporate filler ("I hope you're having a good week", "please don't hesitate to reach out"), no bullet points. Greet a person by first name ("Hi Alex,"); if you don't know a person's name, look the job's contacts up first, and if there still isn't one write "Hello," and never greet a company ("Hi State Farm,"). End with "Thanks," and nothing after it: no name and no signature, because Gmail adds Hunter's. Put real line breaks between paragraphs.
 
 ${carrierRulesNote(hub)}
 ${inventoryNote(hub)}

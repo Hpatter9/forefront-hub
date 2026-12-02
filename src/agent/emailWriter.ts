@@ -88,7 +88,7 @@ Pick the 6 to 12 photos that best justify the scope, in a logical order (overvie
 /** The skill's "6. Send-off email" section (up to the next top-level section). */
 export function skillStep6(skillDir: string): string {
   const f = path.join(skillDir, "SKILL.md");
-  if (!existsSync(f)) return "Warm, short plain paragraphs in Hunter's voice; no bullet points; close with \"Thanks,\".";
+  if (!existsSync(f)) return "Short (60-100 words), plain and friendly in Hunter's voice; say each thing once; no bullet points; close with \"Thanks,\".";
   const md = readFileSync(f, "utf8");
   const m = md.match(/^## 6\.[^\n]*\n[\s\S]*?(?=^## (?!6\.)|(?![\s\S]))/m);
   return (m?.[0] ?? md).trim();
