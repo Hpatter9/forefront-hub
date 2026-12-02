@@ -73,7 +73,14 @@ function priceFiles(skillDir: string) {
   if (existsSync(b)) {
     const [head, ...rows] = parseCsv(readFileSync(b, "utf8"));
     const c = (n: string) => head.indexOf(n);
-    for (const r of rows) if (r[c("description")] && Number.isFinite(Number(r[c("median_price")]))) push(book, key(r[c("description")], r[c("unit")] ?? ""), Number(r[c("median_price")]));
+    // Today's price ("now": recent, or raised by Forefront's yearly increase) and the all-time median both count.
+    for (const r of rows) {
+      if (!r[c("description")]) continue;
+      for (const col of ["now_price", "median_price"]) {
+        const v = c(col) >= 0 ? r[c(col)] : "";
+        if (v !== "" && v !== undefined && Number.isFinite(Number(v))) push(book, key(r[c("description")], r[c("unit")] ?? ""), Number(v));
+      }
+    }
   }
   prices = { dir: skillDir, stamp, list, book };
   return prices;

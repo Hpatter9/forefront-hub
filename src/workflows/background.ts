@@ -72,6 +72,13 @@ export async function syncAll(hub: Hub, opts: { mine?: boolean; concurrency?: nu
     const gone = await (await import("./generated.js")).clearOldDrafts(hub);
     if (gone.length) hub.say(`Removed ${gone.length} draft${gone.length === 1 ? "" : "s"} Keystone wrote that sat unsent 10+ days: ${gone.map((g) => g.subject).slice(0, 5).join("; ")}${gone.length > 5 ? "…" : ""}`);
   } catch (e) { out.errors.push({ jobNumber: 0, error: `Old drafts: ${(e as Error).message}` }); }
+  // Prices: a new Xactimate rate sheet in Downloads is offered (To review); the price history is rebuilt monthly.
+  try {
+    const up = await import("./priceUpkeep.js");
+    void up.offerRateSheets(hub).catch(() => {});
+    const r = await up.refreshPriceHistory(hub);
+    if (r) hub.say(r.split("\n").slice(-2).join(" "));
+  } catch (e) { out.errors.push({ jobNumber: 0, error: `Prices: ${(e as Error).message}` }); }
   try { await (await import("./replyCheck.js")).checkReplies(hub); } catch (e) { out.errors.push({ jobNumber: 0, error: `Reply check: ${(e as Error).message}` }); }
   // Job cards for the phone and Claude (Drive is the shared place), and anything the phone saved into the folders.
   try {

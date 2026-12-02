@@ -85,6 +85,11 @@
   no ffmpeg means the copy stays whole and that's said). The original in the recordings folder is never touched.
   "Remove this recording" (`removeWalk`, POST /api/walks/remove) takes its notes and audio copies out of the job and
   keeps it off the list for good (works on untranscribed ones by file name too); "Trim the audio" re-runs the cut.
+- Keeping prices current (`src/workflows/priceUpkeep.ts`, after each sync; only the Estimator's own commands): monthly
+  `python -m estimator refresh-prices` in ESTIMATOR_DIR rebuilds the skill's price book from data/library.db (recent
+  price, last used, `now_price` raised by Forefront's own yearly increase; the skill prices from `now`); a new Xactimate
+  rate sheet in Downloads (`PRICELIST_<MARKET>...pdf` + its `..._COMPONENTS_...pdf`) is offered on a To-review card and
+  loaded with `import-pricelist`. The free estimate check accepts `now_price` or the median.
 - The shop's overstock is the newest `.xlsx` in `inventory/` on the PC (git-ignored: its notes can name customers),
   read by `src/workflows/inventory.ts`. Keystone only reminds (job page card, `shop_stock` tool, a line in the AI's
   instructions); it never puts stock on an estimate itself.
