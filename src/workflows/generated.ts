@@ -165,3 +165,29 @@ export async function openGeneratedDrafts(hub: Hub): Promise<GeneratedDraft[]> {
   if (changed) save(hub, list);
   return list.filter((g) => g.state === "draft").reverse();
 }
+
+/**
+ * Keystone's own drafts left unsent for 10 days (SIT_DAYS) are deleted from Gmail: by then the reply went some other
+ * way, or wasn't needed (Hunter's call). Hand-offs to the PM and estimate send-offs are kept (they carry the job's
+ * paperwork); drafts he wrote himself are never touched. Returns what was removed.
+ */
+export async function clearOldDrafts(hub: Hub, now = Date.now()): Promise<GeneratedDraft[]> {
+  if (!hub.gmail.deleteDraft) return [];
+  const { SIT_DAYS } = await import("./reminders.js");
+  const open = await openGeneratedDrafts(hub).catch(() => [] as GeneratedDraft[]);
+  const old = open.filter((g) => now - Date.parse(g.createdAt) >= SIT_DAYS * 864e5 && !/signed|send-?off|hand-?off|estimator/i.test(g.source));
+  if (!old.length) return [];
+  const list = generatedDrafts(hub);
+  const gone: GeneratedDraft[] = [];
+  for (const g of old) {
+    try {
+      await hub.gmail.deleteDraft(g.draftId);
+      const x = list.find((y) => y.draftId === g.draftId);
+      if (x) x.state = "gone";
+      gone.push(g);
+      if (g.jobNumber && hub.jobs.exists(g.jobNumber)) hub.jobs.log(g.jobNumber, `Old draft removed (unsent ${SIT_DAYS}+ days): ${g.subject}`);
+    } catch { /* already sent or deleted: the next status check marks it */ }
+  }
+  save(hub, list);
+  return gone;
+}

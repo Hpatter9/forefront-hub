@@ -592,7 +592,8 @@
       const [cal, tk, mail, jobs] = await Promise.all([
         // (Each event carries its own day, worked out the same way as "today", so the screen never guesses.)
         part(async () => (await calendarList(start.toISOString(), end.toISOString())).map((e) => ({ ...e, day: /T/.test(e.start || "") ? dayOf(e.start) : String(e.start || "").slice(0, 10) }))),
-        part(async () => (await tasks()).filter((t) => !t.due || t.due <= dayOf(end))),
+        // (Tasks overdue 10 days or more have sat too long to be today's work: the laptop offers to tick them off.)
+        part(async () => (await tasks()).filter((t) => (!t.due || t.due <= dayOf(end)) && !(t.due && t.due < dayOf(new Date(Date.now() - 10 * 864e5))))),
         part(emailWaiting),
         part(async () => (await myJobs(force)).filter((j) => j.mine)),
       ]);

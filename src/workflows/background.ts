@@ -68,6 +68,10 @@ export async function syncAll(hub: Hub, opts: { mine?: boolean; concurrency?: nu
   await Promise.all(Array.from({ length: opts.concurrency ?? 3 }, worker));
   // The calendar (walks done or booked) and whether each waiting email really needs an answer.
   try { await (await import("./calendarJobs.js")).readCalendar(hub); } catch (e) { out.errors.push({ jobNumber: 0, error: `Calendar: ${(e as Error).message}` }); }
+  try {
+    const gone = await (await import("./generated.js")).clearOldDrafts(hub);
+    if (gone.length) hub.say(`Removed ${gone.length} draft${gone.length === 1 ? "" : "s"} Keystone wrote that sat unsent 10+ days: ${gone.map((g) => g.subject).slice(0, 5).join("; ")}${gone.length > 5 ? "…" : ""}`);
+  } catch (e) { out.errors.push({ jobNumber: 0, error: `Old drafts: ${(e as Error).message}` }); }
   try { await (await import("./replyCheck.js")).checkReplies(hub); } catch (e) { out.errors.push({ jobNumber: 0, error: `Reply check: ${(e as Error).message}` }); }
   // Job cards for the phone and Claude (Drive is the shared place), and anything the phone saved into the folders.
   try {

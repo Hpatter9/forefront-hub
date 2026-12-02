@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { agentAsk, aiProvider, complete } from "../agent/llm.js";
 import type { Task } from "../connectors/tasks/index.js";
+import { sittingDays } from "./taskCheck.js";
 import type { Hub } from "../hub.js";
 import { generatedDrafts, withDraftSource } from "./generated.js";
 import type { Reminder } from "./reminders.js";
@@ -104,7 +105,7 @@ export async function autopilot(hub: Hub, reminders: Reminder[], o: { max?: numb
 
   // ---- Google Tasks due by tomorrow
   const soon = new Date(Date.now() + 864e5).toLocaleDateString("en-CA", { timeZone: "America/Denver" });
-  const tasks = hub.tasks.connected() ? (await hub.tasks.tasks().catch(() => [])).filter((t) => !t.completed && t.due && t.due <= soon) : [];
+  const tasks = hub.tasks.connected() ? (await hub.tasks.tasks().catch(() => [])).filter((t) => !t.completed && t.due && t.due <= soon && sittingDays(t) === null) : [];
   const close = async (t: Task, note: string) => {
     await hub.tasks.update(t.listId, t.id, { completed: true, notes: [t.notes, `Handled by Keystone ${today}: ${note}`].filter(Boolean).join("\n") });
     s.done[`task:${t.id}`] = new Date().toISOString();

@@ -44,7 +44,7 @@ export function waitingOn(j: Job): { email: NonNullable<Job["pulse"]["waiting"]>
   // An email waits on a reply unless you texted them after it; a text waits unless you emailed, called or noted after it.
   const noAnswerNeeded = !!p.waiting && j.replyCheck?.key === `${p.waiting.at}|${p.waiting.subject}` && j.replyCheck.needsReply === false;
   const email = p.waiting && !noAnswerNeeded && !(tx?.lastFromMeAt && tx.lastFromMeAt > p.waiting.at) && !(cleared && cleared >= p.waiting.at) ? p.waiting : null;
-  const text = tx?.waiting && days(tx.waiting.at) <= REPLY_DAYS && !(p.lastTouchAt && p.lastTouchAt > tx.waiting.at && !/^email from|^email:/.test(p.lastTouch)) && !(cleared && cleared >= tx.waiting.at) ? tx.waiting : null;
+  const text = tx?.waiting && days(tx.waiting.at) <= SIT_DAYS && !(p.lastTouchAt && p.lastTouchAt > tx.waiting.at && !/^email from|^email:/.test(p.lastTouch)) && !(cleared && cleared >= tx.waiting.at) ? tx.waiting : null;
   return { email, text };
 }
 /** Why a job says it's waiting on you, in plain words. */
@@ -173,6 +173,9 @@ export function homebaseFixes(j: Job): { title: string; detail: string; days: nu
   return out;
 }
 
+/** Drafts, tasks and texts waiting on an answer drop off after this many days of sitting (HUB_SIT_DAYS): by then
+ *  they were handled some other way (Hunter's call). */
+export const SIT_DAYS = Number(process.env.HUB_SIT_DAYS || 10);
 /** An email waits on a reply only for this long (HUB_REPLY_DAYS); after that it was dealt with some other way. */
 export const REPLY_DAYS = Number(process.env.HUB_REPLY_DAYS || 21);
 
@@ -188,7 +191,7 @@ export function addressedToMe(t: { to?: string; cc?: string }, me: string): bool
 /** Stages where the work is Hunter's (estimating through the proposal and supplements); later stages belong to the PM. */
 const ESTIMATOR_STAGES = new Set([...PRE_ESTIMATE, "Proposal Submitted", "Supplement"]);
 /** How recent each kind of item has to be for the brief (days since its clock started). */
-export const BRIEF_MAX_DAYS: Record<ReminderKind, number> = { reply: REPLY_DAYS, adjuster: 45, followup: 45, stale: 30, walk: 60, estimate: 60, log: 30, draft: 30, upload: 30, fix: 999, handoff: 999 };
+export const BRIEF_MAX_DAYS: Record<ReminderKind, number> = { reply: REPLY_DAYS, adjuster: 45, followup: 45, stale: 30, walk: 60, estimate: 60, log: 30, draft: SIT_DAYS, upload: 30, fix: 999, handoff: 999 };
 
 /**
  * The reminders that belong in Hunter's brief: his own action items, and recent ones. Leaves out quiet jobs that

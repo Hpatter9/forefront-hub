@@ -5,7 +5,7 @@ import type { Task } from "../connectors/tasks/index.js";
 import { asLater, confirmOrReply } from "../core/approval.js";
 import { retired, type Job } from "../core/job.js";
 import type { Hub } from "../hub.js";
-import { STAGE_STEP } from "./reminders.js";
+import { SIT_DAYS, STAGE_STEP } from "./reminders.js";
 
 /**
  * Keeps Hunter's to-do list true: every open Google Task is checked against its job (stage, who runs it now, what
@@ -59,13 +59,28 @@ export function jobOfTask(t: Task, jobs: Job[]): Job | undefined {
   return hits.length === 1 ? hits[0] : undefined;
 }
 
-/** What the rules alone can settle: closed jobs and duplicates. */
+/**
+ * A task that has sat 10 days (SIT_DAYS): due more than that long ago, or with no due date and untouched that long.
+ * It's left off the dashboard and the brief, and the task check offers to tick it off.
+ */
+export function sittingDays(t: Pick<Task, "due" | "updated">, now = Date.now()): number | null {
+  const from = t.due ? Date.parse(`${t.due}T23:59:59`) : Date.parse(t.updated || "");
+  if (!from) return null;
+  const d = Math.floor((now - from) / 864e5);
+  return d >= SIT_DAYS ? d : null;
+}
+
+/** What the rules alone can settle: closed jobs, duplicates, and tasks that have sat 10 days. */
 export function ruleVerdicts(tasks: Task[], jobs: Job[], now = Date.now()): Map<string, TaskVerdict> {
   const out = new Map<string, TaskVerdict>();
   const base = (t: Task, j?: Job) => ({ taskId: t.id, listId: t.listId, title: t.title, jobNumber: j?.jobNumber });
   for (const t of tasks) {
     const j = jobOfTask(t, jobs);
     if (j && (CLOSED.has(j.stage) || retired(j, now))) out.set(t.id, { ...base(t, j), verdict: "outdated", why: `${j.name} is closed (${j.stage || "closed in Homebase"})` });
+    else {
+      const sat = sittingDays(t, now);
+      if (sat !== null) out.set(t.id, { ...base(t, j), verdict: "outdated", why: t.due ? `due ${sat} days ago and still open` : `untouched for ${sat} days` });
+    }
   }
   // Same job and the same words: keep the oldest.
   const seen = new Map<string, Task>();

@@ -16,6 +16,7 @@ import { sync } from "../workflows/sync.js";
 import { asLater } from "../core/approval.js";
 import { syncFiles, uploadToHomebase } from "../workflows/files.js";
 import { syncAll, type SyncAllResult } from "../workflows/background.js";
+import { sittingDays as sittingDaysOf } from "../workflows/taskCheck.js";
 import { editContact, editFields, FIELDS, fieldValues, SECTIONS, setAdjuster } from "../workflows/fields.js";
 import { timeline } from "../workflows/timeline.js";
 import { briefItems, REMINDER_GROUPS, reminders, waitingOn, waitingWhy } from "../workflows/reminders.js";
@@ -404,7 +405,7 @@ const server = http.createServer(async (req, res) => {
       const dayEnd = new Date(dayStart.getTime() + 864e5);
       const schedule = hub.calendar.connected() ? await (await import("../workflows/myEvents.js")).myEvents(hub, { start: dayStart.toISOString(), end: dayEnd.toISOString() }).catch(() => []) : [];
       const todayStr = new Date().toLocaleDateString("en-CA", { timeZone: "America/Denver" });
-      const tasksDue = hub.tasks.connected() ? (await hub.tasks.tasks().catch(() => [])).filter((t) => !t.completed && t.due && t.due <= todayStr).sort((a, b) => (a.due ?? "").localeCompare(b.due ?? "")) : [];
+      const tasksDue = hub.tasks.connected() ? (await hub.tasks.tasks().catch(() => [])).filter((t) => !t.completed && t.due && t.due <= todayStr && sittingDaysOf(t) === null).sort((a, b) => (a.due ?? "").localeCompare(b.due ?? "")) : [];
       return send(res, 200, {
         totals: {
           open: open.length,
@@ -428,7 +429,7 @@ const server = http.createServer(async (req, res) => {
         walks: (await import("../workflows/walks.js")).walks(hub).filter((w) => w.status !== "filed").slice(-10),
         // Tasks: open ones the task check hasn't flagged as done or not his; the page shows overdue, today and the
         // next week, and folds the rest away.
-        tasksOpen: hub.tasks.connected() ? await (async () => { const { flaggedTasks } = await import("../workflows/taskCheck.js"); return (await hub.tasks.tasks().catch(() => [])).filter((t) => !t.completed && !flaggedTasks.has(t.id)).sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || a.title.localeCompare(b.title)).slice(0, 60); })() : [],
+        tasksOpen: hub.tasks.connected() ? await (async () => { const { flaggedTasks, sittingDays } = await import("../workflows/taskCheck.js"); return (await hub.tasks.tasks().catch(() => [])).filter((t) => !t.completed && !flaggedTasks.has(t.id) && sittingDays(t) === null).sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || a.title.localeCompare(b.title)).slice(0, 60); })() : [],
         tasksConnected: hub.tasks.connected(),
         calendarConnected: hub.calendar.connected(),
         activity,
@@ -1694,8 +1695,8 @@ async function myDay(): Promise<{ text: string; tasks: Record<string, import("..
   if (hub.tasks.connected()) {
     const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Denver" });
     const soon = new Date(Date.now() + 86400_000).toLocaleDateString("en-CA", { timeZone: "America/Denver" });
-    const { flaggedTasks } = await import("../workflows/taskCheck.js");
-    const ts = (await hub.tasks.tasks().catch(() => [])).filter((t) => !t.completed && !flaggedTasks.has(t.id) && t.due && t.due <= soon).sort((a, b) => (a.due ?? "").localeCompare(b.due ?? ""));
+    const { flaggedTasks, sittingDays } = await import("../workflows/taskCheck.js");
+    const ts = (await hub.tasks.tasks().catch(() => [])).filter((t) => !t.completed && !flaggedTasks.has(t.id) && sittingDays(t) === null && t.due && t.due <= soon).sort((a, b) => (a.due ?? "").localeCompare(b.due ?? ""));
     const lab = (await import("../workflows/briefTasks.js")).labelTasks(ts);
     taskMap = lab.map;
     lines.push("", "My Google Tasks due by tomorrow (and overdue), each with its tag:", ...(ts.length ? ts.map((t) => `- [${lab.tagOf(t)}] ${t.title}${t.due! < today ? ` (overdue since ${day(t.due!)})` : t.due === today ? " (due today)" : " (due tomorrow)"}`) : ["- none"]));

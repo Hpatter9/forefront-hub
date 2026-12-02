@@ -260,6 +260,11 @@
   rule, the rest by the free AI once per email, kept in `job.replyCheck`). Tasks show overdue, today and this week;
   later and undated fold away; tasks the task check flagged are left out. The Hand-offs card's rows have Review & send
   / Draft it now.
+- Ten days and it's off the list (`SIT_DAYS`, HUB_SIT_DAYS, in reminders.ts): unsent send-off drafts leave the brief and
+  dashboard, a text waiting on an answer stops counting, tasks due 10+ days ago (or undated and untouched 10 days,
+  `sittingDays` in taskCheck.ts) leave the dashboard, brief, autopilot and phone and the task check offers to tick them
+  off (its one card); Keystone's own reply drafts unsent 10 days are deleted from Gmail after each sync
+  (`clearOldDrafts` in generated.ts; hand-offs, send-offs and the Estimator's drafts are kept, his own never touched).
 - Waiting on insurance (`waitingOnInsurance` in `src/workflows/reminders.ts`, dashboard card 03): every claim job whose
   estimate is with the adjuster (`adjusterReview`), quietest first, with the adjuster's phone/email. Nothing is drafted
   (the automatic adjuster check-in emails stay off). The job cards carry `insurance.waitDays` for the phone.
