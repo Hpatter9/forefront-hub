@@ -59,6 +59,13 @@ export function findBackup(dir?: string, env: NodeJS.ProcessEnv = process.env): 
   if (dir) {
     look(dir);
     if (!candidates.length && existsSync(dir)) for (const x of readdirSync(dir)) look(path.join(dir, x));
+    // Set to one phone's folder: the same phone's backup can also land beside it under its id with or without the
+    // dash (Apple Devices drops it, Keystone's own backup tool keeps it), so the newer of the two is read.
+    else if (candidates.length) {
+      const same = (n: string) => n.replace(/-/g, "").toLowerCase();
+      const parent = path.dirname(dir), me = same(path.basename(dir));
+      try { for (const x of readdirSync(parent)) if (same(x) === me && path.join(parent, x) !== dir) look(path.join(parent, x)); } catch { /* no parent listing */ }
+    }
   } else {
     for (const root of backupRoots(env)) if (existsSync(root)) for (const x of readdirSync(root)) look(path.join(root, x));
   }

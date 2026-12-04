@@ -25,7 +25,7 @@ describe("backing the iPhone up by itself", () => {
     const { hub, phone, root, said } = setup(30);
     expect(await autoBackup(hub)).toBe("done");
     expect(phone.backups).toEqual([{ udid: "00008140-ABC", root }]);
-    expect(said.join("\n")).toMatch(/backing it up now[\s\S]*passcode[\s\S]*Texts are current/);
+    expect(said.join("\n")).toMatch(/backing it up now[\s\S]*passcode[\s\S]*iPhone backed up/); // and the texts are read from it at once
     expect(await autoBackup(hub)).toBe("fresh"); // not again until it's old
     expect(phone.backups).toHaveLength(1);
   });
@@ -53,6 +53,27 @@ describe("backing the iPhone up by itself", () => {
     expect(await autoBackup(broken.hub)).toBe("setup-failed");
     expect(await autoBackup(broken.hub)).toBe("waiting");
     expect(broken.said.filter((x) => /isn't working yet/.test(x))).toHaveLength(1);
+  });
+
+  it("reads the new backup when it lands beside the old one, and says so when it lands where Keystone doesn't look", async () => {
+    const t = setup(30);
+    const oldDir = path.join(t.root, "00008140ABC"); // Apple Devices' name (no dash), set as THE backup folder
+    mkdirSync(oldDir, { recursive: true });
+    const m = path.join(oldDir, "Manifest.db"); writeFileSync(m, "x"); const at = new Date(Date.now() - 40 * 3600e3); utimesSync(m, at, at);
+    t.hub.cfg.texts = { ...t.hub.cfg.texts, backupDir: oldDir };
+    t.hub.texts = new IphoneBackupTexts(oldDir, "pw");
+    expect(await autoBackup(t.hub, { force: true })).toBe("done");
+    expect(t.hub.texts.status().backupDir).toBe(path.join(t.root, "00008140-ABC")); // the fresh one beside it
+    expect(t.said.at(-1)).not.toMatch(/still/);
+
+    const lost = setup(30);
+    const elsewhere = path.join(lost.hub.cfg.stateDir, "Other", "00008140-ABC");
+    mkdirSync(elsewhere, { recursive: true });
+    writeFileSync(path.join(elsewhere, "Manifest.db"), "x"); utimesSync(path.join(elsewhere, "Manifest.db"), at, at);
+    lost.hub.cfg.texts = { ...lost.hub.cfg.texts, backupDir: elsewhere };
+    lost.hub.phoneBackup = new MockPhoneBackup([{ udid: "00008140-ABC", name: "iPhone" }]); // writes nowhere Keystone reads
+    expect(await autoBackup(lost.hub, { force: true })).toBe("done");
+    expect(lost.said.at(-1)).toMatch(/still from .*Tell Claude/);
   });
 
   it("is off when texts or auto-backup are off", async () => {

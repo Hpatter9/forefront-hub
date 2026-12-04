@@ -255,7 +255,7 @@
   `RULES`, estimate PDFs rendered, brief ticks), each event counted once by id into `.hub/game.json`, with daily caps;
   quests, a boss (longest-waiting job; actions on it are hits; beaten when it leaves the waiting list), badges,
   streak. It never changes what Keystone does. New kinds of work: add a RULES line for the job-log text they write.
-- iPhone auto-backup (`src/workflows/autoBackup.ts`, `src/connectors/iphoneBackup`): every 5 minutes, if a phone is
+- iPhone auto-backup (`src/workflows/autoBackup.ts`, `src/connectors/iphoneBackup`; after a backup the texts are read at once with `syncTexts`, and if the backup Keystone reads is still the old one that is said with both folders; `findBackup` on one phone's folder also reads its dash/no-dash twin beside it): every 5 minutes, if a phone is
   plugged in by cable and the newest backup is over 3 hours old, Keystone runs `pymobiledevice3 backup2 backup` (a
   private venv in `.hub/iphone-tools`, installed on first use) into the folder Apple Devices uses. Clicking the Texts
   chip does it now (POST /api/texts/backup). IPHONE_AUTO_BACKUP=off turns it off. Untested against a real phone on
