@@ -31,9 +31,9 @@ const IMAGE = /\.(jpe?g|png|heic|webp|gif)$/i;
  * photos folder, in a folder named after the zip, so the estimator and the photo report can use them. The zip
  * itself stays in files/. Returns how many pictures came out.
  */
-export function unpackPhotos(hub: Hub, jobNumber: number, zipFile: string): number {
+export function unpackPhotos(hub: Hub, jobNumber: number, zipFile: string, into: "photos" | "sketch" = "photos"): number {
   if (statSync(zipFile).size > 1.5 * 1024 ** 3) throw new Error("That zip is too big to open here (over 1.5 GB). Unzip it on the PC and drag the pictures in.");
-  const dir = hub.jobs.path(jobNumber, "photos", safeFileName(path.basename(zipFile, path.extname(zipFile)), "photos", 80));
+  const dir = hub.jobs.path(jobNumber, into, safeFileName(path.basename(zipFile, path.extname(zipFile)), "photos", 80));
   let n = 0;
   for (const [name, bytes] of unzip(readFileSync(zipFile))) {
     const base = path.basename(name.replace(/\\/g, "/"));
@@ -48,9 +48,13 @@ export function unpackPhotos(hub: Hub, jobNumber: number, zipFile: string): numb
 }
 
 /** `data` is the file's bytes, or a temporary file it was saved to as it arrived (big files never sit in memory). */
-export async function addFile(hub: Hub, jobNumber: number, name: string, data: Buffer | { tmp: string }, o: { toHomebase?: boolean } = {}) {
+export async function addFile(hub: Hub, jobNumber: number, name: string, data: Buffer | { tmp: string }, o: { toHomebase?: boolean; docusketch?: boolean } = {}) {
   const safe = safeFileName(path.basename(name));
-  const { sub, kind } = placeFor(safe);
+  const placed = placeFor(safe);
+  // Dropped as DocuSketch files (the Estimator tab): its floor plan PDF, measurement images and "all images" zip go in
+  // sketch/, where the hand-off to Claude takes the DocuSketch files from. Keystone's own estimate files still go home.
+  const sub = o.docusketch && placed.sub !== "estimate" && path.basename(safe).toLowerCase() !== "estimate.json" ? "sketch" : placed.sub;
+  const kind = sub === "sketch" ? "scope" : placed.kind;
   const dir = hub.jobs.path(jobNumber, sub);
   mkdirSync(dir, { recursive: true });
   let file = path.join(dir, safe);
@@ -67,10 +71,10 @@ export async function addFile(hub: Hub, jobNumber: number, name: string, data: B
   let photos = 0;
   if (/\.zip$/i.test(file)) {
     try {
-      photos = unpackPhotos(hub, jobNumber, file);
+      photos = unpackPhotos(hub, jobNumber, file, sub === "sketch" ? "sketch" : "photos");
       if (photos) {
         hub.jobs.log(jobNumber, `Unpacked ${photos} photos from ${path.basename(file)}`);
-        hub.say(`Unpacked ${photos} photo${photos === 1 ? "" : "s"} from ${path.basename(file)} into #${jobNumber}'s photos folder.`);
+        hub.say(`Unpacked ${photos} picture${photos === 1 ? "" : "s"} from ${path.basename(file)} into #${jobNumber}'s ${sub === "sketch" ? "sketch" : "photos"} folder.`);
       }
     } catch (e) {
       hub.say(`Couldn't open ${path.basename(file)}: ${(e as Error).message} The zip itself is saved.`);

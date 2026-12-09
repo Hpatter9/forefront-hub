@@ -1059,27 +1059,12 @@
         <div class="est-job" id="est-jobinfo"></div>
         <div><h5>Documents</h5><div class="est-docs" id="est-docs"></div></div>
         <div id="est-other"></div>
-        <div><h5 id="est-usehead">What the estimator can use</h5><div class="est-in" id="est-inputs"></div></div>
-        <div class="row" style="margin-top:auto;gap:6px;flex-wrap:wrap"><button class="btn" type="button" id="est-new" title="Start over with a fresh conversation (the old one is kept in the job's notes folder)">New conversation</button></div>
+        <div><h5 id="est-usehead">What Claude gets</h5><div class="est-in" id="est-inputs"></div></div>
       </aside>
       <div class="est-chat" id="est-chat">
         <div class="est-log" id="est-log"></div>
-        <div class="est-quick" id="est-quick"></div>
-        <div class="est-comp" id="est-comp">
-          <div class="est-box">
-            <div class="est-files" id="est-files"></div>
-            <textarea id="est-input" rows="2" placeholder="Message Claude about this job… (drop DocuSketch files, an Xactimate PDF or photos here)"></textarea>
-            <div class="bar">
-              <button class="btn" type="button" id="est-attach" title="Add files to the job folder for the estimator">＋ Files</button>
-              <input type="file" id="est-pick" multiple hidden>
-              <label class="small muted" style="display:inline-flex;align-items:center;gap:6px">Written by <select id="est-ai" title="Claude's best model is the proven one and costs the most. The lighter Claude model costs a good deal less. Gemini is free and on trial. Keystone checks every estimate for free whichever you pick."><option value="app">Claude app: your subscription (no extra cost)</option><option value="claude">Claude, best (costs most)</option><option value="claude-lite">Claude, lighter (costs less)</option><option value="gemini">Gemini (free, best free model, trial)</option></select></label>
-              <span class="small muted" id="est-state" style="flex:1"></span>
-              <button class="btn" type="button" id="est-stop" hidden>Stop</button>
-              <button class="btn primary" type="button" id="est-send">Send</button>
-            </div>
-          </div>
-        </div>
-        <div class="est-drop" id="est-drop" hidden>Drop to add to the job folder</div>
+        <input type="file" id="est-pick" multiple hidden>
+        <div class="est-drop" id="est-drop" hidden>Drop DocuSketch files to add them to the job</div>
       </div>
       <div class="est-prev">
         <div class="hd"><b id="est-ptitle"></b><a class="btn" id="est-popen" target="_blank" rel="noopener">Open</a><button class="btn" type="button" id="est-pclose">Close</button></div>
@@ -3579,10 +3564,9 @@ async function askClaude(prompt, job) {
   if (EST_RX.test(prompt) && !DRAFT_RX.test(prompt)) {
     const n = jobFromText(prompt) || job || (store.get("tab") === "jobs" && view ? view.homebase.jobNumber : null) || estJob;
     showTab("est");
-    if (!n) { $("#est-input").value = prompt; snack("Pick the job on the left, then press Send."); return; }
+    if (!n) { snack("Pick the job on the left, then press Send to Claude chat."); return; }
     if (estJob !== n || !estData) { $("#est-job").value = String(n); await openEst(n); }
-    if (estData?.running) { $("#est-input").value = prompt; snack(`${estWho()} is still working on this job. Your message is ready to send.`); return; }
-    await estSend(prompt);
+    snack("Estimates are written in your Claude chat: add any note and press Send to Claude chat.");
     return;
   }
   const r = await api("/api/ask", { method: "POST", body: { prompt, job: job || jobFromText(prompt) || undefined } });
@@ -3723,14 +3707,6 @@ $("#approve").addEventListener("cancel", (e) => { e.preventDefault(); if (apCur?
 
 // ============================================================= Estimator tab: Claude + the forefront-estimate skill, per job
 let estJob = store.get("estjob", null), estData = null, estFiles = [], estStream = "";
-const EST_QUICK = [
-  { label: "New estimate", text: "Write a new estimate for this job. Use everything on the job: all the CompanyCam photos, every DocuSketch file (floor plan or measurement PDF, measurement and room images), the job walk transcript, and the emails and texts with the customer, adjuster and anyone else on the job. Tell me what you went through and what was missing, then ask me anything you need before you price it." },
-  { label: "Convert an Xactimate PDF", text: "Convert the Xactimate estimate PDF in this job's folder into our Reconstruction Estimate, Agreement and Xactimate documents." },
-  { label: "Agreement + selections", text: "Build the Reconstruction Agreement with material selections. Ask me what the homeowner picked, and set allowances for anything they still need to choose." },
-  { label: "Selections sign-off", text: "Make the Material Selection Approval sheet for the homeowner to sign." },
-  { label: "Photo report", text: "Make the photo report for the adjuster from the CompanyCam photos." },
-  { label: "Revise…", fill: "Revise the estimate: " },
-];
 function md(src) {
   const inline = (t) => esc(t).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>");
   const out = []; const lines = String(src).replace(/\r/g, "").split("\n"); let i = 0;
@@ -3778,31 +3754,19 @@ async function refreshEstFiles() {
 function renderEst() { renderEstSide(); renderEstLog(); renderEstState(); }
 function renderEstSide() {
   const d = estData;
-  if (!d) { $("#est-jobinfo").innerHTML = `<span class="muted small">Pick a job to start. The estimator works in that job's folder with the estimating skill, like a chat.</span>`; $("#est-docs").innerHTML = ""; $("#est-inputs").innerHTML = ""; $("#est-other").innerHTML = ""; return; }
+  if (!d) { $("#est-jobinfo").innerHTML = `<span class="muted small">Pick a job to start. Drop its DocuSketch files here, then send it to your Claude chat.</span>`; $("#est-docs").innerHTML = ""; $("#est-inputs").innerHTML = ""; $("#est-other").innerHTML = ""; return; }
   const j = d.job;
   $("#est-jobinfo").innerHTML = `<b>${esc(jobLabel(j.jobNumber, j.name))}</b>${esc(j.address || "")}<br><span class="muted">${esc(j.stage || "")}${j.insurance === "oop" ? " · Out of pocket" : j.carrier ? ` · ${esc(j.carrier)}` : ""}${j.claimNumber ? ` · ${esc(j.claimNumber)}` : ""}</span>${j.estimate?.total ? `<br>Estimate total: <b style="display:inline">$${Number(j.estimate.total).toLocaleString("en-US", { minimumFractionDigits: 2 })}</b>` : ""}`;
   const cur = $("#est-frame").dataset.path;
   $("#est-docs").innerHTML = d.docs.map((x) => `<button type="button" class="est-doc ${x.file ? "have" : ""} ${x.file && x.file.path === cur && !$("#est").classList.contains("noprev") ? "on" : ""}" data-est-doc="${x.key}" title="${x.key === "subs" ? "The work order for subs: what to do in each room and which walls get painted, no prices. Written by Gemini (free)." : x.file ? `Preview ${esc(x.file.name)}` : `Ask for the ${esc(x.label)}`}"><i></i><span>${esc(x.label)}<br><small>${x.file ? `Updated ${new Date(x.file.modified).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "Not made yet"}</small></span><span class="mk">${x.key === "subs" && x.file ? "Remake" : x.file ? "View" : "Make"}</span></button>`).join("") + (d.revisions ? `<div class="small muted" style="padding:2px 8px">${d.revisions} earlier version${d.revisions === 1 ? "" : "s"} kept in estimate/revisions</div>` : "") + (d.estimateJson ? `<button class="btn small" type="button" id="est-check" style="margin:6px 8px 0" title="Checks every price against the price list and price book, quantities against the room sizes, and the scope against your walk notes, emails and texts. Uses no Claude.">Check the estimate (free)</button>` : "");
   $("#est-other").innerHTML = d.otherPdfs.length ? `<h5>Other PDFs</h5><div class="est-docs">${d.otherPdfs.map((f) => `<button type="button" class="est-doc have ${f.path === cur ? "on" : ""}" data-est-path="${esc(f.path)}"><i style="background:var(--muted)"></i><span>${esc(f.name)}</span><span class="mk">View</span></button>`).join("")}</div>` : "";
   const i = d.inputs;
-  $("#est-inputs").innerHTML = [i.sketches.length ? `✓ Sketch: ${i.sketches.map((s) => esc(s.name)).join(", ")}${i.sketchOther ? ` + ${i.sketchOther} other DocuSketch file${i.sketchOther === 1 ? "" : "s"}` : ""}` : i.sketchOther ? `✓ DocuSketch: ${i.sketchOther} file${i.sketchOther === 1 ? "" : "s"} (floor plans)` : `– No DocuSketch files yet (drop them in the chat, or ask it to look for the DocuSketch email)`, i.photos ? `✓ ${i.photos} photos in the job folder` : `– No photos downloaded (Claude can pull them from CompanyCam)`, i.walks ? `✓ ${i.walks} walk recording${i.walks === 1 ? "" : "s"} (your site notes and the conversation)` : "", d.estimateJson ? `✓ estimate.json` : ""].filter(Boolean).map((x) => `<div>${x}</div>`).join("");
+  $("#est-inputs").innerHTML = [i.sketches.length ? `✓ Sketch: ${i.sketches.map((s) => esc(s.name)).join(", ")}${i.sketchOther ? ` + ${i.sketchOther} other DocuSketch file${i.sketchOther === 1 ? "" : "s"}` : ""}` : i.sketchOther ? `✓ DocuSketch: ${i.sketchOther} file${i.sketchOther === 1 ? "" : "s"} (floor plans)` : `– No DocuSketch files yet (drop them here)`, i.photos ? `✓ ${i.photos} photos in the job folder` : `– No photos downloaded (Claude can pull them from CompanyCam)`, i.walks ? `✓ ${i.walks} walk recording${i.walks === 1 ? "" : "s"} (your site notes and the conversation)` : "", d.estimateJson ? `✓ estimate.json` : ""].filter(Boolean).map((x) => `<div>${x}</div>`).join("");
 }
 function renderEstLog() {
   const d = estData, log = $("#est-log");
-  if (!d) { log.innerHTML = `<div class="hello"><h3>Estimator</h3>Pick a job on the left, then ask for an estimate, agreement, selections sign-off or photo report, the same way you would in chat.</div>`; $("#est-quick").innerHTML = ""; return; }
-  $("#est-comp").hidden = !(d.claude || d.gemini);
-  if (!d.claude && !d.gemini) { renderHandoff(d); $("#est-quick").innerHTML = ""; return; }
-  showEstAi(d);
-  // "Claude app": the estimate is written in the Claude app on the subscription; Keystone gets the files ready.
-  const app = $("#est-ai").value === "app" && !d.running;
-  $("#est-input").hidden = app; $("#est-send").hidden = app || d.running;
-  if (app) { renderHandoff(d); $("#est-quick").innerHTML = ""; return; }
-  if (!d.turns.length) log.innerHTML = `<div class="hello"><h3>${esc(jobLabel(d.job.jobNumber, d.job.name))}</h3>What do you need for this job? Pick one below or just type. ${estWho()} uses the Forefront estimating skill and saves everything in the job's estimate folder.</div>`;
-  else log.innerHTML = d.turns.map(estTurnHtml).join("");
-  if (d.running) log.insertAdjacentHTML("beforeend", `<div class="msg assistant" id="est-live">${estStream ? md(estStream) : ""}</div><div class="msg typing" id="est-typing">${estWho()} is working</div>`);
-  const have = new Set(d.docs.filter((x) => x.file).map((x) => x.key));
-  $("#est-quick").innerHTML = (d.claude || d.gemini ? EST_QUICK : []).filter((q) => !(q.label.startsWith("Revise") && !have.has("estimate"))).map((q, k) => `<button type="button" data-est-quick="${EST_QUICK.indexOf(q)}">${esc(q.label)}</button>`).join("");
-  log.scrollTop = log.scrollHeight;
+  if (!d) { log.innerHTML = `<div class="hello"><h3>Estimator</h3>Pick a job on the left. Drop its DocuSketch files here, then press Send to Claude chat.</div>`; return; }
+  renderHandoff(d);
 }
 function estTurnHtml(t) {
   if (t.role === "user") return `<div class="msg user"><div>${esc(t.text)}</div></div>`;
@@ -3813,12 +3777,7 @@ function estTurnHtml(t) {
   return `<div class="msg assistant">${md(t.text)}</div>`;
 }
 function renderEstState() {
-  const run = !!estData?.running;
-  $("#est-send").hidden = run || $("#est-ai").value === "app"; $("#est-stop").hidden = !run;
-  $("#est-state").textContent = run ? `${estWho()} is working… approvals pop up when it needs your OK.` : "";
-  $("#est-usehead").textContent = `What ${estWho()} can use`;
-  if (!run && estData?.cost) $("#est-state").textContent = `Claude so far on this job: $${Number(estData.cost).toFixed(2)}`;
-  $("#est-files").innerHTML = estFiles.map((f) => `<span>📎 ${esc(f)}</span>`).join("");
+  const box = $("#ho-added"); if (box) box.innerHTML = estFiles.length ? `Added: ${estFiles.map((f) => esc(f.split("/").pop())).join(", ")}` : "";
 }
 function previewEst(f) {
   const fr = $("#est-frame");
@@ -3846,76 +3805,29 @@ function onSubReport(e) {
 /** The name to show for who is doing the work: whoever is actually running, else the one picked under the box. */
 const isGem = (w) => String(w || "").startsWith("gemini");
 const GEM_NAMES = {};
-function estWho() { const w = estData?.running && estData.writer ? estData.writer : estData ? estAi() : "claude"; return GEM_NAMES[w] || (isGem(w) ? "Gemini" : "Claude"); }
-function estAi() { if (/^gemini-/.test($("#est-ai").value) || !$("#est-ai").value) $("#est-ai").value = "gemini"; const v = $("#est-ai").value; if (v === "app") return "app"; return isGem(v) && estData?.gemini ? v : !isGem(v) && estData?.claude ? v : estData?.claude ? "claude" : "gemini"; }
-function showEstAi(d) {
-  const sel = $("#est-ai");
-  sel.querySelector('[value="claude"]').disabled = !d.claude; for (const v of ["gemini"]) { const o = sel.querySelector(`[value="${v}"]`); if (o) o.disabled = !d.gemini; }
-  for (const c of d.geminiChoices || []) { const o = sel.querySelector(`[value="${c.value}"]`); if (o) o.title = `Google model id: ${c.model}. Used alone, with no stand-in if it's busy.`; }
-  // The lighter Claude is offered only when it's a different model from the main one.
-  const lite = sel.querySelector('[value="claude-lite"]'); lite.disabled = !d.claude; lite.hidden = d.liteModel === d.mainModel;
-  // One time, after Hunter said the API cost too much: start everyone on the Claude app (the subscription). He can
-  // switch back under the message box, and that choice is then kept.
-  if (!store.get("estAiSubscriptionFirst", false)) { store.set("estAiSubscriptionFirst", true); store.set("estAi", "app"); }
-  const picked = store.get("estAi", "app");
-  if (picked === "app") { sel.value = "app"; return; }
-  const want = d.turns.length && d.writer ? d.writer : picked;
-  sel.value = isGem(want) ? (d.gemini ? want : "claude") : d.claude ? (want === "claude-lite" && !lite.hidden ? "claude-lite" : "claude") : "gemini";
-  $("#est-input").placeholder = `Message ${GEM_NAMES[sel.value] || (isGem(sel.value) ? "Gemini" : "Claude")} about this job… (drop DocuSketch files, an Xactimate PDF or photos here)`;
-}
-$("#est-ai").addEventListener("change", (e) => { store.set("estAi", e.target.value); renderEstState(); if (estData && (!estData.turns.length || e.target.value === "app" || $("#est-log .handoff"))) { renderEstLog(); if (e.target.value !== "app") renderEstState(); } if (e.target.value === "app") return; $("#est-input").placeholder = `Message ${GEM_NAMES[e.target.value] || (isGem(e.target.value) ? "Gemini" : "Claude")} about this job… (drop DocuSketch files, an Xactimate PDF or photos here)`; if (estData?.turns.length && estData.writer && estData.writer !== e.target.value) snack(`This conversation was written by ${estData.writer === "gemini" ? "Gemini" : "Claude"}. ${e.target.value === "gemini" ? "Gemini" : "Claude"} won't remember it: press New conversation for a clean start.`); });
-async function estSend(text) {
-  text = (text ?? $("#est-input").value).trim();
-  if (!estJob) return log("Pick a job first.", "t-err");
-  if (!text && !estFiles.length) return;
-  // "Claude app" never spends API money: the estimate is written in the Claude app, not here.
-  if (estAi() === "app") { if (text) $("#est-input").value = text; snack("Written by is set to the Claude app (your subscription). Use the three buttons above, or switch Written by to send a message here."); return; }
-  const full = (estFiles.length ? `Files I added to the job folder: ${estFiles.join(", ")}\n\n` : "") + (text || "Take a look at the files I just added.");
-  $("#est-input").value = ""; estFiles = [];
-  try { await api(`/api/studio/${estJob}/send`, { method: "POST", body: { text: full, ai: (estData.writer = estAi()) } }); }
-  catch (e) { log(e.message, "t-err"); $("#est-input").value = text; }
-}
 async function estUpload(files) {
   if (!estJob) return log("Pick a job first, then add files.", "t-err");
   for (const f of files) {
-    $("#est-state").textContent = `Adding ${f.name}…`;
-    try { const r = await fetch(`/api/studio/${estJob}/upload`, { method: "POST", headers: { "x-filename": encodeURIComponent(f.name) }, body: f }).then((r) => r.json()); if (r.error) throw new Error(r.error); estFiles.push(r.path); }
+    const box = $("#ho-added"); if (box) box.textContent = `Adding ${f.name}…`;
+    try { const r = await fetch(`/api/studio/${estJob}/upload`, { method: "POST", headers: { "x-filename": encodeURIComponent(f.name), "x-place": "sketch" }, body: f }).then((r) => r.json()); if (r.error) throw new Error(r.error); estFiles.push(r.path); }
     catch (e) { log(`Couldn't add ${f.name}: ${e.message}`, "t-err"); }
   }
-  renderEstState(); refreshEstFiles(); $("#est-input").focus();
+  renderEstState(); refreshEstFiles();
 }
 function onStudio(e) {
+  // The in-app writer is gone (estimates are written in the Claude chat); what still comes through here is Keystone's
+  // free check of an estimate Claude sent back, shown as a notice, and new files.
   if (!estData || e.job !== estJob) return;
-  if (e.kind === "delta") {
-    estStream += e.text;
-    const live = $("#est-live"); if (live) { live.innerHTML = md(estStream); const l = $("#est-log"); if (l.scrollHeight - l.scrollTop - l.clientHeight < 200) l.scrollTop = l.scrollHeight; }
-    return;
-  }
-  if (e.kind === "turn") { if (e.turn.role === "assistant") estStream = ""; estData.turns.push(e.turn); if (e.turn.role === "cost") { const m = e.turn.text.match(/so far: \$([\d.]+)/); if (m) estData.cost = Number(m[1]); loadBudget(); } if (e.turn.role === "tool" && /Writing|Running|photo report/i.test(e.turn.text)) setTimeout(refreshEstFiles, 1500); }
-  if (e.kind === "state") { estData.running = e.running; if (e.writer) estData.writer = e.writer; if (!e.running) { estStream = ""; refreshEstFiles(); } }
-  renderEstLog(); renderEstState();
+  if (e.kind === "turn" && e.turn.role === "check") snack(String(e.turn.text).split("\n").find((l) => l.trim()) || "Estimate checked.");
+  refreshEstFiles();
 }
 $("#est-job").addEventListener("change", () => { const n = Number($("#est-job").value); if (n) { $("#est").classList.add("noprev"); $("#est-frame").removeAttribute("src"); delete $("#est-frame").dataset.path; openEst(n); } });
-$("#est-send").addEventListener("click", () => estSend());
-$("#est-stop").addEventListener("click", () => estJob && api(`/api/studio/${estJob}/stop`, { method: "POST", body: {} }).catch((e) => log(e.message, "t-err")));
-$("#est-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!estData?.running) estSend(); } });
-$("#est-input").addEventListener("input", (e) => { e.target.style.height = "auto"; e.target.style.height = Math.min(220, e.target.scrollHeight) + "px"; });
-$("#est-attach").addEventListener("click", () => $("#est-pick").click());
 $("#est-pick").addEventListener("change", () => { const f = [...$("#est-pick").files]; $("#est-pick").value = ""; if (f.length) estUpload(f); });
-$("#est-new").addEventListener("click", async () => { if (!estJob || !confirm("Start a fresh conversation for this job? The old one is kept in the job's notes folder.")) return; try { await api(`/api/studio/${estJob}/reset`, { method: "POST", body: {} }); openEst(estJob); } catch (e) { log(e.message, "t-err"); } });
 $("#est-pclose").addEventListener("click", () => { $("#est").classList.add("noprev"); renderEstSide(); });
 $("#v-est").addEventListener("click", (e) => {
-  const fix = e.target.closest("[data-est-fix]");
-  if (fix && estData && !estData.running) {
-    const list = [...estData.turns].reverse().find((t) => t.role === "check")?.text.split("\n").filter((l) => l.startsWith("- ")).join("\n") || "";
-    if (list) estSend(`Keystone's check of the estimate found these. Fix the ones that are really wrong in estimate.json and render again. For any you leave as they are, tell me why in one line each.\n\n${list}`);
-    return;
-  }
   if (e.target.closest("#est-check")) { const b = e.target.closest("#est-check"); b.disabled = true; b.textContent = "Checking…"; api(`/api/studio/${estJob}/check`, { method: "POST", body: {} }).catch((err) => log(err.message, "t-err")).finally(() => { b.disabled = false; b.textContent = "Check the estimate (free)"; }); return; }
-  const q = e.target.closest("[data-est-quick]");
-  if (q) { const it = EST_QUICK[Number(q.dataset.estQuick)]; if (it.fill) { $("#est-input").value = it.fill; $("#est-input").focus(); } else estSend(it.text); return; }
   const d = e.target.closest("[data-est-doc]");
-  if (d && estData) { const doc = estData.docs.find((x) => x.key === d.dataset.estDoc); if (doc.key === "subs") { if (doc.file && !e.target.closest(".mk")) previewEst(doc.file); else subReport(); } else if (doc.file) previewEst(doc.file); else if (!estData.running) { const it = { estimate: 0, agreement: 2, xactimate: 0, selections: 3, photos: 4 }[doc.key]; $("#est-input").value = EST_QUICK[it].text; $("#est-input").focus(); } return; }
+  if (d && estData) { const doc = estData.docs.find((x) => x.key === d.dataset.estDoc); if (doc.key === "subs") { if (doc.file && !e.target.closest(".mk")) previewEst(doc.file); else subReport(); } else if (doc.file) previewEst(doc.file); else { handoffAct = { estimate: "estimate", agreement: "agreement", xactimate: "estimate", selections: "selections", photos: "photos" }[doc.key] || "estimate"; store.set("handoffAct", handoffAct); renderHandoff(estData); } return; }
   const o = e.target.closest("[data-est-path]");
   if (o && estData) previewEst(estData.otherPdfs.find((f) => f.path === o.dataset.estPath));
 });
@@ -4396,66 +4308,25 @@ const HANDOFF = [["estimate", "New estimate"], ["convert", "Convert Xactimate PD
 function renderHandoff(d) {
   const box = $("#est-log");
   box.innerHTML = `<div class="handoff">
-    <h3>Write it in the Claude app</h3>
-    <p class="muted">Claude does the estimate with your forefront-estimate skill on your Claude subscription (no API cost).</p>
-    ${d.claudeApp ? `<div class="banner" style="border-left-color:var(--accent)"><b>The Claude app is connected to Keystone.</b> Open the Claude app (not the website), start a new chat and say this. Claude reads the job, runs the prices and saves the PDFs into this job by itself: nothing to drag.
-      <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap"><code id="ho-say" style="flex:1 1 260px;padding:8px 10px;background:var(--soft);border-radius:8px">New estimate for job ${d.job.jobNumber} ${esc(d.job.name)}. Use Keystone.</code><button class="btn primary" type="button" id="ho-copysay">Copy</button></div>
-      <div class="small" style="margin-top:6px;color:${d.claudeAppSeenAt ? "var(--good, #9be0b4)" : "var(--warn, #ffb38a)"}">${d.claudeAppSeenAt ? `The Claude app last reached Keystone ${fmtWhen(d.claudeAppSeenAt)}: the connection works.` : "The Claude app hasn't reached Keystone since Keystone was started. If you've already opened the Claude app, it isn't starting the Keystone extension: quit Claude from the icon by the clock, open it again, then press Refresh here."} <a href="#" id="ho-recheck">Refresh</a></div>
-      <div class="small muted" style="margin-top:6px">Keystone has to stay open while Claude works.</div></div>
-      <p class="small muted" style="margin:10px 0 4px">Or the manual way (works on the website too):</p>`
-    : `<div class="banner" style="border-left-color:var(--warn, #ffb38a)"><b>Skip the dragging:</b> double-click <b>Connect Claude app</b> in the Keystone folder once. After that you just tell the Claude app "New estimate for job ${d.job.jobNumber}" and it reads the job and saves the PDFs here by itself.</div>
-      <p class="small muted" style="margin:10px 0 4px">Until then, the manual way:</p>`}
-    <div class="banner"><b>Write it in a Claude chat (through Google Drive):</b> pick what you want below, add a note if you like, and press <b>Send to Claude chat</b>. Then in your Claude chat just say what you want on job ${d.job.jobNumber}. When Claude finishes, the PDFs come back here by themselves within a couple of minutes (or press <b>Get what Claude made</b>).
-      <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn primary" type="button" id="ho-drive">Send to Claude chat</button><button class="btn" type="button" id="ho-drive-get">Get what Claude made</button></div></div>
-    <p class="muted" style="margin-top:10px">Or by hand: Keystone writes the request with everything it knows about ${esc(jobLabel(d.job.jobNumber, d.job.name))}; you attach the files and drop the PDFs back here.</p>
+    <h3>${esc(jobLabel(d.job.jobNumber, d.job.name))}: send it to your Claude chat</h3>
+    <div class="banner" style="border-left-color:var(--accent)"><b>1. DocuSketch files:</b> drag DocuSketch's floor plan PDF, the measurement images or the "all images" zip anywhere onto this page (or press <b>Add DocuSketch files</b>). They go in the job's sketch folder and are sent with everything else.
+      <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center"><button class="btn" type="button" id="ho-add">Add DocuSketch files</button><span class="small muted" id="ho-added"></span></div></div>
+    <p style="margin:12px 0 4px"><b>2. What do you want?</b></p>
     <div class="hacts">${HANDOFF.map(([k, v]) => `<button type="button" class="${k === handoffAct ? "on" : ""}" data-hact="${k}">${esc(v)}</button>`).join("")}</div>
-    <textarea id="ho-note" rows="2" placeholder="${handoffAct === "revise" ? "What to change (e.g. make the hallway LVP instead of carpet)" : "Anything to add for Claude (optional)"}"></textarea>
-    <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" type="button" id="ho-pack">1. Get the files ready</button><button class="btn primary" type="button" id="ho-go">2. Copy &amp; open Claude</button><button class="btn" type="button" id="ho-back">3. Add what Claude made</button><button class="btn" type="button" id="ho-folder">Show the job's files</button></div>
-    <ol class="hsteps">
-      <li>Press <b>Get the files ready</b>. Keystone puts everything for this job in one folder and opens it: a job brief (emails, texts and calls boiled down, a line about every photo, your notes), the DocuSketch files, your walk notes and the photo sheets. It's free and takes a minute or two the first time.</li>
-      <li id="ho-attach">Press <b>Copy &amp; open Claude</b>, then drag everything in that folder into the Claude chat and send.</li>
-      <li>Answer Claude's questions; it writes the estimate with your skill, on your subscription.</li>
-      <li>Download the PDFs and estimate.json, then drop them here (or press <b>Add what Claude made</b>). They go in the job's estimate folder and Keystone checks the estimate for free.</li>
-    </ol>
-    <details><summary class="small muted">See the request</summary><pre id="ho-prompt" class="small"></pre></details>
+    <textarea id="ho-note" rows="2" placeholder="${handoffAct === "revise" ? "What to change (e.g. make the hallway LVP instead of carpet)" : handoffAct === "agreement" ? "What they picked, with the product links (optional)" : "Anything to add for Claude (optional)"}"></textarea>
+    <p style="margin:12px 0 4px"><b>3. Send it:</b> press <b>Send to Claude chat</b>, then in your Claude chat say what you want on job ${d.job.jobNumber}. When Claude finishes, the PDFs come back here by themselves within a couple of minutes (or press <b>Get what Claude made</b>).</p>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" type="button" id="ho-drive">Send to Claude chat</button><button class="btn" type="button" id="ho-drive-get">Get what Claude made</button><button class="btn" type="button" id="ho-folder">Show the job's files</button></div>
   </div>`;
-  const refresh = async () => {
-    try {
-      const r = await api(`/api/jobs/${d.job.jobNumber}/claude-prompt?${new URLSearchParams({ action: handoffAct, note: $("#ho-note")?.value || "" })}`);
-      $("#ho-prompt").textContent = r.prompt;
-      $("#ho-attach").innerHTML = r.attach.length ? `Press <b>Copy &amp; open Claude</b>, then drag these into the Claude chat and send: <b>${r.attach.map((a) => esc(a.split("/").pop())).join(", ")}</b>.` : `Attach the ESX or the Xactimate PDF if you have them (<b>Show the job's files</b> opens the folder). Claude can pull the photos with your CompanyCam connector.`;
-      return r.prompt;
-    } catch (e) { log(e.message, "t-err"); return ""; }
-  };
-  refresh();
+  renderEstState();
   box.querySelectorAll("[data-hact]").forEach((b) => b.addEventListener("click", () => { handoffAct = b.dataset.hact; store.set("handoffAct", handoffAct); renderHandoff(d); }));
-  let t; $("#ho-note").addEventListener("input", () => { clearTimeout(t); t = setTimeout(refresh, 300); });
-  $("#ho-go").addEventListener("click", async () => {
-    const prompt = await refresh(); if (!prompt) return;
-    let copied = false; try { await navigator.clipboard.writeText(prompt); copied = true; } catch {}
-    window.open(`https://claude.ai/new?q=${encodeURIComponent(prompt)}`, "_blank", "noopener");
-    snack(copied ? "Request copied. In Claude, attach the files and send (paste with Ctrl+V if the box is empty)." : "Claude opened. Copy the request from \"See the request\" if it isn't filled in.");
-  });
-  $("#ho-copysay")?.addEventListener("click", async () => { try { await navigator.clipboard.writeText($("#ho-say").textContent); snack("Copied. Paste it into a new chat in the Claude app."); } catch { snack("Select the sentence and copy it with Ctrl+C."); } });
-  $("#ho-recheck")?.addEventListener("click", async (ev) => { ev.preventDefault(); estData = await api(`/api/studio/${d.job.jobNumber}`); renderEstLog(); });
-  $("#ho-pack").addEventListener("click", async (ev) => {
-    const b = ev.currentTarget; b.disabled = true; b.textContent = "Getting the files ready…";
-    try {
-      const r = await api(`/api/jobs/${d.job.jobNumber}/claude-package`, { method: "POST", body: {} });
-      await api(`/api/jobs/${d.job.jobNumber}/open-folder`, { method: "POST", body: { sub: "for-claude" } }).catch(() => {});
-      snack(`${r.files.length} files ready in the for-claude folder${r.skipped.length ? ` (left out: ${r.skipped.join(", ")})` : ""}.`);
-      await refresh();
-    } catch (e) { log(e.message, "t-err"); }
-    b.disabled = false; b.textContent = "1. Get the files ready";
-  });
+  $("#ho-add").addEventListener("click", () => $("#est-pick").click());
   $("#ho-folder").addEventListener("click", async () => { try { const r = await api(`/api/jobs/${d.job.jobNumber}/open-folder`, { method: "POST", body: {} }); snack(`Opened ${r.folder}`); } catch (e) { log(e.message, "t-err"); } });
-  $("#ho-back").addEventListener("click", () => $("#est-pick").click());
   $("#ho-drive").addEventListener("click", async () => {
-    try { await api(`/api/jobs/${d.job.jobNumber}/drive-send`, { method: "POST", body: { action: handoffAct, note: $("#ho-note")?.value || "" } }); snack("Getting the job's files together and putting them in Google Drive. This takes a minute or two; you'll see a message when it's there."); }
+    try { await api(`/api/jobs/${d.job.jobNumber}/drive-send`, { method: "POST", body: { action: handoffAct, note: $("#ho-note")?.value || "" } }); snack("Getting the job's files together for your Claude chat. This takes a minute or two; you'll see a message when it's ready."); }
     catch (e) { snack(e.message); }
   });
   $("#ho-drive-get").addEventListener("click", async () => {
-    try { await api(`/api/jobs/${d.job.jobNumber}/drive-pull`, { method: "POST", body: {} }); snack("Checking Google Drive for Claude's files…"); }
+    try { await api(`/api/jobs/${d.job.jobNumber}/drive-pull`, { method: "POST", body: {} }); snack("Checking for Claude's files…"); }
     catch (e) { snack(e.message); }
   });
 }

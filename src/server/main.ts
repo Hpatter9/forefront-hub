@@ -1182,7 +1182,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method !== "POST") return send(res, 405, { error: "method" });
       if (st[2] === "upload") {
         const name = decodeURIComponent(String(req.headers["x-filename"] ?? "file"));
-        const r = await addFile(hub, n, name, await saveUpload(req), { toHomebase: false });
+        const r = await addFile(hub, n, name, await saveUpload(req), { toHomebase: false, docusketch: req.headers["x-place"] === "sketch" });
         // An estimate brought back from the Claude app gets Keystone's free check too.
         if (path.basename(r.file).toLowerCase() === "estimate.json") studio.check(n).then(() => bus.emit({ type: "changed", job: n, what: "job" })).catch(() => {});
         return send(res, 200, { path: path.relative(hub.jobs.folder(n), r.file).split(path.sep).join("/"), sub: r.sub });

@@ -53,7 +53,7 @@ export function driveLabel(file: string): string {
 const requestText = (hub: Hub, n: number, action: HandoffAction, note: string, where: string) => {
   const job = hub.jobs.get(n);
   const { prompt } = handoffPrompt(hub, n, action, note);
-  return [`# Request for job #${n} ${job.name}`, "", `Sent from Keystone ${new Date().toLocaleString("en-US", { timeZone: "America/Denver" })} (Denver time).`, "", `**What Hunter wants:** ${HANDOFF_ACTIONS[action]?.label ?? action}${note.trim() ? `\n\n**His note:** ${note.trim()}` : ""}`, "", `When you're done, put the PDFs and estimate.json in ${where}. Keystone brings them into the job.`, "", "## The request as Keystone words it", "", prompt].join("\n");
+  return [`# Request for job #${n} ${job.name}`, "", `Sent from Keystone ${new Date().toLocaleString("en-US", { timeZone: "America/Denver" })} (Denver time).`, "", `**What Hunter wants:** ${HANDOFF_ACTIONS[action]?.label ?? action}${note.trim() ? `\n\n**His note:** ${note.trim()}` : ""}`, "", `When you're done, put the PDFs and estimate.json in ${where} (with the Google Drive connector). Keystone brings them into the job.`, "", "Everything for this job lives in Google Drive. Don't commit or push anything to a GitHub repository (no estimates, PDFs, estimate.json, photos or notes), even if you're working in a session with a repository attached: a scratch folder is fine while you work, then the results go to Drive.", "", "## The request as Keystone words it", "", prompt].join("\n");
 };
 
 /** Puts the job's package and the request in Drive for Claude. */

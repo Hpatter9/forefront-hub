@@ -335,3 +335,9 @@
   stateDir), then `updateFields` sets only the wrong fields and reports any Homebase refuses. Dashboard "Homebase team"
   group / POST /api/team/fix asks at once. Proposal Submitted Notes cover jobs where Hunter is in any role or the
   estimator is blank (some had none, so they were skipped).
+- Estimator tab = the Drive hand-off only (Hunter's call): job picker, documents, "What Claude gets", and one panel:
+  1. DocuSketch files (dropped on the tab or "Add DocuSketch files": POST /api/studio/:n/upload with `x-place: sketch`
+  → `addFile(..., { docusketch: true })` puts PDFs/images/zips in sketch/, Keystone's own estimate files still go to
+  estimate/), 2. what he wants (`HANDOFF`) + a note, 3. Send to Claude chat / Get what Claude made. The in-app writers
+  (Claude API, Gemini) and the manual copy-and-drag steps are gone from the page (their server code still exists).
+  Request.md and the skill tell Claude: results go to the job's Drive folder (from-claude), never committed or pushed.
