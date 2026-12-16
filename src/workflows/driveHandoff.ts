@@ -95,7 +95,7 @@ export async function sendToDrive(hub: Hub, n: number, action: HandoffAction = "
 }
 
 const safe = (name: string) => safeFileName(path.basename(name));
-const isEstimateDoc = (name: string) => /^estimate\.json$/i.test(name) || / - (Reconstruction Estimate|Reconstruction Agreement|Xactimate Estimate)\.pdf$/i.test(name);
+const isEstimateDoc = (name: string) => /^estimate\.json$/i.test(name) || / - (Reconstruction Estimate|Reconstruction Agreement|Xactimate Estimate|Itemized Estimate)\.pdf$/i.test(name);
 
 /**
  * Brings what Claude left in Drive into the job's estimate folder. `n`: just that job (and ask again about files

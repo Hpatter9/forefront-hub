@@ -20,6 +20,7 @@ export const STANDARD_FILES: { suffix: string; kind: DocumentKind }[] = [
   { suffix: " - Reconstruction Estimate.pdf", kind: "estimate" },
   { suffix: " - Reconstruction Agreement.pdf", kind: "contract" },
   { suffix: " - Xactimate Estimate.pdf", kind: "estimate" },
+  { suffix: " - Itemized Estimate.pdf", kind: "estimate" },
   { suffix: " - Photo Report.pdf", kind: "report" },
 ];
 

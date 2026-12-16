@@ -7,7 +7,8 @@ import { jobTaskTitle, newStyleTitle, reformatOpenTasks, withJobNote } from "../
 import { testHub } from "./helpers.js";
 
 const tomorrow = new Date(Date.now() + 864e5).toLocaleDateString("en-CA", { timeZone: "America/Denver" });
-async function setup() {
+async function setup(drafts = "on") {
+  process.env.HUB_AUTOPILOT_DRAFTS = drafts; // off is the default now; most tests here are about the drafting
   const t = testHub();
   for (const x of await t.hub.tasks.tasks({ showCompleted: true })) await t.hub.tasks.remove(x.listId, x.id); // start with no sample tasks
   t.hub.cfg.ai = { provider: "gemini", geminiKey: "k", geminiModel: "main", geminiFastModel: "fast" };
@@ -80,5 +81,20 @@ describe("Keystone handles what it can before the brief", () => {
     const r = await autopilot(t.hub, [reminder({ kind: "followup" })]);
     expect(r).toMatchObject({ ran: false, handled: [] });
     expect(r.note).toMatch(/never spends Claude API money/);
+  });
+});
+
+describe("automatic email drafting is off unless asked for", () => {
+  it("drafts nothing and asks the AI nothing", async () => {
+    const t = await setup("off");
+    delete process.env.HUB_AUTOPILOT_DRAFTS;
+    t.hub.gemini = new MockGemini(() => { throw new Error("the AI must not be asked"); });
+    await t.hub.tasks.create({ title: "Belvill - send Dana the photos", due: tomorrow, notes: "Job #9001" });
+    const r = await autopilot(t.hub, [reminder({ kind: "reply", title: "Dana asked about tile", threadId: "th1" })]);
+    expect(r.ran).toBe(true);
+    expect(r.handled).toEqual([]);
+    expect(generatedDrafts(t.hub)).toEqual([]);
+    expect(r.leftForHunter.map((x) => x.title)).toEqual(["Belvill - send Dana the photos"]);
+    expect(autopilotNote(r)).toContain("nothing this time");
   });
 });

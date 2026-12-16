@@ -46,7 +46,7 @@ export function estimatorTools(hub: Hub, job: number): EstimatorTools {
     return full;
   };
   const rel = (f: string) => (inside(f, skillDir) ? `skill/${path.relative(skillDir, f)}` : path.relative(jobDir, f)).split(path.sep).join("/");
-  const hasEstimate = () => existsSync(path.join(jobDir, "estimate")) && readdirSync(path.join(jobDir, "estimate")).some((f) => / - (Reconstruction Estimate|Reconstruction Agreement|Xactimate Estimate)\.pdf$/.test(f));
+  const hasEstimate = () => existsSync(path.join(jobDir, "estimate")) && readdirSync(path.join(jobDir, "estimate")).some((f) => / - (Reconstruction Estimate|Reconstruction Agreement|Xactimate Estimate|Itemized Estimate)\.pdf$/.test(f));
   /** Replacing the estimate: Hunter says yes first, and the old files are kept. */
   const overwrite = async (what: string) => {
     if (!(await hub.approver.confirm(`${what}? This overwrites the current estimate; the old files go to estimate/revisions/.`))) throw new Error("Hunter said not to overwrite the estimate. Ask what he wants instead.");

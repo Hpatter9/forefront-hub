@@ -37,7 +37,7 @@ export function makeGuard(hub: Hub): CanUseTool {
       const onlySelections = /--only\s+["']?selections["']?(\s|$)/.test(cmd);
       if (out && !onlySelections) {
         const dir = out[2] ?? out[3] ?? out[4];
-        if (existsSync(dir) && readdirSync(dir).some((f) => / - (Reconstruction Estimate|Reconstruction Agreement|Xactimate Estimate)\.pdf$/.test(f))) {
+        if (existsSync(dir) && readdirSync(dir).some((f) => / - (Reconstruction Estimate|Reconstruction Agreement|Xactimate Estimate|Itemized Estimate)\.pdf$/.test(f))) {
           return estimateOverwrite(hub, path.join(dir, "estimate.json"), input, `Re-render the estimate PDFs in ${dir}`);
         }
       }

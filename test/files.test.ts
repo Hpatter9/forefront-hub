@@ -39,6 +39,7 @@ describe("Homebase file sync", () => {
     expect(readFileSync(hub.jobs.path(9001, "estimate", "Sample - Reconstruction Estimate.pdf")).subarray(0, 8).toString()).toBe("%PDF-1.4");
     expect(readFileSync(hub.jobs.path(9001, "estimate", "Sample - Reconstruction Estimate.pdf"), "utf8")).not.toContain("older version");
     expect(r.toUpload.map((f) => [f.name, f.kind]).sort()).toEqual([
+      ["Sample - Itemized Estimate.pdf", "estimate"],
       ["Sample - Reconstruction Agreement.pdf", "contract"],
       ["Sample - Reconstruction Estimate.pdf", "estimate"],
       ["Sample - Xactimate Estimate.pdf", "estimate"],

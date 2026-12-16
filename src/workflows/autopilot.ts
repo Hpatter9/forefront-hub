@@ -45,6 +45,8 @@ export const AUTOPILOT_TOOLS = ["job_get", "job_timeline", "homebase_get_job", "
 const DRAFTABLE: Reminder["kind"][] = ["reply"];
 export const AUTOPILOT_SOURCE = "Keystone (before the brief)";
 /** How many drafts the autopilot may make in a day, across every brief. */
+/** Whether the autopilot writes email drafts on its own. Off unless HUB_AUTOPILOT_DRAFTS=on. */
+export const draftsOn = () => (process.env.HUB_AUTOPILOT_DRAFTS ?? "off") === "on";
 export const dailyLimit = () => Number(process.env.HUB_AUTOPILOT_MAX) || 3;
 
 interface State {
@@ -125,6 +127,13 @@ export async function autopilot(hub: Hub, reminders: Reminder[], o: { max?: numb
       }
     }
     open.push(t);
+  }
+  // Drafting is off unless asked for (HUB_AUTOPILOT_DRAFTS=on): Hunter turned the automatic email drafts off so the
+  // free AI isn't used up before he needs it. Closing tasks that are already done (above) costs no AI and stays.
+  if (!draftsOn()) {
+    for (const t of open) report.leftForHunter.push({ title: t.title, why: "needs you" });
+    save(hub, s);
+    return { ...report, note: "Automatic email drafting is off." };
   }
   // 2. Which of the rest are just an email.
   const tagged = open.map((t, i) => ({ t, tag: `T${i + 1}` }));

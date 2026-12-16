@@ -1496,7 +1496,7 @@ function startPlan(trigger: "button" | "morning"): { taskId: string } | { error:
         hub.say(`${checkedTasks.changes.length} of your tasks look done, not yours or wrong: they're in To review.`);
         void tc.askAndApply(hub, checkedTasks.changes).then(() => bus.emit({ type: "changed", what: "tasks" })).catch(() => {});
       }
-      plan.steps.push("Keystone is handling what it can first: drafting replies and follow-ups, closing tasks that are done");
+      plan.steps.push("Keystone is handling what it can first: closing tasks that are done");
       savePlan(plan); bus.emit({ type: "changed", what: "plan" });
       const auto = await autopilot(hub, list).catch((e) => ({ ran: false, note: (e as Error).message, handled: [], leftForHunter: [], draftsWaiting: 0 }));
       if (auto.handled.length) hub.say(`Before the brief, Keystone handled ${auto.handled.length} item${auto.handled.length === 1 ? "" : "s"} itself.`);
