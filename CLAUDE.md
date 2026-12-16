@@ -158,7 +158,8 @@
   version and an "Update ready" chip (`src/server/version.ts`); exit code 75 means "restart me" to `Start Keystone.bat`.
 - Automatic email drafting is OFF (Hunter, 2026-12: the free Gemini key was used up or busy when he needed it).
   `draftsOn()` in autopilot.ts: only HUB_AUTOPILOT_DRAFTS=on brings it back. With it off the autopilot asks the AI
-  nothing; it still closes tasks whose email he already answered. Don't add new automatic Gemini work without asking.
+  nothing; it still closes tasks whose email he already answered. Tasks made from new emails (`src/agent/emailTasks.ts`)
+  are off the same way (HUB_EMAIL_TASKS=on brings them back). The Gmail one-line summaries stay on: he likes them. Don't add new automatic Gemini work without asking.
 - The skill's fourth PDF, "<Last> - Itemized Estimate.pdf" (Forefront's own line-item layout, on trial as the
   replacement for the Xactimate Estimate), is tracked like the other estimate files (files.ts, studio.ts DOCS, guard,
   driveHandoff). Send-off emails still attach the Xactimate Estimate until Hunter says to switch.
