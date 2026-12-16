@@ -497,7 +497,7 @@ struct JobScanView: View {
         let safe = r.name.replacingOccurrences(of: "[^A-Za-z0-9]+", with: "-", options: .regularExpression)
         for (pi, p) in (r.photos ?? []).enumerated() {
           guard let u = store.photoURL(job.jobNumber, p), let d = try? Data(contentsOf: u) else { continue }
-          let name = "field-photo-scan-\(job.jobNumber)-\(Int(p.takenAt.timeIntervalSince1970))-\(safe)-\(pi + 1).jpg"
+          let name = "field-photo-scan-\(job.jobNumber)-\(Int(p.takenAt.timeIntervalSince1970))-\(safe)\(p.important == true ? "-IMPORTANT" : "")-\(pi + 1).jpg"
           forDrive.append(("photos/field", name, "image/jpeg", d))
           if p.sent == true { continue }
           if (try? await hb.upload(job: target, fileName: name, mime: "image/jpeg", data: d, title: "\(r.name) photo (Keystone scan)", kind: "photo")) != nil {
@@ -688,7 +688,11 @@ struct RoomDetailView: View {
                 } else {
                   Rectangle().fill(K.panel).frame(height: 130).overlay(Image(systemName: "photo").foregroundStyle(K.muted))
                 }
-                if p.sent == true { Image(systemName: "checkmark.circle.fill").foregroundStyle(K.ok).padding(6) }
+                HStack(spacing: 4) {
+                  if p.important == true { Image(systemName: "star.fill").foregroundStyle(.red) }
+                  if p.sent == true { Image(systemName: "checkmark.circle.fill").foregroundStyle(K.ok) }
+                }
+                .padding(6)
               }
               .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }

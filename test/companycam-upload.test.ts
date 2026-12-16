@@ -9,6 +9,7 @@ describe("phone photos go on to CompanyCam", () => {
   it("reads the time and room from a scanner photo's name", () => {
     expect(scanPhotoInfo("field-photo-scan-3249-1765862400-Main-Bedroom-3.jpg")).toEqual({ scan: true, capturedAt: 1765862400, room: "Main Bedroom" });
     expect(scanPhotoInfo("field-photo-20261215-1.jpg")).toEqual({ scan: false });
+    expect(scanPhotoInfo("field-photo-scan-3249-1765862400-Kitchen-IMPORTANT-4.jpg")).toEqual({ scan: true, capturedAt: 1765862400, room: "Kitchen", important: true });
   });
 
   it("starts with what arrives after its first run, sends each once, and cleans up the relay copies", async () => {

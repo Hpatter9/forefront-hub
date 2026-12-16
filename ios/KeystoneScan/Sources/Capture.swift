@@ -108,6 +108,10 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     captureView.delegate = self
     captureView.captureSession.delegate = self
     view.addSubview(captureView)
+    // Tap the picture on something that matters: a photo with it ringed, and its spot kept for the sketch.
+    let mark = UITapGestureRecognizer(target: self, action: #selector(markTapped(_:)))
+    mark.cancelsTouchesInView = false
+    captureView.addGestureRecognizer(mark)
     buildDisplay()
     tap.prepare()
     // Photos from an earlier scan that was thrown away.
@@ -126,7 +130,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     countsLabel.font = .systemFont(ofSize: 19, weight: .semibold); countsLabel.textColor = K.ui(0xeaf3ff); countsLabel.adjustsFontSizeToFitWidth = true
     countsLabel.attributedText = countsText()
     sizeLabel.font = .monospacedDigitSystemFont(ofSize: 17, weight: .regular); sizeLabel.textColor = K.ui(0xeaf3ff); sizeLabel.numberOfLines = 2
-    sizeLabel.text = mode == .house ? "Walk the whole house. Tap Next room at each doorway; big areas save themselves as you go." : "Walk slowly around the edge of the room"
+    sizeLabel.text = mode == .house ? "Walk the whole house. Tap Next room at each doorway. Tap the picture on anything important." : "Walk slowly around the edge. Tap the picture on anything important."
     let stack = UIStackView(arrangedSubviews: [titleLabel, countsLabel, sizeLabel])
     stack.axis = .vertical; stack.spacing = 4
     stack.translatesAutoresizingMaskIntoConstraints = false
@@ -183,6 +187,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    UIApplication.shared.isIdleTimerDisabled = true // the phone doesn't dim or lock while he's scanning
     if mode == .house, resume != nil { findPlace() } else { startRoom() }
     clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
     photoTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.photoTick() }
@@ -190,6 +195,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
 
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
+    UIApplication.shared.isIdleTimerDisabled = false
     clock?.invalidate()
     photoTimer?.invalidate()
     if phase == .scanning { captureView.captureSession.stop() }
@@ -320,7 +326,41 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     UIView.animate(withDuration: 0.3, animations: { flashView.alpha = 0 }) { _ in flashView.removeFromSuperview() }
   }
 
-  private func take(_ frame: ARFrame, byHand: Bool) {
+  /// A tap on the picture while scanning marks what he tapped as important: a photo is taken with a red ring on that
+  /// spot, and where the thing is in the room is kept so the sketch can show it.
+  @objc private func markTapped(_ g: UITapGestureRecognizer) {
+    guard phase == .scanning, let frame = arSession.currentFrame else { return }
+    let p = g.location(in: captureView), vs = captureView.bounds.size
+    guard vs.width > 0, vs.height > 0 else { return }
+    let raw = CGSize(width: CVPixelBufferGetWidth(frame.capturedImage), height: CVPixelBufferGetHeight(frame.capturedImage))
+    let o = view.window?.windowScene?.interfaceOrientation
+    let landscape = o == .landscapeLeft || o == .landscapeRight
+    let img = landscape ? raw : CGSize(width: raw.height, height: raw.width)
+    // The camera picture fills the screen (cropped at the sides or top); find the tap as a fraction of the photo.
+    let k = max(vs.width / img.width, vs.height / img.height)
+    let fx = min(1, max(0, (p.x + (img.width * k - vs.width) / 2) / (img.width * k)))
+    let fy = min(1, max(0, (p.y + (img.height * k - vs.height) / 2) / (img.height * k)))
+    // The same point in the sensor's own (landscape) picture, for finding the surface behind the tap.
+    let sensor: CGPoint
+    switch o {
+    case .landscapeRight: sensor = CGPoint(x: fx, y: fy)
+    case .landscapeLeft: sensor = CGPoint(x: 1 - fx, y: 1 - fy)
+    case .portraitUpsideDown: sensor = CGPoint(x: 1 - fy, y: fx)
+    default: sensor = CGPoint(x: fy, y: 1 - fx)
+    }
+    let hit = arSession.raycast(frame.raycastQuery(from: sensor, allowing: .estimatedPlane, alignment: .any)).first
+    let spot = hit.map { SIMD3($0.worldTransform.columns.3.x, $0.worldTransform.columns.3.y, $0.worldTransform.columns.3.z) }
+    shutterTap.impactOccurred()
+    take(frame, byHand: true, mark: (CGPoint(x: fx, y: fy), spot))
+    let ring = UIView(frame: CGRect(x: p.x - 34, y: p.y - 34, width: 68, height: 68))
+    ring.layer.cornerRadius = 34; ring.layer.borderWidth = 5; ring.layer.borderColor = UIColor.systemRed.cgColor
+    ring.isUserInteractionEnabled = false
+    captureView.addSubview(ring)
+    UIView.animate(withDuration: 0.5, delay: 0.9, options: [], animations: { ring.alpha = 0 }) { _ in ring.removeFromSuperview() }
+    flash("★ Marked as important")
+  }
+
+  private func take(_ frame: ARFrame, byHand: Bool, mark: (tap: CGPoint, spot: SIMD3<Float>?)? = nil) {
     let t = frame.camera.transform
     let pos = SIMD3(t.columns.3.x, t.columns.3.y, t.columns.3.z)
     let fwd = -SIMD3(t.columns.2.x, t.columns.2.y, t.columns.2.z)
@@ -331,7 +371,10 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
       file: name, takenAt: now,
       x: Double(pos.x) * Measure.ft, z: Double(pos.z) * Measure.ft,
       heading: (Double(atan2(fwd.x, -fwd.z)) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360),
-      byHand: byHand ? true : nil))
+      byHand: byHand ? true : nil,
+      important: mark == nil ? nil : true,
+      tapX: mark.map { Double($0.tap.x) }, tapY: mark.map { Double($0.tap.y) },
+      markX: mark?.spot.map { Double($0.x) * Measure.ft }, markZ: mark?.spot.map { Double($0.z) * Measure.ft }))
     tick()
     // The camera's picture comes sideways (the sensor is landscape); turn it the way the phone is held.
     let orientation: CGImagePropertyOrientation
@@ -348,6 +391,18 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
       guard let space = CGColorSpace(name: CGColorSpace.sRGB),
             let data = ctx.jpegRepresentation(of: image, colorSpace: space, options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.85])
       else { return }
+      // A marked photo gets a red ring where he tapped.
+      if let tap = mark?.tap, let base = UIImage(data: data) {
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+        let ringed = UIGraphicsImageRenderer(size: base.size, format: format).image { c in
+          base.draw(at: .zero)
+          let r = max(base.size.width, base.size.height) * 0.06
+          let box = CGRect(x: tap.x * base.size.width - r, y: tap.y * base.size.height - r, width: r * 2, height: r * 2)
+          c.cgContext.setStrokeColor(UIColor.white.cgColor); c.cgContext.setLineWidth(r * 0.22); c.cgContext.strokeEllipse(in: box)
+          c.cgContext.setStrokeColor(UIColor.systemRed.cgColor); c.cgContext.setLineWidth(r * 0.14); c.cgContext.strokeEllipse(in: box)
+        }
+        if let d = ringed.jpegData(compressionQuality: 0.85) { try? d.write(to: url, options: .atomic); return }
+      }
       try? data.write(to: url, options: .atomic)
     }
   }

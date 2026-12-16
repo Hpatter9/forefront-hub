@@ -36,11 +36,13 @@ function save(hub: Hub, s: State) {
 }
 
 /** "field-photo-scan-3249-1765862400-Main-Bedroom-3.jpg" -> the time it was taken and "Main Bedroom". */
-export function scanPhotoInfo(name: string): { capturedAt?: number; room?: string; scan: boolean } {
+export function scanPhotoInfo(name: string): { capturedAt?: number; room?: string; scan: boolean; important?: boolean } {
   const m = name.match(/^field-photo-scan-\d+-(\d{9,11})-(.*?)(?:-\d+)?\.jpe?g$/i);
   if (!m) return { scan: false };
-  const room = m[2].replace(/-+/g, " ").trim();
-  return { scan: true, capturedAt: Number(m[1]), room: room || undefined };
+  // "-IMPORTANT" after the room: he tapped the screen on something that matters (the photo has a red ring on it).
+  const important = /-IMPORTANT$/.test(m[2]);
+  const room = m[2].replace(/-IMPORTANT$/, "").replace(/-+/g, " ").trim();
+  return { scan: true, capturedAt: Number(m[1]), room: room || undefined, ...(important ? { important } : {}) };
 }
 
 export interface CompanyCamUploadResult { sent: number; jobs: string[]; failed: string[]; waiting: string[]; cleaned: number }
@@ -96,8 +98,8 @@ export async function sendFieldPhotos(hub: Hub, o: { now?: number } = {}): Promi
           const { id } = await cc.addPhoto(j.companycamProjectId, {
             uri,
             capturedAt: info.capturedAt ?? Math.round(f.mtime / 1000),
-            description: info.scan ? `${info.room ? `${info.room}, ` : ""}taken by the Keystone room scanner` : "From the Keystone phone app",
-            tags: info.scan ? ["Keystone", "Room scan"] : ["Keystone"],
+            description: info.scan ? `${info.important ? "IMPORTANT (see the red ring). " : ""}${info.room ? `${info.room}, ` : ""}taken by the Keystone room scanner` : "From the Keystone phone app",
+            tags: info.scan ? ["Keystone", "Room scan", ...(info.important ? ["Important"] : [])] : ["Keystone"],
           });
           s.sent[f.key] = { photoId: id, at: new Date(now).toISOString() };
           s.relay.push({ fileId: up.id, photoId: id, at: new Date(now).toISOString() });

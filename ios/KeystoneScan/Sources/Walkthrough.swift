@@ -47,7 +47,19 @@ enum Walkthrough {
           g.closePath()
           g.setFillColor(UIColor(red: 1, green: 0.55, blue: 0.2, alpha: 0.35).cgColor); g.fillPath()
         }
-        pin(g, at: q, number: i + 1, radius: 17, color: UIColor(red: 0.05, green: 0.25, blue: 0.55, alpha: 1))
+        let important = photos[i].important == true
+        // What he marked as important: a red diamond where the thing is, tied to the photo's pin.
+        if important, let mx = photos[i].markX, let mz = photos[i].markZ {
+          let raw = at(mx, mz)
+          let m = CGPoint(x: min(box.maxX - 12, max(box.minX + 12, raw.x)), y: min(box.maxY - 12, max(box.minY + 12, raw.y)))
+          let red = UIColor(red: 0.85, green: 0.1, blue: 0.1, alpha: 1)
+          g.setStrokeColor(red.cgColor); g.setLineWidth(2.5)
+          g.move(to: q); g.addLine(to: m); g.strokePath()
+          g.move(to: CGPoint(x: m.x, y: m.y - 13)); g.addLine(to: CGPoint(x: m.x + 13, y: m.y))
+          g.addLine(to: CGPoint(x: m.x, y: m.y + 13)); g.addLine(to: CGPoint(x: m.x - 13, y: m.y)); g.closePath()
+          g.setFillColor(red.cgColor); g.fillPath()
+        }
+        pin(g, at: q, number: i + 1, radius: 17, color: important ? UIColor(red: 0.85, green: 0.1, blue: 0.1, alpha: 1) : UIColor(red: 0.05, green: 0.25, blue: 0.55, alpha: 1))
       }
     }
     return (image, pins)
@@ -132,7 +144,8 @@ enum Walkthrough {
         ctx.beginPage()
         ctx.addDestination(withName: "room\(ri)", at: CGPoint(x: 0, y: 0))
         _ = text(room.name, CGPoint(x: 36, y: 24), 22, bold: true)
-        _ = text(photos.isEmpty ? "Sketch and measurements" : "\(photos.count) photo\(photos.count == 1 ? "" : "s") · tap a dot to see it", CGPoint(x: 36, y: 54), 12, color: muted, width: 300)
+        let starred = photos.filter { $0.important == true }.count
+        _ = text(photos.isEmpty ? "Sketch and measurements" : "\(photos.count) photo\(photos.count == 1 ? "" : "s") · tap a dot to see it\(starred > 0 ? " · red = marked important (\(starred))" : "")", CGPoint(x: 36, y: 54), 12, color: muted, width: 300)
         let back = text("‹ All rooms", CGPoint(x: 640, y: 30), 13, color: link, width: 130)
         ctx.setDestinationWithName("cover", for: back)
         let area = fit(planImage.size, in: CGRect(x: 30, y: 78, width: 500, height: 520))
@@ -197,7 +210,8 @@ enum Walkthrough {
             let x: CGFloat = 584
             _ = text(room.name, CGPoint(x: x, y: 28), 20, bold: true, width: 190)
             _ = text("Photo \(i + 1) of \(photos.count)", CGPoint(x: x, y: 58), 13, color: muted, width: 190)
-            _ = text(time.string(from: p.takenAt) + (p.byHand == true ? " · close-up" : ""), CGPoint(x: x, y: 78), 11, color: muted, width: 190)
+            _ = text(time.string(from: p.takenAt) + (p.important == true ? "" : p.byHand == true ? " · close-up" : ""), CGPoint(x: x, y: 78), 11, color: muted, width: 190)
+            if p.important == true { _ = text("★ Marked important", CGPoint(x: x, y: 290), 13, bold: true, color: red, width: 190) }
             // The small sketch with this spot marked.
             let mini = CGRect(x: x, y: 104, width: 184, height: 184)
             planImage.draw(in: mini)
@@ -205,7 +219,7 @@ enum Walkthrough {
               let mk = mini.width / planImage.size.width
               pin(ctx.cgContext, at: CGPoint(x: mini.minX + q.x * mk, y: mini.minY + q.y * mk), number: i + 1, radius: 9, color: red)
             }
-            let roomLink = text("Room sketch", CGPoint(x: x, y: 300), 14, color: link, width: 190)
+            let roomLink = text("Room sketch", CGPoint(x: x, y: 314), 14, color: link, width: 190)
             ctx.setDestinationWithName("room\(ri)", for: roomLink)
             if i > 0 {
               let b = text("‹ Back", CGPoint(x: x, y: 560), 16, bold: true, color: link, width: 80)

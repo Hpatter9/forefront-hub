@@ -64,6 +64,10 @@
   CompanyCam's API only takes a photo by web address, so a copy goes to Drive "Keystone CompanyCam relay" with an
   anyone-with-link address and is deleted once CompanyCam has processed it. Only photos arriving after its first run;
   each once (`companycam-uploads.json` in stateDir); COMPANYCAM_UPLOAD=off turns it off.
+  Tap to mark (`markTapped`): a tap on the picture while scanning takes a photo with a red ring where he tapped
+  (`Photo.important`, tapX/tapY) and raycasts to the thing's spot (markX/markZ): red pin + diamond on the sketch,
+  "Marked important" on its page, file name `...-<Room>-IMPORTANT-<n>.jpg`, CompanyCam tag "Important". The screen
+  stays awake while scanning (`isIdleTimerDisabled`).
   Photo walkthrough (`Walkthrough.swift`, instead of 360 photos, which Hunter turned down as extra steps): each
   photo keeps where the phone stood and which way it faced (scan's own frame, same as the room's outline), so each
   room's sketch shows numbered pins, a cone for the camera's direction and the path walked. `Walkthrough.pdf` makes a

@@ -46,6 +46,13 @@ struct RoomScan: Codable, Identifiable {
     var heading: Double? = nil
     /// Taken with the shutter button rather than automatically.
     var byHand: Bool? = nil
+    /// He tapped the screen on something that matters: the photo has a red ring where he tapped (tapX, tapY as
+    /// fractions of the photo), and markX / markZ are where that thing is in the room (feet, the scan's frame).
+    var important: Bool? = nil
+    var tapX: Double? = nil
+    var tapY: Double? = nil
+    var markX: Double? = nil
+    var markZ: Double? = nil
     /// Already uploaded to Homebase (so a second Send doesn't add it again).
     var sent: Bool? = nil
   }
