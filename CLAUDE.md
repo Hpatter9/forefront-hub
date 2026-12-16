@@ -67,11 +67,11 @@
   rooms; each room page = its sketch with the sizes beside it (floor, walls, ceiling, perimeter, baseboard, each
   wall, doors/windows, fixtures, extras, notes). "Scope walk document" on the job's scan screen shows it (PDFKit);
   Send uploads it as `scope-walk-<job>-<stamp>.pdf` (the file sync files it in <job>/sketch).
-  Straight to Drive (`Drive.swift`, `toDrive` in ScanViews): Send also puts the json, png and scope walk PDF in the
+  Straight to Drive (`Drive.swift`, `toDrive` in ScanViews): Send also puts the json, png, 3D models (usdz) and scope walk PDF in the
   job's Drive folder <job>/sketch and every scan photo in <job>/photos/field, with the phone's Google sign-in from
   Connect phone, so Claude can estimate from the field with the PC off. The folder is the job card's `folder` in
   keystone-jobs.json, else one starting with the number, else a new "<number> <name>". Adds only; a name already
-  there is skipped (the PC's file sync skips existing names too, so no doubles). 3D models go to Homebase only.
+  there is skipped (the PC's file sync skips existing names too, so no doubles).
 - `phone/` is the Android app (a WebView shell in Java plus `assets/index.html` and `assets/app.js`; no Gradle, built
   by `phone/build.sh` with Google's build-tools). It works without the laptop: it calls Homebase, Google and Gemini
   itself with keys handed over once by `Connect phone` (`src/workflows/phone.ts`). Same rules as here: writes ask

@@ -450,10 +450,13 @@ struct JobScanView: View {
       for r in scan.rooms {
         guard let u = store.modelURL(job.jobNumber, r), let d = try? Data(contentsOf: u) else { continue }
         let safe = r.name.replacingOccurrences(of: "[^A-Za-z0-9]+", with: "-", options: .regularExpression)
+        forDrive.append(("sketch", "\(base)-\(safe).usdz", "model/vnd.usdz+zip", d))
         if (try? await hb.upload(job: target, fileName: "\(base)-\(safe).usdz", mime: "model/vnd.usdz+zip", data: d, title: "\(r.name) in 3D (Keystone)")) != nil { models += 1 }
       }
-      if let house = store.houseURL(scan), let d = try? Data(contentsOf: house),
-         (try? await hb.upload(job: target, fileName: "\(base)-whole-house.usdz", mime: "model/vnd.usdz+zip", data: d, title: "Whole house in 3D (Keystone)")) != nil { models += 1 }
+      if let house = store.houseURL(scan), let d = try? Data(contentsOf: house) {
+        forDrive.append(("sketch", "\(base)-whole-house.usdz", "model/vnd.usdz+zip", d))
+        if (try? await hb.upload(job: target, fileName: "\(base)-whole-house.usdz", mime: "model/vnd.usdz+zip", data: d, title: "Whole house in 3D (Keystone)")) != nil { models += 1 }
+      }
       // Photos from the scan, each once: Homebase Documents as field photos, which Keystone on the PC files with the
       // job's photos and sends on to CompanyCam. The name carries when it was taken and the room.
       var photos = 0, photoFails = 0
