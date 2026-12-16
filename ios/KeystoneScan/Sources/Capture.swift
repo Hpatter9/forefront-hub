@@ -16,6 +16,16 @@ struct CapturedPiece {
 struct CaptureResult {
   var pieces: [CapturedPiece]
   var house: CapturedStructure?
+  /// Whole house: every room of the house so far as Apple captured it (earlier visits included) and the phone's
+  /// map of the place, kept so the scan can be picked up again later in the same positions.
+  var houseRooms: [CapturedRoom] = []
+  var worldMap: Data? = nil
+}
+
+/// A whole-house scan to carry on with: the rooms already captured and the map the phone made of the place.
+struct HouseResume {
+  let rooms: [CapturedRoom]
+  let worldMap: ARWorldMap
 }
 
 enum CaptureMode { case room, house }
@@ -30,11 +40,22 @@ enum CaptureMode { case room, house }
 final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCaptureSessionDelegate {
   var mode: CaptureMode = .room
   var onFinish: ((CaptureResult?) -> Void)?
+  /// Carry on an earlier whole-house scan: the phone first finds its place in the saved map, so the new rooms land
+  /// where they belong beside the old ones.
+  var resume: HouseResume?
+
+  // Apple's scanner stops adding to a "room" once it is too big or has run too long (about 30 ft across, a few
+  // minutes). In a whole-house scan Keystone ends the piece itself before that and carries straight on in the same
+  // AR session, so the scan keeps growing however big the house is and nothing has to be restarted.
+  private static let pieceSeconds = 210.0, pieceFloorSF = 550.0, pieceSpanFt = 26.0
+  private var liveFloorSF = 0.0, liveSpanFt = 0.0
+  private var autoSplit = false
+  private var lostTicks = 0, foundTicks = 0, findingSince = Date()
 
   private let arSession = ARSession()
   private var captureView: RoomCaptureView!
   private let config = RoomCaptureSession.Configuration()
-  private enum Phase { case scanning, endingRoom, finishing, building, done }
+  private enum Phase { case finding, scanning, endingRoom, finishing, building, done }
   private var phase = Phase.scanning
   private var pieces: [CapturedPiece] = []
   private var lastRoom: CapturedPiece?
@@ -105,7 +126,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     countsLabel.font = .systemFont(ofSize: 19, weight: .semibold); countsLabel.textColor = K.ui(0xeaf3ff); countsLabel.adjustsFontSizeToFitWidth = true
     countsLabel.attributedText = countsText()
     sizeLabel.font = .monospacedDigitSystemFont(ofSize: 17, weight: .regular); sizeLabel.textColor = K.ui(0xeaf3ff); sizeLabel.numberOfLines = 2
-    sizeLabel.text = mode == .house ? "Start in one room. Tap Next room as you walk into each new one." : "Walk slowly around the edge of the room"
+    sizeLabel.text = mode == .house ? "Walk the whole house. Tap Next room at each doorway; big areas save themselves as you go." : "Walk slowly around the edge of the room"
     let stack = UIStackView(arrangedSubviews: [titleLabel, countsLabel, sizeLabel])
     stack.axis = .vertical; stack.spacing = 4
     stack.translatesAutoresizingMaskIntoConstraints = false
@@ -162,7 +183,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
-    startRoom()
+    if mode == .house, resume != nil { findPlace() } else { startRoom() }
     clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
     photoTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.photoTick() }
   }
@@ -174,7 +195,41 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     if phase == .scanning { captureView.captureSession.stop() }
   }
 
+  /// Carrying on a house: run the camera against the saved map and wait until the phone knows where it is.
+  private func findPlace() {
+    guard let resume else { return startRoom() }
+    phase = .finding
+    findingSince = Date(); foundTicks = 0
+    setButtons(enabled: false)
+    let c = ARWorldTrackingConfiguration()
+    c.initialWorldMap = resume.worldMap
+    arSession.run(c, options: [.resetTracking, .removeExistingAnchors])
+    sizeLabel.text = "Stand in a room you already scanned and look around slowly."
+    showCoach("Finding where the last scan left off…")
+    tick()
+  }
+
+  private func findingTick() {
+    if let f = arSession.currentFrame, case .normal = f.camera.trackingState { foundTicks += 1 } else { foundTicks = 0 }
+    if foundTicks >= 2 {
+      hideCoach()
+      flash("✓ Found my place. Keep scanning; new rooms line up with the earlier ones")
+      return startRoom()
+    }
+    guard Date().timeIntervalSince(findingSince) > 45, presentedViewController == nil else { return }
+    let a = UIAlertController(title: "Can't find where the last scan stopped", message: "Stand in a room you scanned before, with the lights as they were, and look around slowly. Or start this part fresh: its rooms are still measured, but they won't line up with the earlier ones in the whole-house 3D model.", preferredStyle: .alert)
+    a.addAction(UIAlertAction(title: "Keep looking", style: .cancel) { _ in self.findingSince = Date() })
+    a.addAction(UIAlertAction(title: "Start fresh", style: .destructive) { _ in
+      self.resume = nil
+      self.arSession.run(ARWorldTrackingConfiguration(), options: [.resetTracking, .removeExistingAnchors])
+      self.hideCoach()
+      self.startRoom()
+    })
+    present(a, animated: true)
+  }
+
   private func startRoom() {
+    liveFloorSF = 0; liveSpanFt = 0; autoSplit = false; lostTicks = 0
     started = Date()
     counts = (0, 0, 0, 0)
     photos = []
@@ -189,9 +244,12 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   private var roomNumber: Int { pieces.count + 1 }
 
   private func tick() {
-    let s = Int(Date().timeIntervalSince(started))
+    if phase == .finding { findingTick() }
+    if phase == .scanning { watchScan() }
+    let s = Int(Date().timeIntervalSince(phase == .finding ? findingSince : started))
     let what: String
     switch phase {
+    case .finding: what = "FINDING MY PLACE"
     case .scanning: what = "SCANNING"
     case .endingRoom, .finishing: what = "WORKING OUT THE ROOM"
     case .building: what = "PUTTING THE HOUSE TOGETHER"
@@ -294,6 +352,21 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     }
   }
 
+  /// Once a second while scanning: say so when the phone has lost its place (nothing is added until it finds it
+  /// again), and in a whole-house scan bank the piece before Apple's scanner fills up.
+  private func watchScan() {
+    if let f = arSession.currentFrame {
+      if case .normal = f.camera.trackingState { if lostTicks >= 3 { hideCoach() }; lostTicks = 0 } else { lostTicks += 1 }
+      if lostTicks == 3 { showCoach("Lost my place. Point back at where you just were and hold still") }
+    }
+    guard mode == .house, !autoSplit, lostTicks == 0 else { return }
+    let secs = Date().timeIntervalSince(started)
+    if secs > Self.pieceSeconds || (secs > 20 && (liveFloorSF > Self.pieceFloorSF || liveSpanFt > Self.pieceSpanFt)) {
+      autoSplit = true
+      nextRoom()
+    }
+  }
+
   // MARK: - Buttons
 
   /// Whole house: this room is done, keep walking into the next one.
@@ -370,6 +443,13 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     let new = (r.walls.count, r.doors.count, r.windows.count + r.openings.count, r.objects.count)
     if new.0 > counts.walls || new.1 > counts.doors || new.2 > counts.windows || new.3 > counts.things { tap.impactOccurred() }
     counts = (new.0, new.1, new.2, new.3)
+    if !final {
+      liveFloorSF = r.floorAreaSF
+      let pts = r.walls.flatMap { [$0.start, $0.end] }.filter { $0.count == 2 }
+      if let x0 = pts.map({ $0[0] }).min(), let x1 = pts.map({ $0[0] }).max(), let y0 = pts.map({ $0[1] }).min(), let y1 = pts.map({ $0[1] }).max() {
+        liveSpanFt = max(x1 - x0, y1 - y0)
+      }
+    }
     countsLabel.attributedText = countsText()
     if r.floorAreaSF > 0 {
       sizeLabel.text = "\(final ? "" : "about ")\(Int(r.floorAreaSF.rounded())) SF floor · \(Int(r.perimeterLF.rounded())) LF around\(r.ceilingHeightFt > 0 ? "\nceiling \(Measure.feetInches(r.ceilingHeightFt)) · walls \(Int(r.netWallAreaSF.rounded())) SF" : "")"
@@ -413,9 +493,19 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
       doneButton.configuration?.baseBackgroundColor = K.ui(0x9be0b4)
       cancelButton.configuration?.title = "Throw away"
     case .house:
+      // A piece that came back empty (the scanner lost its place, or stopped itself) isn't kept; the scan goes on.
+      if processedResult.walls.isEmpty && processedResult.floors.isEmpty {
+        if phase == .finishing { return finishHouse() }
+        flash("That last part didn't come out\(error.map { " (\($0.localizedDescription))" } ?? ""). Scan it again; everything before it is kept")
+        return startRoom()
+      }
       pieces.append(piece)
       if phase == .finishing { return finishHouse() }
-      flash("✓ Room \(pieces.count)\(piece.suggestedName.map { ": \($0)" } ?? "") · \(Int(measured.floorAreaSF.rounded())) SF\nWalk into the next room")
+      if autoSplit {
+        flash("✓ Saved that part (\(Int(measured.floorAreaSF.rounded())) SF). Keep walking, still scanning")
+      } else {
+        flash("✓ Room \(pieces.count)\(piece.suggestedName.map { ": \($0)" } ?? "") · \(Int(measured.floorAreaSF.rounded())) SF\nWalk into the next room")
+      }
       startRoom()
     }
   }
@@ -424,20 +514,28 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   private func finishHouse() {
     guard !pieces.isEmpty else { return quit() }
     phase = .building
+    hideCoach()
     clock?.invalidate()
     setButtons(enabled: false)
     cancelButton.isEnabled = false
     doneButton.configuration?.title = "Putting the house together…"
     tick()
-    arSession.pause()
-    let rooms = pieces.map(\.room)
+    // Every room of the house, earlier visits first, so the model is the whole house and not just today's part.
+    let rooms = (resume?.rooms ?? []) + pieces.map(\.room)
     let done = pieces
-    Task {
-      // If the stitching fails, the rooms are still kept, just without the whole-house model.
-      let house = try? await StructureBuilder(options: [.beautifyObjects]).capturedStructure(from: rooms)
-      await MainActor.run {
-        self.phase = .done
-        self.onFinish?(CaptureResult(pieces: done, house: house))
+    // The phone's map of the place is kept, so the scan can be carried on later in the same positions.
+    arSession.getCurrentWorldMap { map, _ in
+      let saved = map.flatMap { try? NSKeyedArchiver.archivedData(withRootObject: $0, requiringSecureCoding: true) }
+      DispatchQueue.main.async {
+        self.arSession.pause()
+        Task {
+          // If the stitching fails, the rooms are still kept, just without the whole-house model.
+          let house = try? await StructureBuilder(options: [.beautifyObjects]).capturedStructure(from: rooms)
+          await MainActor.run {
+            self.phase = .done
+            self.onFinish?(CaptureResult(pieces: done, house: house, houseRooms: rooms, worldMap: saved))
+          }
+        }
       }
     }
   }
@@ -451,10 +549,12 @@ final class PaddedLabel: UILabel {
 
 struct CaptureScreen: UIViewControllerRepresentable {
   var mode: CaptureMode = .room
+  var resume: HouseResume? = nil
   var onFinish: (CaptureResult?) -> Void
   func makeUIViewController(context: Context) -> CaptureController {
     let c = CaptureController(nibName: nil, bundle: nil)
     c.mode = mode
+    c.resume = resume
     c.onFinish = onFinish
     return c
   }

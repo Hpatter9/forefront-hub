@@ -1,3 +1,4 @@
+import ARKit
 import RoomPlan
 import SwiftUI
 import UIKit
@@ -21,6 +22,28 @@ final class ScanStore: ObservableObject {
     let u = photoFolder(n).appendingPathComponent(p.file)
     return FileManager.default.fileExists(atPath: u.path) ? u : nil
   }
+  // A whole-house scan to carry on with later: Apple's rooms as captured, and the phone's map of the place.
+  private func houseRoomsFile(_ n: Int) -> URL { modelFolder(n).appendingPathComponent("house-rooms.json") }
+  private func houseMapFile(_ n: Int) -> URL { modelFolder(n).appendingPathComponent("house.worldmap") }
+  func saveHouse(_ n: Int, rooms: [CapturedRoom], worldMap: Data?) {
+    guard let worldMap, !rooms.isEmpty, let d = try? JSONEncoder().encode(rooms) else { return }
+    try? FileManager.default.createDirectory(at: modelFolder(n), withIntermediateDirectories: true)
+    try? d.write(to: houseRoomsFile(n), options: .atomic)
+    try? worldMap.write(to: houseMapFile(n), options: .atomic)
+  }
+  func canResumeHouse(_ n: Int) -> Bool {
+    FileManager.default.fileExists(atPath: houseRoomsFile(n).path) && FileManager.default.fileExists(atPath: houseMapFile(n).path)
+  }
+  func houseResume(_ n: Int) -> HouseResume? {
+    guard let d = try? Data(contentsOf: houseRoomsFile(n)), let rooms = try? JSONDecoder().decode([CapturedRoom].self, from: d),
+          let m = try? Data(contentsOf: houseMapFile(n)), let map = try? NSKeyedUnarchiver.unarchivedObject(ofClass: ARWorldMap.self, from: m) else { return nil }
+    return HouseResume(rooms: rooms, worldMap: map)
+  }
+  func forgetHouse(_ n: Int) {
+    try? FileManager.default.removeItem(at: houseRoomsFile(n))
+    try? FileManager.default.removeItem(at: houseMapFile(n))
+  }
+
   func houseURL(_ s: JobScan) -> URL? {
     guard let m = s.houseModel else { return nil }
     let u = modelFolder(s.jobNumber).appendingPathComponent(m)
@@ -162,6 +185,7 @@ struct JobScanView: View {
   @State private var scan: JobScan?
   @State private var capturing = false
   @State private var captureMode = CaptureMode.room
+  @State private var captureResume: HouseResume?
   @State private var pending: CapturedPiece?
   @State private var model: ShownModel?
   @State private var plan: ShownPlan?
@@ -189,10 +213,17 @@ struct JobScanView: View {
       }
 
       if RoomCaptureSession.isSupported {
-        KButton(title: "Scan the whole house", icon: "house.fill", kind: .primary) { captureMode = .house; capturing = true }
+        if !(scan?.rooms.isEmpty ?? true), store.canResumeHouse(job.jobNumber) {
+          KButton(title: "Keep scanning this house", icon: "house.fill", kind: .primary) {
+            captureResume = store.houseResume(job.jobNumber); captureMode = .house; capturing = true
+          }
+          KButton(title: "Start a new whole-house scan", icon: "house", kind: .line) { captureResume = nil; captureMode = .house; capturing = true }
+        } else {
+          KButton(title: "Scan the whole house", icon: "house.fill", kind: .primary) { captureResume = nil; captureMode = .house; capturing = true }
+        }
         KButton(title: "Scan one room", icon: "viewfinder", kind: .line) { captureMode = .room; capturing = true }
         if scan?.rooms.isEmpty ?? true {
-          Text("Whole house: start in one room and tap Next room as you walk into each new one; Finish puts the house together. Walk slowly and keep the floor and the tops of the walls in view.")
+          Text("Whole house: walk it all in one go. Tap Next room at each doorway; a big area saves itself in parts as you go, so the scan never fills up. Finish puts the house together, and you can come back later with Keep scanning this house.")
             .font(.system(size: 16)).foregroundStyle(K.muted)
         }
       } else {
@@ -254,7 +285,7 @@ struct JobScanView: View {
       }
     }
     .confirmationDialog("Remove every room on this \(isDraft ? "scan" : "job")?", isPresented: $confirmClear, titleVisibility: .visible) {
-      Button("Remove all", role: .destructive) { guard var s = scan else { return }; s.rooms = []; s.houseModel = nil; store.save(s); scan = s }
+      Button("Remove all", role: .destructive) { guard var s = scan else { return }; s.rooms = []; s.houseModel = nil; store.save(s); store.forgetHouse(job.jobNumber); scan = s }
     }
     .confirmationDialog("Which room in 3D?", isPresented: $pickModel, titleVisibility: .visible) {
       ForEach(scan?.rooms ?? []) { r in
@@ -274,7 +305,7 @@ struct JobScanView: View {
       JobPicker { j in picking = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { picked = j } }
     }
     .fullScreenCover(isPresented: $capturing) {
-      CaptureScreen(mode: captureMode) { result in
+      CaptureScreen(mode: captureMode, resume: captureMode == .house ? captureResume : nil) { result in
         capturing = false
         guard let result, !result.pieces.isEmpty else { return }
         if captureMode == .room, let piece = result.pieces.first {
@@ -406,6 +437,7 @@ struct JobScanView: View {
       if taken.contains(name) { var n = 2; while taken.contains("\(name) \(n)") { n += 1 }; name = "\(name) \(n)" }
       s.rooms.append(measured(piece, name: name))
     }
+    store.saveHouse(job.jobNumber, rooms: result.houseRooms, worldMap: result.worldMap)
     if let house = result.house {
       let dir = store.modelFolder(job.jobNumber)
       try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

@@ -47,7 +47,13 @@
   Whole house (`CaptureMode.house`, "Scan the whole house"): one ARSession through `RoomCaptureView(frame:arSession:)`,
   "Next room" = `captureSession.stop(pauseARSession: false)` then run again, "Finish" stitches the rooms with
   `StructureBuilder` into `JobScan.houseModel` (usdz, "Whole house in 3D", sent too); rooms are named from Apple's
-  room sections (`Measure.roomType`). No microphone in the scanner: Hunter records the whole walk separately (he
+  room sections (`Measure.roomType`). A house of any size (Hunter: it "stops working and expanding the scan after a
+  bit", and a restart lost the positions): RoomPlan stops adding to one room past ~30 ft / a few minutes, so
+  `watchScan` ends the piece itself (210 s, 550 SF or 26 ft across) and carries on in the same ARSession; an empty
+  piece is dropped and the scan goes on; "Lost my place" shows when tracking drops. Finish also saves the
+  `CapturedRoom`s (house-rooms.json) and the ARWorldMap (house.worldmap) in the job's scan folder; "Keep scanning
+  this house" (`HouseResume`, `findPlace`) relocalizes in that map before scanning, and the house model is rebuilt
+  from old + new rooms. Untested on a phone when written. No microphone in the scanner: Hunter records the whole walk separately (he
   turned "talk while you scan" down).
   Photos while scanning: `CaptureController` takes a still from the scan's own camera (`arSession.currentFrame`,
   turned upright, JPEG) every time the phone has moved ~1.5 m or turned ~40° while held steady (2.5 s apart, 40 a room
