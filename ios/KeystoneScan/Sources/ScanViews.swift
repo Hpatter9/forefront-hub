@@ -16,6 +16,11 @@ final class ScanStore: ObservableObject {
     let u = modelFolder(n).appendingPathComponent(m)
     return FileManager.default.fileExists(atPath: u.path) ? u : nil
   }
+  func photoFolder(_ n: Int) -> URL { modelFolder(n).appendingPathComponent("photos", isDirectory: true) }
+  func photoURL(_ n: Int, _ p: RoomScan.Photo) -> URL? {
+    let u = photoFolder(n).appendingPathComponent(p.file)
+    return FileManager.default.fileExists(atPath: u.path) ? u : nil
+  }
   func houseURL(_ s: JobScan) -> URL? {
     guard let m = s.houseModel else { return nil }
     let u = modelFolder(s.jobNumber).appendingPathComponent(m)
@@ -67,7 +72,13 @@ final class ScanStore: ObservableObject {
     let to = modelFolder(job.jobNumber)
     try? FileManager.default.createDirectory(at: to, withIntermediateDirectories: true)
     let from = modelFolder(draft.jobNumber)
-    for name in (try? FileManager.default.contentsOfDirectory(atPath: from.path)) ?? [] {
+    // The photos folder's files join the job's photos folder (moving the folder itself fails when the job has one).
+    let photosFrom = photoFolder(draft.jobNumber), photosTo = photoFolder(job.jobNumber)
+    try? FileManager.default.createDirectory(at: photosTo, withIntermediateDirectories: true)
+    for name in (try? FileManager.default.contentsOfDirectory(atPath: photosFrom.path)) ?? [] {
+      try? FileManager.default.moveItem(at: photosFrom.appendingPathComponent(name), to: photosTo.appendingPathComponent(name))
+    }
+    for name in (try? FileManager.default.contentsOfDirectory(atPath: from.path)) ?? [] where name != "photos" {
       try? FileManager.default.moveItem(at: from.appendingPathComponent(name), to: to.appendingPathComponent(name))
     }
     for var r in draft.rooms {
@@ -229,7 +240,7 @@ struct JobScanView: View {
     }
     .navigationDestination(item: $openRoom) { id in
       if let b = roomBinding(id) {
-        RoomDetailView(room: b, model: store.modelURL(job.jobNumber, b.wrappedValue)) {
+        RoomDetailView(room: b, model: store.modelURL(job.jobNumber, b.wrappedValue), photoURL: { store.photoURL(job.jobNumber, $0) }) {
           guard var s = scan else { return }
           s.rooms.removeAll { $0.id == id }
           store.save(s); scan = s
@@ -363,6 +374,13 @@ struct JobScanView: View {
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let file = "\(room.id.uuidString).usdz"
     if (try? piece.room.export(to: dir.appendingPathComponent(file))) != nil { room.model = file }
+    // The photos taken during the scan move from the scanner's waiting folder to the job's photos folder.
+    let photos = store.photoFolder(job.jobNumber)
+    try? FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
+    let kept = piece.photos.filter { p in
+      (try? FileManager.default.moveItem(at: CaptureController.photoFolder.appendingPathComponent(p.file), to: photos.appendingPathComponent(p.file))) != nil
+    }
+    if !kept.isEmpty { room.photos = kept }
     return room
   }
 
@@ -425,8 +443,24 @@ struct JobScanView: View {
       }
       if let house = store.houseURL(scan), let d = try? Data(contentsOf: house),
          (try? await hb.upload(job: target, fileName: "\(base)-whole-house.usdz", mime: "model/vnd.usdz+zip", data: d, title: "Whole house in 3D (Keystone)")) != nil { models += 1 }
+      // Photos from the scan, each once: Homebase Documents as field photos, which Keystone on the PC files with the
+      // job's photos and sends on to CompanyCam. The name carries when it was taken and the room.
+      var photos = 0, photoFails = 0
+      var marked = scan
+      for (ri, r) in scan.rooms.enumerated() {
+        let safe = r.name.replacingOccurrences(of: "[^A-Za-z0-9]+", with: "-", options: .regularExpression)
+        for (pi, p) in (r.photos ?? []).enumerated() where p.sent != true {
+          guard let u = store.photoURL(job.jobNumber, p), let d = try? Data(contentsOf: u) else { continue }
+          let name = "field-photo-scan-\(job.jobNumber)-\(Int(p.takenAt.timeIntervalSince1970))-\(safe)-\(pi + 1).jpg"
+          if (try? await hb.upload(job: target, fileName: name, mime: "image/jpeg", data: d, title: "\(r.name) photo (Keystone scan)", kind: "photo")) != nil {
+            photos += 1
+            marked.rooms[ri].photos?[pi].sent = true
+          } else { photoFails += 1 }
+        }
+      }
+      if photos > 0 { store.save(marked); self.scan = marked }
       sent = true
-      status = "✓ Sent \(scan.rooms.count) room\(scan.rooms.count == 1 ? "" : "s")\(models > 0 ? " and \(models) 3D model\(models == 1 ? "" : "s")" : "") to \(job.name) in Homebase."
+      status = "✓ Sent \(scan.rooms.count) room\(scan.rooms.count == 1 ? "" : "s")\(models > 0 ? ", \(models) 3D model\(models == 1 ? "" : "s")" : "")\(photos > 0 ? " and \(photos) photo\(photos == 1 ? "" : "s") (they go on to CompanyCam from Keystone)" : "") to \(job.name) in Homebase.\(photoFails > 0 ? " \(photoFails) photo\(photoFails == 1 ? "" : "s") didn't go; Send again to retry them." : "")"
     } catch {
       status = "Not sent: \(error.localizedDescription) The scans are kept on the phone; try again when you have signal."
     }
@@ -480,6 +514,7 @@ struct RoomDetailView: View {
   @Environment(\.dismiss) private var dismiss
   @Binding var room: RoomScan
   let model: URL?
+  var photoURL: (RoomScan.Photo) -> URL? = { _ in nil }
   let delete: () -> Void
 
   @State private var shown: ShownModel?
@@ -488,6 +523,7 @@ struct RoomDetailView: View {
   @State private var heightText = ""
   @State private var confirmDelete = false
   @State private var adding: RoomScan.Extra?
+  @State private var viewing: RoomScan.Photo?
 
   var body: some View {
     KScreen(title: room.name, subtitle: "\(Fmt.sf(room.floorAreaSF)) floor", leading: { dismiss() }) {
@@ -564,12 +600,40 @@ struct RoomDetailView: View {
       }
       KButton(title: "Add something else", icon: "plus", kind: .line) { adding = RoomScan.Extra(kind: "other") }
 
+      if let photos = room.photos, !photos.isEmpty {
+        KCap("Photos from the scan (\(photos.count))")
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 8)], spacing: 8) {
+          ForEach(photos) { p in
+            Button { viewing = p } label: {
+              ZStack(alignment: .topTrailing) {
+                if let u = photoURL(p), let img = UIImage(contentsOfFile: u.path) {
+                  Image(uiImage: img).resizable().scaledToFill().frame(minWidth: 0, maxWidth: .infinity).frame(height: 130).clipped()
+                } else {
+                  Rectangle().fill(K.panel).frame(height: 130).overlay(Image(systemName: "photo").foregroundStyle(K.muted))
+                }
+                if p.sent == true { Image(systemName: "checkmark.circle.fill").foregroundStyle(K.ok).padding(6) }
+              }
+              .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+          }
+        }
+        Text("A check means it's in Homebase (Keystone sends it on to CompanyCam). Tap a photo to see it or remove it.").font(.system(size: 15)).foregroundStyle(K.muted)
+      }
+
       KField(label: "Notes", placeholder: "Damage, materials, what to replace…", text: Binding(get: { room.notes ?? "" }, set: { room.notes = $0.isEmpty ? nil : $0 }), multiline: true)
 
       KButton(title: "Remove this room", icon: "trash", kind: .danger) { confirmDelete = true }
     }
     .fullScreenCover(item: $shown) { m in ModelViewer(url: m.url, title: m.title) }
     .fullScreenCover(item: $plan) { p in FloorPlanViewer(image: p.image, title: p.title) }
+    .fullScreenCover(item: $viewing) { p in
+      PhotoViewer(url: photoURL(p), title: room.name) {
+        if let u = photoURL(p) { try? FileManager.default.removeItem(at: u) }
+        room.photos?.removeAll { $0.id == p.id }
+        if room.photos?.isEmpty == true { room.photos = nil }
+      }
+    }
     .sheet(item: $adding) { x in
       ExtraForm(extra: x, isNew: !(room.extras ?? []).contains { $0.id == x.id }) { saved in
         var list = room.extras ?? []

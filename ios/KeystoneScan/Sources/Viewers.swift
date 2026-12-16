@@ -160,6 +160,43 @@ struct FloorPlanViewer: View {
   }
 }
 
+/// One photo from a scan, full screen: pinch to zoom, share, or remove it from the room.
+struct PhotoViewer: View {
+  let url: URL?
+  let title: String
+  let remove: () -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var confirm = false
+
+  var body: some View {
+    VStack(spacing: 12) {
+      HStack(spacing: 12) {
+        Text(title).font(.system(size: 22, weight: .semibold)).foregroundStyle(K.ink).lineLimit(1).minimumScaleFactor(0.7)
+        Spacer()
+        if let url { ShareLink(item: url) { KRoundLabel(icon: "square.and.arrow.up") } }
+        KRound(icon: "trash") { confirm = true }
+        KRound(icon: "xmark") { dismiss() }
+      }
+      if let url, let img = UIImage(contentsOfFile: url.path) {
+        ZoomImage(image: img)
+          .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+      } else {
+        Spacer()
+        Text("This photo isn't on the phone any more.").foregroundStyle(K.muted)
+        Spacer()
+      }
+    }
+    .padding(.horizontal, 18).padding(.vertical, 12)
+    .background(K.bg.ignoresSafeArea())
+    .preferredColorScheme(.dark)
+    .confirmationDialog("Remove this photo from the room?", isPresented: $confirm, titleVisibility: .visible) {
+      Button("Remove", role: .destructive) { dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { remove() } }
+    } message: {
+      Text("If it was already sent, it stays in Homebase and CompanyCam.")
+    }
+  }
+}
+
 struct ZoomImage: UIViewRepresentable {
   let image: UIImage
 

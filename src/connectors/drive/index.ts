@@ -22,6 +22,8 @@ export interface DriveClient {
   upload(parentId: string, file: string, name?: string): Promise<DriveFile>;
   download(fileId: string, dest: string): Promise<void>;
   remove(fileId: string): Promise<void>;
+  /** Lets anyone with the link download the file (for CompanyCam, which only takes a photo by web address). */
+  publicLink?(fileId: string): Promise<string>;
 }
 
 const MIME: Record<string, string> = { ".pdf": "application/pdf", ".json": "application/json", ".md": "text/markdown", ".txt": "text/plain", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".esx": "application/octet-stream", ".csv": "text/csv" };
@@ -86,6 +88,11 @@ export class GoogleDrive implements DriveClient {
   async remove(fileId: string) {
     await this.api().files.update({ fileId, requestBody: { trashed: true }, supportsAllDrives: true });
   }
+
+  async publicLink(fileId: string) {
+    await this.api().permissions.create({ fileId, requestBody: { type: "anyone", role: "reader" }, supportsAllDrives: true });
+    return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`;
+  }
 }
 
 /** For tests and mock mode: a Drive made of folders on disk (ids are paths relative to its root). */
@@ -125,6 +132,7 @@ export class MockDrive implements DriveClient {
     const { rmSync } = await import("node:fs");
     rmSync(this.p(fileId), { recursive: true, force: true });
   }
+  async publicLink(fileId: string) { return `file://${this.p(fileId).replace(/\\/g, "/")}`; }
 }
 
 export function makeDrive(cfg: Config): DriveClient {

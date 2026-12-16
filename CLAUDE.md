@@ -49,6 +49,15 @@
   `StructureBuilder` into `JobScan.houseModel` (usdz, "Whole house in 3D", sent too); rooms are named from Apple's
   room sections (`Measure.roomType`). No microphone in the scanner: Hunter records the whole walk separately (he
   turned "talk while you scan" down).
+  Photos while scanning: `CaptureController` takes a still from the scan's own camera (`arSession.currentFrame`,
+  turned upright, JPEG) every time the phone has moved ~1.5 m or turned ~40° while held steady (2.5 s apart, 40 a room
+  at most) and on the shutter button; kept per room (`RoomScan.photos`, Documents/scans/<job>/photos/, shown on the
+  room screen). Send uploads each once to Homebase Documents (kind photo) as
+  `field-photo-scan-<job>-<unix time>-<Room>-<n>.jpg`. On the PC the file sync puts them in <job>/photos/field and
+  `src/workflows/companycamUpload.ts` (after each sync) sends every new field photo to the job's CompanyCam project:
+  CompanyCam's API only takes a photo by web address, so a copy goes to Drive "Keystone CompanyCam relay" with an
+  anyone-with-link address and is deleted once CompanyCam has processed it. Only photos arriving after its first run;
+  each once (`companycam-uploads.json` in stateDir); COMPANYCAM_UPLOAD=off turns it off.
 - `phone/` is the Android app (a WebView shell in Java plus `assets/index.html` and `assets/app.js`; no Gradle, built
   by `phone/build.sh` with Google's build-tools). It works without the laptop: it calls Homebase, Google and Gemini
   itself with keys handed over once by `Connect phone` (`src/workflows/phone.ts`). Same rules as here: writes ask

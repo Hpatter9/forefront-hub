@@ -33,6 +33,22 @@ struct RoomScan: Codable, Identifiable {
     var count: Int? = nil
     var note: String? = nil
   }
+  /// A photo the scanner took while he walked the room (a still from the scanning camera), kept on the phone in
+  /// Documents/scans/<job>/photos/ and sent to Homebase with the room (then on to CompanyCam by Keystone). Where the
+  /// phone stood (x, z in feet, the scan's own frame) and which way it faced (degrees) are kept for pinning photos
+  /// to the floor plan later.
+  struct Photo: Codable, Identifiable {
+    var id = UUID()
+    var file: String
+    var takenAt: Date
+    var x: Double? = nil
+    var z: Double? = nil
+    var heading: Double? = nil
+    /// Taken with the shutter button rather than automatically.
+    var byHand: Bool? = nil
+    /// Already uploaded to Homebase (so a second Send doesn't add it again).
+    var sent: Bool? = nil
+  }
 
   var id = UUID()
   var name: String
@@ -59,6 +75,8 @@ struct RoomScan: Codable, Identifiable {
   var model: String? = nil
   /// Stairs, railings and the like added by hand (see Extra).
   var extras: [Extra]? = nil
+  /// Photos taken during the scan (see Photo).
+  var photos: [Photo]? = nil
 }
 
 extension RoomScan {

@@ -76,6 +76,8 @@ export async function syncAll(hub: Hub, opts: { mine?: boolean; concurrency?: nu
   void import("./teamFix.js").then((m) => m.fixTeams(hub)).catch(() => {});
   // Homebase's proposal amount kept to the newest estimate on Homebase or sent (cards wait in To review; not awaited).
   void import("./proposalRefresh.js").then((m) => m.refreshProposals(hub)).catch(() => {});
+  // Photos from the iPhone (the room scanner's and "Add photos") sent on to the job's CompanyCam project (not awaited).
+  void import("./companycamUpload.js").then((m) => m.sendFieldPhotos(hub)).catch(() => {});
   // Prices: a new Xactimate rate sheet in Downloads is offered (To review); the price history is rebuilt monthly.
   try {
     const up = await import("./priceUpkeep.js");

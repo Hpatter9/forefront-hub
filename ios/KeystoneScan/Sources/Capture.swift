@@ -1,4 +1,5 @@
 import ARKit
+import CoreImage
 import RoomPlan
 import SwiftUI
 import UIKit
@@ -9,6 +10,8 @@ struct CapturedPiece {
   let room: CapturedRoom
   let notes: String
   let suggestedName: String?
+  /// Photos taken while this room was scanned; their files wait in CaptureController.photoFolder until kept.
+  var photos: [RoomScan.Photo] = []
 }
 struct CaptureResult {
   var pieces: [CapturedPiece]
@@ -49,6 +52,26 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   private let tap = UIImpactFeedbackGenerator(style: .light)
   private let success = UINotificationFeedbackGenerator()
 
+  // Photos while scanning: a still from the scanning camera each time the phone has moved about 5 ft or turned about
+  // 40° (held steady, a few seconds apart), and whenever he taps the shutter. They're kept with the room.
+  static var photoFolder: URL { FileManager.default.temporaryDirectory.appendingPathComponent("scan-photos", isDirectory: true) }
+  private var photos: [RoomScan.Photo] = []
+  private var lastShot: (pos: SIMD3<Float>, fwd: SIMD3<Float>, at: Date)?
+  private var prevFwd: SIMD3<Float>?
+  private var photoTimer: Timer?
+  private let photoQueue = DispatchQueue(label: "keystone.scan-photos", qos: .utility)
+  private let imaging = CIContext()
+  private let shutterTap = UIImpactFeedbackGenerator(style: .medium)
+  private static let maxAutoPhotos = 40
+  private lazy var shutterButton: UIButton = {
+    var c = UIButton.Configuration.filled()
+    c.image = UIImage(systemName: "camera.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 24, weight: .semibold))
+    c.baseBackgroundColor = K.ui(0xeaf3ff, 0.92); c.baseForegroundColor = K.ui(0x06203c); c.cornerStyle = .capsule
+    let b = UIButton(configuration: c, primaryAction: UIAction { [weak self] _ in self?.shutter() })
+    b.accessibilityLabel = "Take a photo"
+    return b
+  }()
+
   private lazy var cancelButton: UIButton = button("Cancel", K.ui(0x071428, 0.92), K.ui(0xeaf3ff), border: K.ui(0x1d3a66)) { [weak self] in self?.cancel() }
   private lazy var nextButton: UIButton = button("Next room", K.ui(0x0f2748, 0.95), K.ui(0x7fd0ff), border: K.ui(0x7fd0ff)) { [weak self] in self?.nextRoom() }
   private lazy var doneButton: UIButton = button(mode == .house ? "Finish" : "Done with this room", K.ui(0x7fd0ff), K.ui(0x06203c)) { [weak self] in self?.done() }
@@ -66,6 +89,9 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     view.addSubview(captureView)
     buildDisplay()
     tap.prepare()
+    // Photos from an earlier scan that was thrown away.
+    try? FileManager.default.removeItem(at: Self.photoFolder)
+    try? FileManager.default.createDirectory(at: Self.photoFolder, withIntermediateDirectories: true)
   }
 
   private func buildDisplay() {
@@ -96,6 +122,9 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     toast.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(toast)
 
+    shutterButton.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(shutterButton)
+
     let bar = UIStackView(arrangedSubviews: mode == .house ? [cancelButton, nextButton, doneButton] : [cancelButton, doneButton])
     bar.axis = .horizontal; bar.spacing = 10; bar.distribution = mode == .house ? .fillEqually : .fillProportionally
     bar.translatesAutoresizingMaskIntoConstraints = false
@@ -123,6 +152,11 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
       bar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -14),
       bar.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -16),
       bar.heightAnchor.constraint(equalToConstant: 56),
+
+      shutterButton.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -18),
+      shutterButton.bottomAnchor.constraint(equalTo: bar.topAnchor, constant: -16),
+      shutterButton.widthAnchor.constraint(equalToConstant: 64),
+      shutterButton.heightAnchor.constraint(equalToConstant: 64),
     ])
   }
 
@@ -130,17 +164,21 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     super.viewDidAppear(animated)
     startRoom()
     clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+    photoTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.photoTick() }
   }
 
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
     clock?.invalidate()
+    photoTimer?.invalidate()
     if phase == .scanning { captureView.captureSession.stop() }
   }
 
   private func startRoom() {
     started = Date()
     counts = (0, 0, 0, 0)
+    photos = []
+    lastShot = nil
     countsLabel.attributedText = countsText()
     phase = .scanning
     setButtons(enabled: true)
@@ -160,7 +198,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     case .done: what = "DONE"
     }
     let room = (phase == .building || phase == .done) ? pieces.count : roomNumber
-    titleLabel.text = "\(mode == .house ? "ROOM \(room) · " : "")\(what) · \(s / 60):\(String(format: "%02d", s % 60))"
+    titleLabel.text = "\(mode == .house ? "ROOM \(room) · " : "")\(what) · \(s / 60):\(String(format: "%02d", s % 60))\(photos.isEmpty ? "" : " · \(photos.count) photo\(photos.count == 1 ? "" : "s")")"
   }
 
   private func countsText() -> NSAttributedString {
@@ -186,6 +224,74 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   private func setButtons(enabled: Bool) {
     nextButton.isEnabled = enabled
     doneButton.isEnabled = enabled
+    shutterButton.isHidden = !(enabled && phase == .scanning)
+  }
+
+  // MARK: - Photos
+
+  private static func degrees(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float {
+    let d = simd_dot(simd_normalize(a), simd_normalize(b))
+    return acos(min(1, max(-1, d))) * 180 / .pi
+  }
+
+  /// Every 0.4 s while scanning: take a photo when the phone has moved or turned enough since the last one and
+  /// isn't swinging round (a blurry photo is worse than none).
+  private func photoTick() {
+    guard phase == .scanning, let frame = arSession.currentFrame, case .normal = frame.camera.trackingState else { return }
+    let t = frame.camera.transform
+    let pos = SIMD3(t.columns.3.x, t.columns.3.y, t.columns.3.z)
+    let fwd = -SIMD3(t.columns.2.x, t.columns.2.y, t.columns.2.z)
+    defer { prevFwd = fwd }
+    if let p = prevFwd, Self.degrees(p, fwd) > 10 { return } // turning fast
+    guard Date().timeIntervalSince(started) > 2.5, photos.filter({ $0.byHand != true }).count < Self.maxAutoPhotos else { return }
+    if let last = lastShot {
+      guard Date().timeIntervalSince(last.at) > 2.5 else { return }
+      guard simd_distance(last.pos, pos) > 1.5 || Self.degrees(last.fwd, fwd) > 40 else { return }
+    }
+    take(frame, byHand: false)
+  }
+
+  private func shutter() {
+    guard phase == .scanning, let frame = arSession.currentFrame else { return }
+    shutterTap.impactOccurred()
+    take(frame, byHand: true)
+    let flashView = UIView(frame: view.bounds)
+    flashView.backgroundColor = .white
+    flashView.isUserInteractionEnabled = false
+    view.addSubview(flashView)
+    UIView.animate(withDuration: 0.3, animations: { flashView.alpha = 0 }) { _ in flashView.removeFromSuperview() }
+  }
+
+  private func take(_ frame: ARFrame, byHand: Bool) {
+    let t = frame.camera.transform
+    let pos = SIMD3(t.columns.3.x, t.columns.3.y, t.columns.3.z)
+    let fwd = -SIMD3(t.columns.2.x, t.columns.2.y, t.columns.2.z)
+    let now = Date()
+    lastShot = (pos, fwd, now)
+    let name = "scan-\(Int(now.timeIntervalSince1970))-\(UUID().uuidString.prefix(8)).jpg"
+    photos.append(RoomScan.Photo(
+      file: name, takenAt: now,
+      x: Double(pos.x) * Measure.ft, z: Double(pos.z) * Measure.ft,
+      heading: (Double(atan2(fwd.x, -fwd.z)) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360),
+      byHand: byHand ? true : nil))
+    tick()
+    // The camera's picture comes sideways (the sensor is landscape); turn it the way the phone is held.
+    let orientation: CGImagePropertyOrientation
+    switch view.window?.windowScene?.interfaceOrientation {
+    case .landscapeRight: orientation = .up
+    case .landscapeLeft: orientation = .down
+    case .portraitUpsideDown: orientation = .left
+    default: orientation = .right
+    }
+    let image = CIImage(cvPixelBuffer: frame.capturedImage).oriented(orientation)
+    let url = Self.photoFolder.appendingPathComponent(name)
+    let ctx = imaging
+    photoQueue.async {
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let data = ctx.jpegRepresentation(of: image, colorSpace: space, options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.85])
+      else { return }
+      try? data.write(to: url, options: .atomic)
+    }
   }
 
   // MARK: - Buttons
@@ -235,6 +341,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     if phase == .scanning { captureView.captureSession.stop() }
     phase = .done
     clock?.invalidate()
+    photoTimer?.invalidate()
     onFinish?(nil)
   }
 
@@ -290,7 +397,8 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   func captureView(shouldPresent roomDataForProcessing: CapturedRoomData, error: Error?) -> Bool { true }
 
   func captureView(didPresent processedResult: CapturedRoom, error: Error?) {
-    let piece = CapturedPiece(room: processedResult, notes: "", suggestedName: Measure.roomType(processedResult))
+    photoQueue.sync {} // the room's last photos are written before the room is handed over
+    let piece = CapturedPiece(room: processedResult, notes: "", suggestedName: Measure.roomType(processedResult), photos: photos)
     let measured = Measure.room(processedResult, name: "")
     success.notificationOccurred(.success)
     switch mode {

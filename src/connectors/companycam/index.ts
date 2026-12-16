@@ -34,7 +34,16 @@ export interface PhotoClient {
   listPhotos(projectId: string): Promise<CCPhoto[]>;
   /** Downloads photos into destDir as cc_<capturedAt>_<id>.jpg (skipping ones already there): only for a photo report. */
   download(photos: CCPhoto[], destDir: string, size?: "original" | "web"): Promise<string[]>;
+  /**
+   * Adds a photo to a project. CompanyCam's API takes no file, only a web address it fetches the photo from (`uri`);
+   * `capturedAt` is unix seconds.
+   */
+  addPhoto?(projectId: string, p: NewPhoto): Promise<{ id: string }>;
+  /** Whether CompanyCam has fetched and processed a photo added with addPhoto (then its source can go). */
+  photoReady?(photoId: string): Promise<boolean>;
 }
+
+export interface NewPhoto { uri: string; capturedAt: number; description?: string; tags?: string[] }
 
 /** A street address's house number and the first word of its street name ("1313 N Williams St" -> 1313 williams). */
 export function streetKey(address: string): { num: string; word: string } | null {
@@ -84,6 +93,26 @@ export class RestCompanyCam implements PhotoClient {
     const res = await this.fetchFn(`https://api.companycam.com/v2${p}`, { headers: { Authorization: `Bearer ${this.token}`, Accept: "application/json" } });
     if (!res.ok) throw new Error(`CompanyCam GET ${p}: ${res.status} ${await res.text()}`);
     return (await res.json()) as T;
+  }
+
+  async addPhoto(projectId: string, p: NewPhoto): Promise<{ id: string }> {
+    const photo: Record<string, unknown> = { uri: p.uri, captured_at: Math.round(p.capturedAt) };
+    if (p.description) photo.description = p.description;
+    if (p.tags?.length) photo.tags = p.tags;
+    const res = await this.fetchFn(`https://api.companycam.com/v2/projects/${projectId}/photos`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${this.token}`, Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ photo }),
+    });
+    if (!res.ok) throw new Error(`CompanyCam add photo: ${res.status} ${await res.text()}`);
+    const d = (await res.json()) as any;
+    return { id: String(d.id) };
+  }
+
+  async photoReady(photoId: string): Promise<boolean> {
+    const d = await this.get<any>(`/photos/${photoId}`);
+    if (d.processing_status) return d.processing_status === "processed";
+    return !!d.uris?.some((u: any) => u.type === "original" && u.uri);
   }
 
   async findProjects(query: string): Promise<CCProject[]> {
@@ -148,6 +177,15 @@ function toProject(p: any): CCProject {
 export class MockCompanyCam implements PhotoClient {
   readonly kind = "mock" as const;
   private dir = path.join(HUB_ROOT, "fixtures", "photos");
+  /** What addPhoto was given (tests read it). */
+  added: { projectId: string; photo: NewPhoto }[] = [];
+  ready = true;
+
+  async addPhoto(projectId: string, photo: NewPhoto) {
+    this.added.push({ projectId, photo });
+    return { id: `mock-photo-${this.added.length}` };
+  }
+  async photoReady(_id: string) { return this.ready; }
 
   async findProjects(query: string): Promise<CCProject[]> {
     const all = [

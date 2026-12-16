@@ -68,8 +68,8 @@ struct HomebaseClient {
     return hit
   }
 
-  /// Puts one file in the job's Documents tab (kind "scope": these are the job's measurements).
-  func upload(job: Job, fileName: String, mime: String, data: Data, title: String) async throws {
+  /// Puts one file in the job's Documents tab (kind "scope" for the job's measurements, "photo" for photos).
+  func upload(job: Job, fileName: String, mime: String, data: Data, title: String, kind: String = "scope") async throws {
     var r = request("/projects/\(job.id)/documents", method: "POST")
     let boundary = "keystone-\(UUID().uuidString)"
     r.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
@@ -78,7 +78,7 @@ struct HomebaseClient {
     func field(_ name: String, _ value: String) {
       body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".data(using: .utf8)!)
     }
-    field("kind", "scope")
+    field("kind", kind)
     field("title", title)
     body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\nContent-Type: \(mime)\r\n\r\n".data(using: .utf8)!)
     body.append(data)
