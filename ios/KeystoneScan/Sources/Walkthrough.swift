@@ -109,7 +109,7 @@ enum Walkthrough {
       var y: CGFloat = 190
       for (ri, r) in rooms {
         let n = r.photos?.count ?? 0
-        let rr = text("\(r.element.name)   ·   \(n) photo\(n == 1 ? "" : "s") · \(Int(r.element.floorAreaSF.rounded())) SF", CGPoint(x: 64, y: y), 17, color: link)
+        let rr = text("\(r.name)   ·   \(n) photo\(n == 1 ? "" : "s") · \(Int(r.floorAreaSF.rounded())) SF", CGPoint(x: 64, y: y), 17, color: link)
         ctx.setDestinationWithName("room\(ri)", for: rr)
         y += 30
         if y > 560 { break }
