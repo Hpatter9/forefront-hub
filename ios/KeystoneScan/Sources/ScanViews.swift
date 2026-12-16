@@ -487,6 +487,7 @@ struct RoomDetailView: View {
   @State private var editingHeight = false
   @State private var heightText = ""
   @State private var confirmDelete = false
+  @State private var adding: RoomScan.Extra?
 
   var body: some View {
     KScreen(title: room.name, subtitle: "\(Fmt.sf(room.floorAreaSF)) floor", leading: { dismiss() }) {
@@ -524,7 +525,7 @@ struct RoomDetailView: View {
       KCap("Walls (\(room.walls.count))")
       KCard {
         ForEach(Array(room.walls.enumerated()), id: \.offset) { i, w in
-          KStat("Wall \(i + 1)", "\(Fmt.len(w.lengthFt, units)) × \(Fmt.len(w.heightFt, units)) · \(Fmt.sf(w.lengthFt * w.heightFt))")
+          KStat("Wall \(i + 1)\(w.curved == true ? " · curved" : "")\(w.areaSF != nil ? " · shaped top" : "")", "\(Fmt.len(w.lengthFt, units)) × \(Fmt.len(w.heightFt, units)) · \(Fmt.sf(w.areaSF ?? w.lengthFt * w.heightFt))")
         }
       }
 
@@ -542,10 +543,26 @@ struct RoomDetailView: View {
         KCap("Fixtures the scanner saw (\(room.objects.count))")
         KCard {
           ForEach(Array(room.objects.enumerated()), id: \.offset) { _, o in
-            KStat(o.kind.capitalized, "\(Fmt.len(o.widthFt, units)) × \(Fmt.len(o.depthFt, units)) · \(Fmt.len(o.heightFt, units)) tall")
+            KStat(o.kind.capitalized + (o.steps.map { " · about \($0) steps" } ?? ""), "\(Fmt.len(o.widthFt, units)) × \(Fmt.len(o.depthFt, units)) · \(Fmt.len(o.heightFt, units)) tall")
           }
         }
       }
+
+      KCap("Stairs, railings and other (the scanner can't see these)")
+      if let extras = room.extras, !extras.isEmpty {
+        KCard {
+          ForEach(extras) { x in
+            Button { adding = x } label: {
+              HStack { Text(x.line(units)).font(.system(size: 16)).foregroundStyle(K.ink).multilineTextAlignment(.leading); Spacer(); Image(systemName: "pencil").foregroundStyle(K.accent) }
+            }.buttonStyle(.plain)
+          }
+        }
+      }
+      HStack(spacing: 10) {
+        KButton(title: "Add stairs", icon: "stairs", kind: .line) { adding = RoomScan.Extra(kind: "stairs") }
+        KButton(title: "Add railing", icon: "align.vertical.bottom", kind: .line) { adding = RoomScan.Extra(kind: "railing") }
+      }
+      KButton(title: "Add something else", icon: "plus", kind: .line) { adding = RoomScan.Extra(kind: "other") }
 
       KField(label: "Notes", placeholder: "Damage, materials, what to replace…", text: Binding(get: { room.notes ?? "" }, set: { room.notes = $0.isEmpty ? nil : $0 }), multiline: true)
 
@@ -553,6 +570,14 @@ struct RoomDetailView: View {
     }
     .fullScreenCover(item: $shown) { m in ModelViewer(url: m.url, title: m.title) }
     .fullScreenCover(item: $plan) { p in FloorPlanViewer(image: p.image, title: p.title) }
+    .sheet(item: $adding) { x in
+      ExtraForm(extra: x, isNew: !(room.extras ?? []).contains { $0.id == x.id }) { saved in
+        var list = room.extras ?? []
+        if let saved { if let i = list.firstIndex(where: { $0.id == saved.id }) { list[i] = saved } else { list.append(saved) } }
+        else { list.removeAll { $0.id == x.id } }
+        room.extras = list.isEmpty ? nil : list
+      }
+    }
     .alert("Ceiling height (feet)", isPresented: $editingHeight) {
       TextField("8.0", text: $heightText).keyboardType(.decimalPad)
       Button("Save") { if let v = Double(heightText.replacingOccurrences(of: ",", with: ".")), v > 3, v < 40 { room.setCeiling(v) } }

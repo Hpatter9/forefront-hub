@@ -5,13 +5,33 @@ import simd
 /// One scanned room, as the estimate needs it: feet and square feet, the walls with their lengths, the doors, windows
 /// and openings in them, and the floor outline (for the sketch). Worked out on the phone from Apple's RoomPlan result.
 struct RoomScan: Codable, Identifiable {
-  struct Wall: Codable { var lengthFt: Double; var heightFt: Double; var start: [Double]; var end: [Double] }
+  struct Wall: Codable {
+    var lengthFt: Double; var heightFt: Double; var start: [Double]; var end: [Double]
+    /// A curved wall: its length is along the curve (start/end are its two ends); `radiusFt` is the curve's radius.
+    var curved: Bool? = nil
+    var radiusFt: Double? = nil
+    /// The wall's own area when it isn't a plain rectangle (a sloped or vaulted top), from its corner outline.
+    var areaSF: Double? = nil
+  }
   struct Opening: Codable { var kind: String; var widthFt: Double; var heightFt: Double; var center: [Double]; var along: [Double] }
   struct Thing: Codable {
     var kind: String; var widthFt: Double; var depthFt: Double; var heightFt: Double
     /// Where it sits seen from above (feet) and the way it faces, for the floor plan. Older scans don't have them.
     var center: [Double]? = nil
     var along: [Double]? = nil
+    /// Stairs: about how many steps (the rise over a 7½" step).
+    var steps: Int? = nil
+  }
+  /// What the scanner can't see, added by hand or measured with the camera: stairs, railings (with balusters), and
+  /// anything else worth a length or a count.
+  struct Extra: Codable, Identifiable {
+    var id = UUID()
+    var kind: String
+    var lengthFt: Double? = nil
+    var widthFt: Double? = nil
+    var heightFt: Double? = nil
+    var count: Int? = nil
+    var note: String? = nil
   }
 
   var id = UUID()
@@ -37,6 +57,8 @@ struct RoomScan: Codable, Identifiable {
   var measuredCeilingFt: Double? = nil
   /// The room's 3D model file on the phone (Documents/scans/<job>/<id>.usdz), when it was saved.
   var model: String? = nil
+  /// Stairs, railings and the like added by hand (see Extra).
+  var extras: [Extra]? = nil
 }
 
 extension RoomScan {
@@ -57,7 +79,7 @@ extension RoomScan {
     guard ft > 0 else { return }
     if measuredCeilingFt == nil { measuredCeilingFt = ceilingHeightFt }
     ceilingHeightFt = r1(ft)
-    walls = walls.map { var w = $0; w.heightFt = r1(ft); return w }
+    walls = walls.map { var w = $0; w.heightFt = r1(ft); w.areaSF = nil; return w }
     wallAreaSF = r1(walls.reduce(0) { $0 + $1.lengthFt * ft })
     netWallAreaSF = r1(max(0, wallAreaSF - openingsSF))
   }
@@ -93,12 +115,28 @@ extension JobScan {
       out.append("  Ceiling \(Fmt.sf(r.ceilingAreaSF)) · baseboard \(Fmt.lf(r.baseboardLF)) · perimeter \(Fmt.lf(r.perimeterLF))")
       let ow = (r.doors + r.windows + r.openings).map { "\($0.kind) \(Fmt.len($0.widthFt, units)) × \(Fmt.len($0.heightFt, units))" }
       if !ow.isEmpty { out.append("  " + ow.joined(separator: "; ")) }
-      if !r.objects.isEmpty { out.append("  Fixtures: " + r.objects.map { $0.kind }.joined(separator: ", ")) }
+      if !r.objects.isEmpty { out.append("  Fixtures: " + r.objects.map { $0.steps.map { s in "\($0.kind) (about \(s) steps)" } ?? $0.kind }.joined(separator: ", ")) }
+      let curved = r.walls.filter { $0.curved == true }
+      if !curved.isEmpty { out.append("  Curved wall\(curved.count == 1 ? "" : "s"): " + curved.map { Fmt.len($0.lengthFt, units) }.joined(separator: ", ")) }
+      for x in r.extras ?? [] { out.append("  " + x.line(units)) }
       if let n = r.notes, !n.isEmpty { out.append("  Notes: \(n)") }
     }
     out.append("")
     out.append("Total: \(rooms.count) rooms · floor \(Fmt.sf(floorSF)) · walls \(Fmt.sf(wallsNetSF)) net · ceiling \(Fmt.sf(ceilingSF)) · baseboard \(Fmt.lf(baseboardLF))")
     return out.joined(separator: "\n")
+  }
+}
+
+extension RoomScan.Extra {
+  /// "Railing 14' 6" · 38 balusters · 3' 0" tall"
+  func line(_ units: String) -> String {
+    var bits = [kind.capitalized]
+    if let l = lengthFt { bits.append(Fmt.len(l, units) + (kind == "railing" ? " long" : "")) }
+    if let c = count { bits.append("\(c) \(kind == "stairs" ? "steps" : kind == "railing" ? "balusters" : "")".trimmingCharacters(in: .whitespaces)) }
+    if let w = widthFt { bits.append(Fmt.len(w, units) + " wide") }
+    if let h = heightFt { bits.append(Fmt.len(h, units) + " tall") }
+    if let n = note, !n.isEmpty { bits.append(n) }
+    return bits.joined(separator: " · ")
   }
 }
 
@@ -175,11 +213,33 @@ enum Measure {
     return s.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression).lowercased()
   }
 
+  /// A wall's length in metres: along the curve for a curved wall (RoomPlan's width is then the straight line
+  /// between its ends), else its width.
+  private static func length(_ w: CapturedRoom.Surface) -> Double {
+    if let c = w.curve {
+      let a = abs(c.endAngle.converted(to: .radians).value - c.startAngle.converted(to: .radians).value)
+      let arc = Double(c.radius) * a
+      if a > 0.01, arc > Double(w.dimensions.x) { return arc }
+    }
+    return Double(w.dimensions.x)
+  }
+
+  /// A wall's area in square metres: from its corner outline when it isn't a plain rectangle (a sloped or vaulted
+  /// top), else length × height.
+  private static func area(_ w: CapturedRoom.Surface) -> (m2: Double, shaped: Bool) {
+    let rect = length(w) * Double(w.dimensions.y)
+    if w.curve == nil, w.polygonCorners.count >= 3 {
+      let a = shoelace(w.polygonCorners.map { SIMD2(Double($0.x), Double($0.y)) })
+      if a > 0.1, abs(a - rect) > 0.05 * rect { return (a, true) }
+    }
+    return (rect, false)
+  }
+
   static func room(_ room: CapturedRoom, name roomName: String) -> RoomScan {
     let outlineM = outline(room)
     let heights = room.walls.map { Double($0.dimensions.y) }
     let ceiling = heights.max() ?? 0
-    let wallArea = room.walls.reduce(0.0) { $0 + Double($1.dimensions.x * $1.dimensions.y) }
+    let wallArea = room.walls.reduce(0.0) { $0 + area($1).m2 }
     func openings(_ list: [CapturedRoom.Surface], _ kind: String) -> [RoomScan.Opening] {
       list.map { s in
         let (c, d) = plan(s.transform)
@@ -188,7 +248,7 @@ enum Measure {
     }
     let holes = (room.doors + room.windows + room.openings).reduce(0.0) { $0 + Double($1.dimensions.x * $1.dimensions.y) }
     let floorM2 = shoelace(outlineM)
-    let perimM = room.walls.isEmpty ? perimeter(outlineM) : room.walls.reduce(0.0) { $0 + Double($1.dimensions.x) }
+    let perimM = room.walls.isEmpty ? perimeter(outlineM) : room.walls.reduce(0.0) { $0 + length($1) }
     return RoomScan(
       name: roomName,
       scannedAt: Date(),
@@ -201,14 +261,19 @@ enum Measure {
       walls: room.walls.map { w in
         let (c, d) = plan(w.transform), half = Double(w.dimensions.x) / 2
         let a = c - d * half, b = c + d * half
-        return .init(lengthFt: r1(Double(w.dimensions.x) * ft), heightFt: r1(Double(w.dimensions.y) * ft), start: [r2(a.x * ft), r2(a.y * ft)], end: [r2(b.x * ft), r2(b.y * ft)])
+        let shape = area(w)
+        return .init(lengthFt: r1(length(w) * ft), heightFt: r1(Double(w.dimensions.y) * ft), start: [r2(a.x * ft), r2(a.y * ft)], end: [r2(b.x * ft), r2(b.y * ft)],
+                     curved: w.curve != nil ? true : nil, radiusFt: w.curve.map { r1(Double($0.radius) * ft) }, areaSF: shape.shaped ? r1(shape.m2 * sf) : nil)
       },
       doors: openings(room.doors, "door"),
       windows: openings(room.windows, "window"),
       openings: openings(room.openings, "opening"),
       objects: room.objects.map { o in
         let (c, d) = plan(o.transform)
-        return .init(kind: name(o.category), widthFt: r1(Double(o.dimensions.x) * ft), depthFt: r1(Double(o.dimensions.z) * ft), heightFt: r1(Double(o.dimensions.y) * ft), center: [r2(c.x * ft), r2(c.y * ft)], along: [r2(d.x), r2(d.y)])
+        // Stairs: RoomPlan gives the flight's box; its height is the total rise, so the steps are about rise / 7½".
+        let riseIn = Double(o.dimensions.y) * ft * 12
+        let steps = o.category == .stairs && riseIn > 6 ? max(1, Int((riseIn / 7.5).rounded())) : nil
+        return .init(kind: name(o.category), widthFt: r1(Double(o.dimensions.x) * ft), depthFt: r1(Double(o.dimensions.z) * ft), heightFt: r1(Double(o.dimensions.y) * ft), center: [r2(c.x * ft), r2(c.y * ft)], along: [r2(d.x), r2(d.y)], steps: steps)
       },
       outline: outlineM.map { [r2($0.x * ft), r2($0.y * ft)] }
     )
