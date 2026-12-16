@@ -115,7 +115,7 @@ extension JobScan {
       out.append("  Ceiling \(Fmt.sf(r.ceilingAreaSF)) · baseboard \(Fmt.lf(r.baseboardLF)) · perimeter \(Fmt.lf(r.perimeterLF))")
       let ow = (r.doors + r.windows + r.openings).map { "\($0.kind) \(Fmt.len($0.widthFt, units)) × \(Fmt.len($0.heightFt, units))" }
       if !ow.isEmpty { out.append("  " + ow.joined(separator: "; ")) }
-      if !r.objects.isEmpty { out.append("  Fixtures: " + r.objects.map { $0.steps.map { s in "\($0.kind) (about \(s) steps)" } ?? $0.kind }.joined(separator: ", ")) }
+      if !r.objects.isEmpty { out.append("  Fixtures: " + r.objects.map { o in o.steps.map { "\(o.kind) (about \($0) steps)" } ?? o.kind }.joined(separator: ", ")) }
       let curved = r.walls.filter { $0.curved == true }
       if !curved.isEmpty { out.append("  Curved wall\(curved.count == 1 ? "" : "s"): " + curved.map { Fmt.len($0.lengthFt, units) }.joined(separator: ", ")) }
       for x in r.extras ?? [] { out.append("  " + x.line(units)) }
