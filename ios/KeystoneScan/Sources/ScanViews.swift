@@ -175,6 +175,7 @@ struct JobScanView: View {
   @State private var picking = false
   @State private var picked: Job?
   @State private var openRoom: UUID?
+  @State private var walk: ShownWalk?
 
   private var isDraft: Bool { job.jobNumber < 0 }
 
@@ -203,6 +204,11 @@ struct JobScanView: View {
           KButton(title: "3D view", icon: "cube", kind: .line) { show3D() }
           KButton(title: "Floor plan", icon: "square.grid.3x3", kind: .line) { plan = ShownPlan(image: FloorPlan.image(scan), title: "Floor plan") }
         }
+        if Walkthrough.has(scan) {
+          KButton(title: "Photo walkthrough", icon: "map", kind: .line) {
+            walk = ShownWalk(data: Walkthrough.pdf(scan) { store.photoURL(job.jobNumber, $0) }, title: "Walkthrough \(title)")
+          }
+        }
 
         KCap("Rooms (\(scan.rooms.count))")
         ForEach(scan.rooms) { r in
@@ -229,7 +235,7 @@ struct JobScanView: View {
         } else {
           KButton(title: sending ? "Sending…" : "Send to Homebase", icon: "paperplane.fill", kind: .primary, busy: sending) { Task { await send() } }
             .disabled(sending)
-          Text("Sends the measurements, the floor plan and the 3D models to this job's Documents in Homebase. Keystone on the laptop puts them in the job.")
+          Text("Sends the measurements, the floor plan, the 3D models, the photos and the photo walkthrough to this job's Documents in Homebase. Keystone on the laptop puts them in the job and the photos in CompanyCam.")
             .font(.system(size: 15)).foregroundStyle(K.muted)
         }
       }
@@ -265,6 +271,7 @@ struct JobScanView: View {
     .onAppear { if scan == nil { scan = store.scan(for: job) } }
     .fullScreenCover(item: $model) { m in ModelViewer(url: m.url, title: m.title) }
     .fullScreenCover(item: $plan) { p in FloorPlanViewer(image: p.image, title: p.title) }
+    .fullScreenCover(item: $walk) { w in WalkthroughViewer(data: w.data, title: w.title) }
     .sheet(isPresented: $picking) {
       JobPicker { j in picking = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { picked = j } }
     }
@@ -459,8 +466,14 @@ struct JobScanView: View {
         }
       }
       if photos > 0 { store.save(marked); self.scan = marked }
+      // The photo walkthrough (every room's sketch with its photos pinned where they were taken), for the office.
+      var walked = false
+      if Walkthrough.has(scan) {
+        let pdf = Walkthrough.pdf(scan) { store.photoURL(job.jobNumber, $0) }
+        walked = (try? await hb.upload(job: target, fileName: "photo-walkthrough-\(job.jobNumber)-\(stamp).pdf", mime: "application/pdf", data: pdf, title: "Photo walkthrough (Keystone)")) != nil
+      }
       sent = true
-      status = "✓ Sent \(scan.rooms.count) room\(scan.rooms.count == 1 ? "" : "s")\(models > 0 ? ", \(models) 3D model\(models == 1 ? "" : "s")" : "")\(photos > 0 ? " and \(photos) photo\(photos == 1 ? "" : "s") (they go on to CompanyCam from Keystone)" : "") to \(job.name) in Homebase.\(photoFails > 0 ? " \(photoFails) photo\(photoFails == 1 ? "" : "s") didn't go; Send again to retry them." : "")"
+      status = "✓ Sent \(scan.rooms.count) room\(scan.rooms.count == 1 ? "" : "s")\(models > 0 ? ", \(models) 3D model\(models == 1 ? "" : "s")" : "")\(photos > 0 ? " and \(photos) photo\(photos == 1 ? "" : "s") (they go on to CompanyCam from Keystone)" : "")\(walked ? ", with the photo walkthrough," : "") to \(job.name) in Homebase.\(photoFails > 0 ? " \(photoFails) photo\(photoFails == 1 ? "" : "s") didn't go; Send again to retry them." : "")"
     } catch {
       status = "Not sent: \(error.localizedDescription) The scans are kept on the phone; try again when you have signal."
     }
@@ -469,6 +482,7 @@ struct JobScanView: View {
 
 struct ShownModel: Identifiable { let id = UUID(); let url: URL; let title: String }
 struct ShownPlan: Identifiable { let id = UUID(); let image: UIImage; let title: String }
+struct ShownWalk: Identifiable { let id = UUID(); let data: Data; let title: String }
 
 /// Choose the job a no-job scan belongs to: open jobs from Homebase, or search all of them.
 struct JobPicker: View {
@@ -531,7 +545,7 @@ struct RoomDetailView: View {
       HStack(spacing: 10) {
         if let model { KButton(title: "3D view", icon: "cube", kind: .line) { shown = ShownModel(url: model, title: room.name) } }
         KButton(title: "Floor plan", icon: "square.grid.3x3", kind: .line) {
-          plan = ShownPlan(image: FloorPlan.image(JobScan(jobNumber: 0, jobName: room.name, address: "", rooms: [room])), title: room.name)
+          plan = ShownPlan(image: (room.photos ?? []).isEmpty ? FloorPlan.image(JobScan(jobNumber: 0, jobName: room.name, address: "", rooms: [room])) : Walkthrough.plan(room).image, title: room.name)
         }
       }
 

@@ -1,0 +1,221 @@
+import PDFKit
+import SwiftUI
+import UIKit
+
+/// The photo walkthrough: for someone who hasn't been to the job. Each room's sketch with the photos taken during the
+/// scan as numbered pins where Hunter stood, a cone showing which way the camera faced, and a dotted line for the
+/// path he walked. In the PDF every pin is a link to its photo, and each photo page shows a small sketch with that
+/// spot marked, plus Back / Next / Room links, so anyone can click through the house. Sent to Homebase with the scan.
+enum Walkthrough {
+  /// A room's sketch with its photo pins, and where each pin sits on the image (nil when the photo has no spot).
+  static func plan(_ room: RoomScan) -> (image: UIImage, pins: [CGPoint?]) {
+    let size = CGSize(width: 1000, height: 1000)
+    var pins: [CGPoint?] = []
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+      let g = ctx.cgContext
+      UIColor.white.setFill(); g.fill(CGRect(origin: .zero, size: size))
+      let box = CGRect(origin: .zero, size: size).insetBy(dx: 30, dy: 30)
+      guard let at = FloorPlan.draw(room, in: box, g) else { return }
+      let photos = room.photos ?? []
+      pins = photos.map { p in
+        guard let x = p.x, let z = p.z else { return nil }
+        let q = at(x, z)
+        return CGPoint(x: min(box.maxX - 20, max(box.minX + 20, q.x)), y: min(box.maxY - 20, max(box.minY + 20, q.y)))
+      }
+      // The path walked, in the order the photos were taken.
+      let placed = pins.compactMap { $0 }
+      if placed.count > 1 {
+        g.setStrokeColor(UIColor(red: 0.85, green: 0.35, blue: 0.1, alpha: 0.45).cgColor)
+        g.setLineWidth(3); g.setLineDash(phase: 0, lengths: [8, 8])
+        g.move(to: placed[0]); for q in placed.dropFirst() { g.addLine(to: q) }
+        g.strokePath(); g.setLineDash(phase: 0, lengths: [])
+      }
+      for (i, q) in pins.enumerated() {
+        guard let q else { continue }
+        // Which way the camera faced: heading 0 is "up the page" (the scan's -z), turning clockwise.
+        if let h = photos[i].heading {
+          let a = CGFloat(h) * .pi / 180
+          let dir = CGPoint(x: sin(a), y: -cos(a))
+          let spread: CGFloat = 0.45, len: CGFloat = 60
+          func rot(_ v: CGPoint, _ t: CGFloat) -> CGPoint { CGPoint(x: v.x * cos(t) - v.y * sin(t), y: v.x * sin(t) + v.y * cos(t)) }
+          let l = rot(dir, -spread), r = rot(dir, spread)
+          g.move(to: q)
+          g.addLine(to: CGPoint(x: q.x + l.x * len, y: q.y + l.y * len))
+          g.addLine(to: CGPoint(x: q.x + r.x * len, y: q.y + r.y * len))
+          g.closePath()
+          g.setFillColor(UIColor(red: 1, green: 0.55, blue: 0.2, alpha: 0.35).cgColor); g.fillPath()
+        }
+        pin(g, at: q, number: i + 1, radius: 17, color: UIColor(red: 0.05, green: 0.25, blue: 0.55, alpha: 1))
+      }
+    }
+    return (image, pins)
+  }
+
+  static func pin(_ g: CGContext, at q: CGPoint, number: Int, radius: CGFloat, color: UIColor) {
+    let r = CGRect(x: q.x - radius, y: q.y - radius, width: radius * 2, height: radius * 2)
+    g.setFillColor(color.cgColor); g.fillEllipse(in: r)
+    g.setStrokeColor(UIColor.white.cgColor); g.setLineWidth(2.5); g.strokeEllipse(in: r)
+    let t = "\(number)" as NSString
+    let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: radius * (number > 9 ? 0.9 : 1.1)), .foregroundColor: UIColor.white]
+    let s = t.size(withAttributes: attrs)
+    t.draw(at: CGPoint(x: q.x - s.width / 2, y: q.y - s.height / 2), withAttributes: attrs)
+  }
+
+  /// A photo, shrunk for the PDF (it stays sharp enough on a screen and keeps the file a sensible size).
+  private static func shrunk(_ url: URL?) -> UIImage? {
+    guard let url, let img = UIImage(contentsOfFile: url.path) else { return nil }
+    let maxSide: CGFloat = 1400
+    let k = min(1, maxSide / max(img.size.width, img.size.height))
+    let size = CGSize(width: (img.size.width * k).rounded(), height: (img.size.height * k).rounded())
+    let format = UIGraphicsImageRendererFormat(); format.scale = 1
+    let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+    return small.jpegData(compressionQuality: 0.7).flatMap(UIImage.init(data:))
+  }
+
+  private static func fit(_ size: CGSize, in r: CGRect) -> CGRect {
+    let k = min(r.width / max(1, size.width), r.height / max(1, size.height))
+    let w = size.width * k, h = size.height * k
+    return CGRect(x: r.midX - w / 2, y: r.midY - h / 2, width: w, height: h)
+  }
+
+  /// Whether there's anything to walk through.
+  static func has(_ scan: JobScan) -> Bool { scan.rooms.contains { !($0.photos ?? []).isEmpty } }
+
+  /// The whole walkthrough as a PDF (landscape letter pages).
+  static func pdf(_ scan: JobScan, photoURL: (RoomScan.Photo) -> URL?) -> Data {
+    let page = CGRect(x: 0, y: 0, width: 792, height: 612)
+    let ink = UIColor(white: 0.1, alpha: 1), muted = UIColor(white: 0.4, alpha: 1)
+    let link = UIColor(red: 0.05, green: 0.35, blue: 0.75, alpha: 1)
+    let red = UIColor(red: 0.85, green: 0.2, blue: 0.1, alpha: 1)
+    func text(_ s: String, _ at: CGPoint, _ size: CGFloat, bold: Bool = false, color: UIColor = ink, width: CGFloat = 700) -> CGRect {
+      let attrs: [NSAttributedString.Key: Any] = [.font: bold ? UIFont.boldSystemFont(ofSize: size) : UIFont.systemFont(ofSize: size), .foregroundColor: color]
+      let r = (s as NSString).boundingRect(with: CGSize(width: width, height: 400), options: .usesLineFragmentOrigin, attributes: attrs, context: nil)
+      (s as NSString).draw(with: CGRect(origin: at, size: CGSize(width: width, height: r.height + 2)), options: .usesLineFragmentOrigin, attributes: attrs, context: nil)
+      return CGRect(origin: at, size: r.size)
+    }
+    let title = scan.jobNumber > 0 ? "#\(scan.jobNumber) \(scan.jobName)" : scan.jobName
+    let rooms = scan.rooms.enumerated().filter { !($0.element.photos ?? []).isEmpty }
+    let time = DateFormatter(); time.dateStyle = .medium; time.timeStyle = .short
+
+    return UIGraphicsPDFRenderer(bounds: page).pdfData { ctx in
+      // Cover: the job, and each room (a link to its sketch).
+      ctx.beginPage()
+      ctx.addDestination(withName: "cover", at: CGPoint(x: 0, y: 0))
+      _ = text("Photo walkthrough", CGPoint(x: 48, y: 44), 30, bold: true)
+      _ = text([title, scan.address].filter { !$0.isEmpty }.joined(separator: " · "), CGPoint(x: 48, y: 86), 16, color: muted)
+      _ = text("Each room's sketch shows where every photo was taken (the numbered dots) and which way the camera faced (the orange cone); the dotted line is the path walked. Tap a dot to see its photo. Each photo page has Back, Next and the room's sketch.", CGPoint(x: 48, y: 120), 13, color: muted)
+      var y: CGFloat = 190
+      for (ri, r) in rooms {
+        let n = r.photos?.count ?? 0
+        let rr = text("\(r.element.name)   ·   \(n) photo\(n == 1 ? "" : "s") · \(Int(r.element.floorAreaSF.rounded())) SF", CGPoint(x: 64, y: y), 17, color: link)
+        ctx.setDestinationWithName("room\(ri)", for: rr)
+        y += 30
+        if y > 560 { break }
+      }
+
+      for (idx, item) in rooms.enumerated() {
+        let (ri, room) = item
+        let photos = room.photos ?? []
+        let (planImage, pins) = plan(room)
+        // The room's sketch with the pins.
+        ctx.beginPage()
+        ctx.addDestination(withName: "room\(ri)", at: CGPoint(x: 0, y: 0))
+        _ = text(room.name, CGPoint(x: 36, y: 24), 22, bold: true)
+        _ = text("\(photos.count) photo\(photos.count == 1 ? "" : "s") · tap a dot to see it", CGPoint(x: 36, y: 54), 12, color: muted, width: 300)
+        let back = text("‹ All rooms", CGPoint(x: 640, y: 30), 13, color: link, width: 130)
+        ctx.setDestinationWithName("cover", for: back)
+        let area = fit(planImage.size, in: CGRect(x: 36, y: 78, width: 720, height: 520))
+        planImage.draw(in: area)
+        let k = area.width / planImage.size.width
+        for (i, q) in pins.enumerated() {
+          guard let q else { continue }
+          ctx.setDestinationWithName("p\(ri)-\(i)", for: CGRect(x: area.minX + q.x * k - 14, y: area.minY + q.y * k - 14, width: 28, height: 28))
+        }
+
+        // A page for each photo.
+        for (i, p) in photos.enumerated() {
+          autoreleasepool {
+            ctx.beginPage()
+            ctx.addDestination(withName: "p\(ri)-\(i)", at: CGPoint(x: 0, y: 0))
+            let photoBox = CGRect(x: 24, y: 24, width: 540, height: 564)
+            if let img = shrunk(photoURL(p)) {
+              img.draw(in: fit(img.size, in: photoBox))
+            } else {
+              _ = text("(This photo isn't on the phone any more.)", CGPoint(x: 40, y: 280), 14, color: muted, width: 500)
+            }
+            let x: CGFloat = 584
+            _ = text(room.name, CGPoint(x: x, y: 28), 20, bold: true, width: 190)
+            _ = text("Photo \(i + 1) of \(photos.count)", CGPoint(x: x, y: 58), 13, color: muted, width: 190)
+            _ = text(time.string(from: p.takenAt) + (p.byHand == true ? " · close-up" : ""), CGPoint(x: x, y: 78), 11, color: muted, width: 190)
+            // The small sketch with this spot marked.
+            let mini = CGRect(x: x, y: 104, width: 184, height: 184)
+            planImage.draw(in: mini)
+            if let q = pins[i] {
+              let mk = mini.width / planImage.size.width
+              pin(ctx.cgContext, at: CGPoint(x: mini.minX + q.x * mk, y: mini.minY + q.y * mk), number: i + 1, radius: 9, color: red)
+            }
+            let roomLink = text("Room sketch", CGPoint(x: x, y: 300), 14, color: link, width: 190)
+            ctx.setDestinationWithName("room\(ri)", for: roomLink)
+            if i > 0 {
+              let b = text("‹ Back", CGPoint(x: x, y: 560), 16, bold: true, color: link, width: 80)
+              ctx.setDestinationWithName("p\(ri)-\(i - 1)", for: b)
+            }
+            let nextName: String? = i + 1 < photos.count ? "p\(ri)-\(i + 1)" : (idx + 1 < rooms.count ? "room\(rooms[idx + 1].offset)" : nil)
+            if let nextName {
+              let nlabel = i + 1 < photos.count ? "Next ›" : "Next room ›"
+              let nx = text(nlabel, CGPoint(x: x + 86, y: 560), 16, bold: true, color: link, width: 110)
+              ctx.setDestinationWithName(nextName, for: nx)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// The walkthrough PDF on the phone: links work (tap a dot, Back, Next), pinch to zoom, share.
+struct WalkthroughViewer: View {
+  let data: Data
+  let title: String
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    VStack(spacing: 12) {
+      HStack(spacing: 12) {
+        Text(title).font(.system(size: 22, weight: .semibold)).foregroundStyle(K.ink).lineLimit(1).minimumScaleFactor(0.7)
+        Spacer()
+        ShareLink(item: WalkthroughFile(data: data, name: title), preview: SharePreview(title)) { KRoundLabel(icon: "square.and.arrow.up") }
+        KRound(icon: "xmark") { dismiss() }
+      }
+      PDFBox(data: data)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+      Text("Tap a numbered dot to see that photo. Each photo page has Back, Next and the room's sketch.").font(.system(size: 15)).foregroundStyle(K.muted)
+    }
+    .padding(.horizontal, 18).padding(.vertical, 12)
+    .background(K.bg.ignoresSafeArea())
+    .preferredColorScheme(.dark)
+  }
+}
+
+struct WalkthroughFile: Transferable {
+  let data: Data
+  let name: String
+  static var transferRepresentation: some TransferRepresentation {
+    DataRepresentation(exportedContentType: .pdf) { $0.data }.suggestedFileName { "\($0.name).pdf" }
+  }
+}
+
+struct PDFBox: UIViewRepresentable {
+  let data: Data
+  func makeUIView(context: Context) -> PDFView {
+    let v = PDFView()
+    v.autoScales = true
+    v.displayMode = .singlePageContinuous
+    v.backgroundColor = .black
+    v.document = PDFDocument(data: data)
+    return v
+  }
+  func updateUIView(_ v: PDFView, context: Context) {}
+}

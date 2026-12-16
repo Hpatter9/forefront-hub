@@ -30,9 +30,11 @@ enum FloorPlan {
   private static let gridColor = UIColor(red: 0.85, green: 0.81, blue: 0.74, alpha: 1)
   private static let dimColor = UIColor(red: 0.05, green: 0.25, blue: 0.55, alpha: 1)
 
-  private static func draw(_ room: RoomScan, in box: CGRect, _ g: CGContext) {
+  /// Draws one room in `box` and hands back where a point in the room (feet, seen from above) lands on the drawing.
+  @discardableResult
+  static func draw(_ room: RoomScan, in box: CGRect, _ g: CGContext) -> ((Double, Double) -> CGPoint)? {
     let pts = room.walls.flatMap { [$0.start, $0.end] } + room.outline
-    guard let minX = pts.map({ $0[0] }).min(), let maxX = pts.map({ $0[0] }).max(), let minY = pts.map({ $0[1] }).min(), let maxY = pts.map({ $0[1] }).max() else { return }
+    guard let minX = pts.map({ $0[0] }).min(), let maxX = pts.map({ $0[0] }).max(), let minY = pts.map({ $0[1] }).min(), let maxY = pts.map({ $0[1] }).max() else { return nil }
     // Leave room at the top for the name and sizes, and around the outside for the wall lengths.
     let area = CGRect(x: box.minX + 50, y: box.minY + 150, width: box.width - 100, height: box.height - 200)
     let k = min(area.width / CGFloat(max(1, maxX - minX)), area.height / CGFloat(max(1, maxY - minY)))
@@ -137,6 +139,7 @@ enum FloorPlan {
       (t as NSString).draw(at: CGPoint(x: box.midX - s.width / 2, y: ty), withAttributes: attrs)
       ty += s.height + 4
     }
+    return { x, y in CGPoint(x: ox + CGFloat(x) * k, y: oy + CGFloat(y) * k) }
   }
 
   private static func floor_(_ v: Double) -> Double { v.rounded(.down) }

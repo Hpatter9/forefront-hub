@@ -58,6 +58,12 @@
   CompanyCam's API only takes a photo by web address, so a copy goes to Drive "Keystone CompanyCam relay" with an
   anyone-with-link address and is deleted once CompanyCam has processed it. Only photos arriving after its first run;
   each once (`companycam-uploads.json` in stateDir); COMPANYCAM_UPLOAD=off turns it off.
+  Photo walkthrough (`Walkthrough.swift`, instead of 360 photos, which Hunter turned down as extra steps): each
+  photo keeps where the phone stood and which way it faced (scan's own frame, same as the room's outline), so each
+  room's sketch shows numbered pins, a cone for the camera's direction and the path walked. `Walkthrough.pdf` makes a
+  linked PDF (cover -> room sketch -> tap a pin -> photo page with a small sketch marking the spot, Back/Next/Room);
+  "Photo walkthrough" on the job's scan screen shows it (PDFKit), and Send uploads it as
+  `photo-walkthrough-<job>-<stamp>.pdf` (the file sync files it in <job>/sketch).
 - `phone/` is the Android app (a WebView shell in Java plus `assets/index.html` and `assets/app.js`; no Gradle, built
   by `phone/build.sh` with Google's build-tools). It works without the laptop: it calls Homebase, Google and Gemini
   itself with keys handed over once by `Connect phone` (`src/workflows/phone.ts`). Same rules as here: writes ask
