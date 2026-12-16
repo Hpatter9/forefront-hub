@@ -62,8 +62,16 @@
   photo keeps where the phone stood and which way it faced (scan's own frame, same as the room's outline), so each
   room's sketch shows numbered pins, a cone for the camera's direction and the path walked. `Walkthrough.pdf` makes a
   linked PDF (cover -> room sketch -> tap a pin -> photo page with a small sketch marking the spot, Back/Next/Room);
-  "Photo walkthrough" on the job's scan screen shows it (PDFKit), and Send uploads it as
-  `photo-walkthrough-<job>-<stamp>.pdf` (the file sync files it in <job>/sketch).
+  That PDF is now the scope walk document (Hunter: "a document that sits in Homebase and can be pulled by mit if
+  they need measurements or a sketch"): every room, with or without photos. Cover = whole-job totals and a table of
+  rooms; each room page = its sketch with the sizes beside it (floor, walls, ceiling, perimeter, baseboard, each
+  wall, doors/windows, fixtures, extras, notes). "Scope walk document" on the job's scan screen shows it (PDFKit);
+  Send uploads it as `scope-walk-<job>-<stamp>.pdf` (the file sync files it in <job>/sketch).
+  Straight to Drive (`Drive.swift`, `toDrive` in ScanViews): Send also puts the json, png and scope walk PDF in the
+  job's Drive folder <job>/sketch and every scan photo in <job>/photos/field, with the phone's Google sign-in from
+  Connect phone, so Claude can estimate from the field with the PC off. The folder is the job card's `folder` in
+  keystone-jobs.json, else one starting with the number, else a new "<number> <name>". Adds only; a name already
+  there is skipped (the PC's file sync skips existing names too, so no doubles). 3D models go to Homebase only.
 - `phone/` is the Android app (a WebView shell in Java plus `assets/index.html` and `assets/app.js`; no Gradle, built
   by `phone/build.sh` with Google's build-tools). It works without the laptop: it calls Homebase, Google and Gemini
   itself with keys handed over once by `Connect phone` (`src/workflows/phone.ts`). Same rules as here: writes ask

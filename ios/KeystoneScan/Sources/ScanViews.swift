@@ -204,10 +204,8 @@ struct JobScanView: View {
           KButton(title: "3D view", icon: "cube", kind: .line) { show3D() }
           KButton(title: "Floor plan", icon: "square.grid.3x3", kind: .line) { plan = ShownPlan(image: FloorPlan.image(scan), title: "Floor plan") }
         }
-        if Walkthrough.has(scan) {
-          KButton(title: "Photo walkthrough", icon: "map", kind: .line) {
-            walk = ShownWalk(data: Walkthrough.pdf(scan) { store.photoURL(job.jobNumber, $0) }, title: "Walkthrough \(title)")
-          }
+        KButton(title: "Scope walk document", icon: "doc.richtext", kind: .line) {
+          walk = ShownWalk(data: Walkthrough.pdf(scan) { store.photoURL(job.jobNumber, $0) }, title: "Scope walk \(title)")
         }
 
         KCap("Rooms (\(scan.rooms.count))")
@@ -435,12 +433,18 @@ struct JobScanView: View {
     defer { sending = false }
     let stamp = { let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmm"; return f.string(from: Date()) }()
     let base = "room-scan-\(job.jobNumber)-\(stamp)"
+    // The same files also go straight into the job's Google Drive folder (sketch, photos/field), so they're there
+    // for an estimate at once, without Keystone on the PC.
+    var forDrive: [(folder: String, name: String, mime: String, data: Data)] = []
     do {
       let target = try await hb.resolve(job)
       let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]; e.dateEncodingStrategy = .iso8601
-      try await hb.upload(job: target, fileName: "\(base).json", mime: "application/json", data: try e.encode(scan), title: "Room measurements (Keystone)")
+      let json = try e.encode(scan)
+      try await hb.upload(job: target, fileName: "\(base).json", mime: "application/json", data: json, title: "Room measurements (Keystone)")
+      forDrive.append(("sketch", "\(base).json", "application/json", json))
       guard let png = FloorPlan.image(scan).pngData() else { throw NSError(domain: "Scan", code: 1, userInfo: [NSLocalizedDescriptionKey: "Couldn't draw the floor plan."]) }
       try await hb.upload(job: target, fileName: "\(base).png", mime: "image/png", data: png, title: "Floor plan (Keystone)")
+      forDrive.append(("sketch", "\(base).png", "image/png", png))
       // The 3D models are extra: one that Homebase won't take doesn't stop the rest.
       var models = 0
       for r in scan.rooms {
@@ -456,9 +460,11 @@ struct JobScanView: View {
       var marked = scan
       for (ri, r) in scan.rooms.enumerated() {
         let safe = r.name.replacingOccurrences(of: "[^A-Za-z0-9]+", with: "-", options: .regularExpression)
-        for (pi, p) in (r.photos ?? []).enumerated() where p.sent != true {
+        for (pi, p) in (r.photos ?? []).enumerated() {
           guard let u = store.photoURL(job.jobNumber, p), let d = try? Data(contentsOf: u) else { continue }
           let name = "field-photo-scan-\(job.jobNumber)-\(Int(p.takenAt.timeIntervalSince1970))-\(safe)-\(pi + 1).jpg"
+          forDrive.append(("photos/field", name, "image/jpeg", d))
+          if p.sent == true { continue }
           if (try? await hb.upload(job: target, fileName: name, mime: "image/jpeg", data: d, title: "\(r.name) photo (Keystone scan)", kind: "photo")) != nil {
             photos += 1
             marked.rooms[ri].photos?[pi].sent = true
@@ -467,15 +473,37 @@ struct JobScanView: View {
       }
       if photos > 0 { store.save(marked); self.scan = marked }
       // The photo walkthrough (every room's sketch with its photos pinned where they were taken), for the office.
-      var walked = false
-      if Walkthrough.has(scan) {
-        let pdf = Walkthrough.pdf(scan) { store.photoURL(job.jobNumber, $0) }
-        walked = (try? await hb.upload(job: target, fileName: "photo-walkthrough-\(job.jobNumber)-\(stamp).pdf", mime: "application/pdf", data: pdf, title: "Photo walkthrough (Keystone)")) != nil
-      }
+      // The scope walk document: every room's sketch and measurements, with its photos pinned where they were
+      // taken. It sits in Homebase Documents for the office and mitigation.
+      let pdf = Walkthrough.pdf(scan) { store.photoURL(job.jobNumber, $0) }
+      let walkName = "scope-walk-\(job.jobNumber)-\(stamp).pdf"
+      let walked = (try? await hb.upload(job: target, fileName: walkName, mime: "application/pdf", data: pdf, title: "Scope walk: sketch, measurements and photos (Keystone)")) != nil
+      forDrive.append(("sketch", walkName, "application/pdf", pdf))
+      let drive = await toDrive(forDrive)
       sent = true
-      status = "✓ Sent \(scan.rooms.count) room\(scan.rooms.count == 1 ? "" : "s")\(models > 0 ? ", \(models) 3D model\(models == 1 ? "" : "s")" : "")\(photos > 0 ? " and \(photos) photo\(photos == 1 ? "" : "s") (they go on to CompanyCam from Keystone)" : "")\(walked ? ", with the photo walkthrough," : "") to \(job.name) in Homebase.\(photoFails > 0 ? " \(photoFails) photo\(photoFails == 1 ? "" : "s") didn't go; Send again to retry them." : "")"
+      status = "✓ Sent \(scan.rooms.count) room\(scan.rooms.count == 1 ? "" : "s")\(models > 0 ? ", \(models) 3D model\(models == 1 ? "" : "s")" : "")\(photos > 0 ? " and \(photos) photo\(photos == 1 ? "" : "s") (they go on to CompanyCam from Keystone)" : "")\(walked ? ", with the scope walk document," : "") to \(job.name) in Homebase. \(drive)\(photoFails > 0 ? " \(photoFails) photo\(photoFails == 1 ? "" : "s") didn't go; Send again to retry them." : "")"
     } catch {
       status = "Not sent: \(error.localizedDescription) The scans are kept on the phone; try again when you have signal."
+    }
+  }
+}
+
+extension JobScanView {
+  /// Adds the files to the job's Google Drive folder, skipping any already there. Says how it went in a few words.
+  func toDrive(_ files: [(folder: String, name: String, mime: String, data: Data)]) async -> String {
+    guard let drive = DriveClient() else { return "Not put in Google Drive: this phone has no Google sign-in (connect it again from the laptop)." }
+    do {
+      let jobFolder = try await drive.jobFolder(number: job.jobNumber, name: job.name)
+      var added = 0, failed = 0
+      for path in Set(files.map(\.folder)) {
+        let place = try await drive.place(path, in: jobFolder)
+        for f in files where f.folder == path && !place.names.contains(f.name) {
+          if (try? await drive.upload(name: f.name, mime: f.mime, data: f.data, to: place.id)) != nil { added += 1 } else { failed += 1 }
+        }
+      }
+      return failed > 0 ? "Google Drive took \(added) file\(added == 1 ? "" : "s"); \(failed) didn't go (Send again to retry)." : "Also in the job's Google Drive folder."
+    } catch {
+      return "Not put in Google Drive: \(error.localizedDescription)"
     }
   }
 }
