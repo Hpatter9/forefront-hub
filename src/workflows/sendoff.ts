@@ -32,6 +32,9 @@ export function estimateFiles(hub: Hub, jobNumber: number) {
     estimate: find("- Reconstruction Estimate.pdf"),
     agreement: find("- Reconstruction Agreement.pdf"),
     xactimate: find("- Xactimate Estimate.pdf"),
+    itemized: find("- Itemized Estimate.pdf"),
+    /** The line-item document that goes to adjusters: the Itemized Estimate (Hunter, 2026-12), else the Xactimate one. */
+    lineItems: find("- Itemized Estimate.pdf") ?? find("- Xactimate Estimate.pdf"),
     photoReport: find("- Photo Report.pdf"),
     estimateJson: existsSync(json) ? json : undefined,
   };
@@ -72,8 +75,8 @@ export async function sendoff(hub: Hub, jobNumber: number, o: SendoffOptions): P
       // A carrier with its own rule (State Farm's claims inbox) is where the adjuster email goes.
       if (!rule && !job.adjuster.email) problems.push("No adjuster email (Homebase contact or `hub job set --adjuster-email`).");
       if (rule && !job.claimNumber.trim()) problems.push(`${rule.carrier} needs the claim number as the subject, and this job has none in Homebase.`);
-      if (!files.xactimate) problems.push("No '<Last Name> - Xactimate Estimate.pdf' in estimate/.");
-      plan.push({ kind, to: rule?.to ?? job.adjuster.email, attachments: [files.xactimate ?? ""] }); // + photo report below
+      if (!files.lineItems) problems.push("No '<Last Name> - Itemized Estimate.pdf' in estimate/.");
+      plan.push({ kind, to: rule?.to ?? job.adjuster.email, attachments: [files.lineItems ?? ""] }); // + photo report below
     }
   }
   if (total === undefined && o.to.includes("homeowner")) problems.push("No estimate total (no estimate/estimate.json).");

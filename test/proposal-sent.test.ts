@@ -110,7 +110,11 @@ describe("the total read from the PDF that was sent", () => {
     const customer = pdfTotal(read("Sample - Reconstruction Estimate.pdf"));
     expect(customer).toBeGreaterThan(0);
     expect(pdfTotal(read("Sample - Reconstruction Agreement.pdf"))).toBe(customer);
-    expect(pdfTotal(read("Sample - Xactimate Estimate.pdf"))).toBeGreaterThan(0);
+    const xact = pdfTotal(read("Sample - Xactimate Estimate.pdf"));
+    expect(xact).toBeGreaterThan(0);
+    // The Itemized Estimate's last line is "Total Estimate <amount> <O&P> <total>": the total is the last figure.
+    expect(pdfTotal(read("Sample - Itemized Estimate.pdf"))).toBe(xact);
+    expect(pdfTotal("Totals by trade\nTotal Estimate $33,295.75 $6,659.17 $39,954.92")).toBe(39954.92);
   });
 
   it("takes the base scope when there are options, and nothing when there's no total", () => {

@@ -109,6 +109,9 @@ function isSentProposal(m: Message, me: string, _domain: string): boolean {
  */
 export function pdfTotal(text: string): number | undefined {
   const money = String.raw`\$?\s*([\d,]+\.\d{2})`;
+  // Forefront's Itemized Estimate ends "Total Estimate <amount> <O&P> <total>": the last figure is the total.
+  const itemized = text.match(new RegExp(String.raw`Total Estimate[ \t]+\$?[\d,]+\.\d{2}[ \t]+\$?[\d,]+\.\d{2}[ \t]+${money}`, "i"));
+  if (itemized && Number(itemized[1].replace(/,/g, "")) > 0) return Number(itemized[1].replace(/,/g, ""));
   const labels = [
     String.raw`Total Job Price \(Base Scope\)`,
     String.raw`Total Job Price(?! with)`,

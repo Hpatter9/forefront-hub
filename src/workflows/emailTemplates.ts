@@ -26,7 +26,7 @@ export interface EmailTemplate {
   subject: string;
   body: string;
   /** PDFs from the job's estimate folder to attach when they're there. */
-  attach?: ("estimate" | "agreement" | "xactimate" | "photoReport")[];
+  attach?: ("estimate" | "agreement" | "xactimate" | "itemized" | "lineItems" | "photoReport")[];
 }
 
 export const TEMPLATES: EmailTemplate[] = [
@@ -54,7 +54,7 @@ export const TEMPLATES: EmailTemplate[] = [
     id: "supplement", label: "Send a supplement to the adjuster", to: "adjuster", stages: ["Supplement", "Job Won", "Job Prep", "In Progress"],
     subject: "{claimSubject}",
     body: "Hi {adjusterFirst},\n\nAttached is a supplement for {address}{claimNote}. Once we got into it we found [what was found], so I've added [what was added]. The photo report shows what we found.\n\nPlease let me know if you have any questions or need anything else from me.\n\nThanks,",
-    attach: ["xactimate", "photoReport"],
+    attach: ["lineItems", "photoReport"],
   },
   {
     id: "agreement", label: "Send the agreement and deposit request", to: "customer", stages: ["Proposal Submitted", "Job Won", "WA/Contract Sent"],
@@ -136,7 +136,7 @@ export function templateDraft(hub: Hub, n: number, id: string): TemplateDraft {
   const files = estimateFiles(hub, n);
   const attach = (t.attach ?? []).map((k) => files[k]).filter((f): f is string => !!f).map((f) => path.basename(f));
   const missing = (t.attach ?? []).filter((k) => !files[k]);
-  if (missing.length) notes.push(`Not in the job's estimate folder yet: ${missing.map((k) => ({ estimate: "the estimate", agreement: "the agreement", xactimate: "the Xactimate estimate", photoReport: "the photo report" })[k]).join(", ")}. Attach it with the folder button.`);
+  if (missing.length) notes.push(`Not in the job's estimate folder yet: ${missing.map((k) => ({ estimate: "the estimate", agreement: "the agreement", xactimate: "the Xactimate estimate", itemized: "the itemized estimate", lineItems: "the itemized estimate", photoReport: "the photo report" })[k]).join(", ")}. Attach it with the folder button.`);
   return { ...d, attach, note: notes.join(" ") };
 }
 

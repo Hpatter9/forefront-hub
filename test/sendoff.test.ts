@@ -25,7 +25,7 @@ describe("send-off on mocks, with the real skill scripts", () => {
     const adj = stored.find((d) => d.input.to[0] === "alex.adjuster@carrier.example")!;
     for (const d of [home, adj]) expect(d.input.bcc).toEqual(["office+9001@forefrontteam.com"]);
     expect(home.input.attachments.map((f) => path.basename(f))).toEqual(["Sample - Reconstruction Estimate.pdf"]);
-    expect(adj.input.attachments.map((f) => path.basename(f))).toEqual(["Sample - Xactimate Estimate.pdf", "Sample - Photo Report.pdf"]);
+    expect(adj.input.attachments.map((f) => path.basename(f))).toEqual(["Sample - Itemized Estimate.pdf", "Sample - Photo Report.pdf"]); // the Itemized Estimate goes to adjusters now
     expect(existsSync(adj.input.attachments[1])).toBe(true);
     expect(readFileSync(adj.eml, "utf8")).toContain("Content-Type: application/pdf");
     expect(home.input.body).toContain(`$${res.proposalAmount!.toLocaleString("en-US", { minimumFractionDigits: 2 })}`);
@@ -63,7 +63,7 @@ describe("send-off on mocks, with the real skill scripts", () => {
   it("refuses to draft without the PDFs or an email address", async () => {
     const { hub } = testHub(true);
     await pullJob(hub, 9002);
-    await expect(sendoff(hub, 9002, { to: ["adjuster"], writer: new TemplateWriter(), yes: true })).rejects.toThrow(/No adjuster email[\s\S]*Xactimate Estimate/);
+    await expect(sendoff(hub, 9002, { to: ["adjuster"], writer: new TemplateWriter(), yes: true })).rejects.toThrow(/No adjuster email[\s\S]*Itemized Estimate/);
   });
 });
 
