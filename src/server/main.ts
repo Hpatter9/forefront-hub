@@ -756,16 +756,16 @@ const server = http.createServer(async (req, res) => {
         case "drive-send": {
           // The job's package to Google Drive, for a Claude chat that can't see this PC (workflows/driveHandoff.ts).
           if (!hub.jobs.exists(n)) await pullJob(hub, n, { quiet: true, lookups: false }).catch(() => {});
-          return send(res, 202, task(`Send #${n} to Claude (Google Drive)`, n, async () => {
-            try { await (await import("../workflows/driveHandoff.js")).sendToDrive(hub, n, b.action, b.note ?? ""); bus.emit({ type: "notice", text: `#${n} is in Google Drive for Claude. In your Claude chat, say what you want done on job ${n}.` }); }
+          return send(res, 202, task(`Send #${n} to the AI (Google Drive)`, n, async () => {
+            try { await (await import("../workflows/driveHandoff.js")).sendToDrive(hub, n, b.action, b.note ?? ""); bus.emit({ type: "notice", text: `#${n} is in Google Drive for the AI. In your AI chat (Claude, ChatGPT or Antigravity), say what you want done on job ${n}.` }); }
             catch (e) { bus.emit({ type: "notice", text: `Couldn't send #${n} to Drive: ${(e as Error).message}` }); throw e; }
           }, "job"));
         }
         case "drive-pull":
-          return send(res, 202, task(`Get what Claude made for #${n}`, n, async () => {
+          return send(res, 202, task(`Get what the AI made for #${n}`, n, async () => {
             try {
               const got = await checkDriveResults(n);
-              if (!got) bus.emit({ type: "notice", text: `Nothing new from Claude for #${n} in Google Drive yet.` });
+              if (!got) bus.emit({ type: "notice", text: `Nothing new from the AI for #${n} in Google Drive yet.` });
             } catch (e) { bus.emit({ type: "notice", text: `Couldn't check Drive for #${n}: ${(e as Error).message}` }); throw e; }
           }, "job"));
         case "claude-package": {

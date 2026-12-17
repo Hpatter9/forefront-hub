@@ -20,7 +20,7 @@ const FOR = "for-claude", FROM = "from-claude";
 const RESULT_RX = /\.(pdf|json|md|txt|png|jpe?g|csv)$/i;
 const WATCH_DAYS = 21;
 
-interface Tracked { name: string; /** "local": the job folder itself is in Google Drive (synced), nothing is uploaded. */ mode?: "local"; folderId: string; forId: string; fromId: string; sentAt: string; pulled: Record<string, string>; declined?: Record<string, string> }
+interface Tracked { name: string; /** "local": the job folder itself is in Google Drive (synced), nothing is uploaded. */ mode?: "local"; folderId: string; forId: string; fromId: string; sentAt: string; pulled: Record<string, string>; declined?: Record<string, string>; /** Every file handed over so far (path -> fingerprint), so an addition or revision sends only what's new. */ sent?: Record<string, string> }
 interface State { jobs: Record<string, Tracked> }
 const stateFile = (hub: Hub) => path.join(hub.cfg.stateDir, "drive-handoff.json");
 const load = (hub: Hub): State => { try { return { jobs: {}, ...JSON.parse(readFileSync(stateFile(hub), "utf8")) }; } catch { return { jobs: {} }; } };
@@ -50,47 +50,55 @@ export function driveLabel(file: string): string {
   const i = m.findIndex((x) => /^(My Drive|Shared drives)$/i.test(x));
   return (i >= 0 ? m.slice(i + 1) : m.slice(-3)).join("/");
 }
-const requestText = (hub: Hub, n: number, action: HandoffAction, note: string, where: string) => {
+const requestText = (hub: Hub, n: number, action: HandoffAction, note: string, where: string, alreadySent: string[] = []) => {
   const job = hub.jobs.get(n);
   const { prompt } = handoffPrompt(hub, n, action, note);
-  return [`# Request for job #${n} ${job.name}`, "", `Sent from Keystone ${new Date().toLocaleString("en-US", { timeZone: "America/Denver" })} (Denver time).`, "", `**What Hunter wants:** ${HANDOFF_ACTIONS[action]?.label ?? action}${note.trim() ? `\n\n**His note:** ${note.trim()}` : ""}`, "", `When you're done, put the PDFs and estimate.json in ${where} (with the Google Drive connector). Keystone brings them into the job.`, "", "Everything for this job lives in Google Drive. Don't commit or push anything to a GitHub repository (no estimates, PDFs, estimate.json, photos or notes), even if you're working in a session with a repository attached: a scratch folder is fine while you work, then the results go to Drive.", "", "## The request as Keystone words it", "", prompt].join("\n");
+  return [`# Request for job #${n} ${job.name}`, "", `Sent from Keystone ${new Date().toLocaleString("en-US", { timeZone: "America/Denver" })} (Denver time).`, "", `**What Hunter wants:** ${HANDOFF_ACTIONS[action]?.label ?? action}${note.trim() ? `\n\n**His note:** ${note.trim()}` : ""}`, "", `When you're done, put the PDFs and estimate.json in ${where} (with the Google Drive connector). Keystone brings them into the job.`, "", "Everything for this job lives in Google Drive. Don't commit or push anything to a GitHub repository (no estimates, PDFs, estimate.json, photos or notes), even if you're working in a session with a repository attached: a scratch folder is fine while you work, then the results go to Drive.", "", ...(alreadySent.length ? ["## Sent before, not repeated", "", "These went in an earlier hand-off and haven't changed, so they aren't in this folder. The current estimate already reflects them. They're in the job's folder if you need to look one up:", "", ...alreadySent.map((f) => `- ${f}`), ""] : []), "## The request as Keystone words it", "", prompt].join("\n");
 };
+
+/** An addition or a revision of an estimate that's already there sends only what's new since the last hand-off. */
+function onlyNew(hub: Hub, n: number, action: HandoffAction): { sent?: Record<string, string>; since?: string } {
+  const t = load(hub).jobs[n];
+  if ((action !== "add" && action !== "revise") || !t?.sent || !existsSync(hub.jobs.path(n, "estimate", "estimate.json"))) return {};
+  return { sent: t.sent, since: t.sentAt };
+}
 
 /** Puts the job's package and the request in Drive for Claude. */
 export async function sendToDrive(hub: Hub, n: number, action: HandoffAction = "estimate", note = ""): Promise<{ folder: string; files: string[]; skipped: string[] }> {
   if (jobsInDrive(hub)) {
     // The job folder is already in Drive: the package goes in its for-claude folder and Claude answers in from-claude.
-    const pkg = await handoffPackage(hub, n);
+    const pkg = await handoffPackage(hub, n, onlyNew(hub, n, action));
     const job = hub.jobs.get(n);
     const from = hub.jobs.path(n, FROM);
     mkdirSync(from, { recursive: true });
-    writeFileSync(path.join(pkg.folder, "Request.md"), requestText(hub, n, action, note, `"${driveLabel(from)}" (the "${FROM}" folder next to this one)`));
+    writeFileSync(path.join(pkg.folder, "Request.md"), requestText(hub, n, action, note, `"${driveLabel(from)}" (the "${FROM}" folder next to this one)`, pkg.alreadySent));
     const s = load(hub);
-    s.jobs[n] = { name: job.name, mode: "local", folderId: "", forId: "", fromId: "", sentAt: new Date().toISOString(), pulled: s.jobs[n]?.mode === "local" ? s.jobs[n].pulled : {}, declined: {} };
+    s.jobs[n] = { name: job.name, mode: "local", folderId: "", forId: "", fromId: "", sentAt: new Date().toISOString(), pulled: s.jobs[n]?.mode === "local" ? s.jobs[n].pulled : {}, declined: {}, sent: { ...(s.jobs[n]?.sent ?? {}), ...pkg.sources } };
     save(hub, s);
     const local = readdirSync(pkg.folder).sort();
-    hub.jobs.log(n, `Ready for Claude in Google Drive (${local.length} files in ${HANDOFF_DIR})`);
-    hub.say(`#${n} ${job.name} is ready for Claude in Google Drive: "${driveLabel(pkg.folder)}" (${local.length} files; Google Drive uploads them in a minute or two). In your Claude chat, say what you want done on job ${n}.`);
+    hub.jobs.log(n, `Ready for the AI in Google Drive (${local.length} files in ${HANDOFF_DIR})`);
+    hub.say(`#${n} ${job.name} is ready for the AI in Google Drive: "${driveLabel(pkg.folder)}" (${local.length} files; Google Drive uploads them in a minute or two). In your AI chat (Claude, ChatGPT or Antigravity), say what you want done on job ${n}.`);
     return { folder: driveLabel(pkg.folder), files: local, skipped: pkg.skipped };
   }
   const d = drive(hub);
   const root = await d.findFolder(DRIVE_ROOT);
   if (!root) throw new Error(`Keystone can't see the "${DRIVE_ROOT}" folder in Google Drive. It has to be shared with ${hub.cfg.gmail.address} (Claude sets this up from the chat; ask it to share the folder again).`);
-  const pkg = await handoffPackage(hub, n);
+  const pkg = await handoffPackage(hub, n, onlyNew(hub, n, action));
   const job = hub.jobs.get(n);
-  writeFileSync(path.join(pkg.folder, "Request.md"), requestText(hub, n, action, note, `this job's "${FROM}" folder in Drive`));
+  writeFileSync(path.join(pkg.folder, "Request.md"), requestText(hub, n, action, note, `this job's "${FROM}" folder in Drive`, pkg.alreadySent));
   const name = `${n} ${job.name}`.replace(/[\\/:*?"<>|]/g, " ").trim();
   const folder = await d.ensureFolder(name, root.id);
   const forF = await d.ensureFolder(FOR, folder.id), fromF = await d.ensureFolder(FROM, folder.id);
   const local = readdirSync(pkg.folder).sort();
   // The Drive folder mirrors the package: old files that aren't in it any more are removed (where Keystone may).
-  for (const f of await d.list(forF.id)) if (f.mimeType !== FOLDER && !local.includes(f.name)) await d.remove(f.id).catch(() => {});
+  // (An addition or revision keeps last time's files there: the request points at them instead of sending them again.)
+  if (!pkg.alreadySent.length) for (const f of await d.list(forF.id)) if (f.mimeType !== FOLDER && !local.includes(f.name)) await d.remove(f.id).catch(() => {});
   for (const f of local) await d.upload(forF.id, path.join(pkg.folder, f));
   const s = load(hub);
-  s.jobs[n] = { name: job.name, folderId: folder.id, forId: forF.id, fromId: fromF.id, sentAt: new Date().toISOString(), pulled: s.jobs[n]?.pulled ?? {}, declined: {} };
+  s.jobs[n] = { name: job.name, folderId: folder.id, forId: forF.id, fromId: fromF.id, sentAt: new Date().toISOString(), pulled: s.jobs[n]?.pulled ?? {}, declined: {}, sent: { ...(s.jobs[n]?.sent ?? {}), ...pkg.sources } };
   save(hub, s);
-  hub.jobs.log(n, `Sent to Claude through Google Drive (${local.length} files)`);
-  hub.say(`#${n} ${job.name} is in Google Drive for Claude: "${DRIVE_ROOT} / ${name}" (${local.length} files). In your Claude chat, say what you want done on job ${n}.`);
+  hub.jobs.log(n, `Sent to the AI through Google Drive (${local.length} files)`);
+  hub.say(`#${n} ${job.name} is in Google Drive for the AI: "${DRIVE_ROOT} / ${name}" (${local.length} files). In your AI chat (Claude, ChatGPT or Antigravity), say what you want done on job ${n}.`);
   return { folder: `${DRIVE_ROOT}/${name}`, files: local, skipped: pkg.skipped };
 }
 

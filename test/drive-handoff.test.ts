@@ -118,3 +118,34 @@ describe("hand-off when the job folders are already in Google Drive", () => {
     }
   });
 });
+
+describe("adding to an estimate that's already there", () => {
+  it("sends only the new DocuSketch files (plus the estimate as it stands) and lists what went before", async () => {
+    const { writeFileSync, readFileSync, readdirSync } = await import("node:fs");
+    const { testHub } = await import("./helpers.js");
+    const { pullJob } = await import("../src/workflows/pull.js");
+    const { sendToDrive } = await import("../src/workflows/driveHandoff.js");
+    const { hub } = testHub();
+    process.env.JOBS_IN_DRIVE = "on";
+    try {
+      await pullJob(hub, 9001);
+      writeFileSync(hub.jobs.path(9001, "sketch", "Main floor DocuSketch.pdf"), "%PDF old");
+      await sendToDrive(hub, 9001, "estimate");
+      expect(readdirSync(hub.jobs.path(9001, "for-claude"))).toContain("Main floor DocuSketch.pdf");
+      writeFileSync(hub.jobs.path(9001, "estimate", "estimate.json"), "{}"); // the estimate came back
+      writeFileSync(hub.jobs.path(9001, "sketch", "Basement DocuSketch.pdf"), "%PDF new");
+      const r = await sendToDrive(hub, 9001, "add", "basement bedroom too");
+      expect(r.files).toEqual(expect.arrayContaining(["Basement DocuSketch.pdf", "estimate.json", "Job brief.md", "Request.md"]));
+      expect(r.files).not.toContain("Main floor DocuSketch.pdf");
+      const req = readFileSync(hub.jobs.path(9001, "for-claude", "Request.md"), "utf8");
+      expect(req).toMatch(/Sent before, not repeated[\s\S]*sketch\/Main floor DocuSketch\.pdf/);
+      expect(req).toMatch(/keep every room, line and price/);
+      expect(req).toMatch(/basement bedroom too/);
+      expect(readFileSync(hub.jobs.path(9001, "for-claude", "Job brief.md"), "utf8")).toMatch(/Only what's new since the last hand-off/);
+      // A new estimate still sends everything.
+      expect((await sendToDrive(hub, 9001, "estimate")).files).toContain("Main floor DocuSketch.pdf");
+    } finally {
+      delete process.env.JOBS_IN_DRIVE;
+    }
+  });
+});

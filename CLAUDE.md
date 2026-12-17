@@ -381,3 +381,8 @@
   estimate/), 2. what he wants (`HANDOFF`) + a note, 3. Send to Claude chat / Get what Claude made. The in-app writers
   (Claude API, Gemini) and the manual copy-and-drag steps are gone from the page (their server code still exists).
   Request.md and the skill tell Claude: results go to the job's Drive folder (from-claude), never committed or pushed.
+  The buttons say "Send to AI" / "Get what the AI made" (Hunter also uses ChatGPT and Antigravity with the same skill;
+  folder names for-claude/from-claude stay). "Add to the estimate" (and "Revise") on a job that already has an
+  estimate send only what's new: `drive-handoff.json` keeps every file handed over (path -> sha1, `sent`), the
+  package skips unchanged ones (estimate.json and the estimate's sketch pages always go), the brief keeps only items
+  dated since the last send, and Request.md lists what was sent before ("Sent before, not repeated").

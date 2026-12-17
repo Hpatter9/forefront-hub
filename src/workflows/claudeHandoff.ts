@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Hub } from "../hub.js";
@@ -20,6 +21,7 @@ export const HANDOFF_ACTIONS = {
   selections: { label: "Selections sign-off", ask: "Make the Material Selection Approval sheet for the homeowner to sign." },
   photos: { label: "Photo report", ask: "Make the photo report for the adjuster from the CompanyCam photos: pick the photos that show the damage and the scope, with a one-line caption each." },
   revise: { label: "Revise", ask: "Revise the estimate (estimate.json and the current PDFs are attached). The change:" },
+  add: { label: "Add to the estimate", ask: "The customer wants more added to the estimate. estimate.json is the estimate as it stands: keep every room, line and price on it as it is, and scope only what's new (the new DocuSketch files and anything else listed as new), as new rooms or lines. Then render all the documents again with both. What's being added:" },
 } as const;
 export type HandoffAction = keyof typeof HANDOFF_ACTIONS;
 
@@ -29,18 +31,18 @@ export function handoffPrompt(hub: Hub, n: number, action: HandoffAction, note =
   const ready = path.join(hub.jobs.folder(n), HANDOFF_DIR);
   // When Keystone has put the files together (handoffPackage), that folder is what gets attached.
   const packed = existsSync(ready) ? readdirSync(ready).sort().map((f) => `${HANDOFF_DIR}/${f}`) : [];
-  const attach = packed.length && (action === "estimate" || action === "revise")
+  const attach = packed.length && (action === "estimate" || action === "revise" || action === "add")
     ? packed
     : j
     ? [
         ...hub.jobs.files(n, "sketch", /\.(pdf|jpe?g|png)$/i).slice(0, 4),
         ...(action === "convert" ? hub.jobs.files(n, "files", /\.pdf$/i).filter((f) => /xactimate|estimate|esx|carrier|insur/i.test(path.basename(f))).slice(0, 3) : []),
-        ...(action === "revise" || action === "agreement" || action === "selections" ? hub.jobs.files(n, "estimate", /^estimate\.json$/i).slice(0, 1) : []),
-        ...(action === "revise" ? hub.jobs.files(n, "estimate", /\.pdf$/i).slice(0, 3) : []),
+        ...(action === "revise" || action === "add" || action === "agreement" || action === "selections" ? hub.jobs.files(n, "estimate", /^estimate\.json$/i).slice(0, 1) : []),
+        ...(action === "revise" || action === "add" ? hub.jobs.files(n, "estimate", /\.pdf$/i).slice(0, 3) : []),
       ].map(rel)
     : [];
   // Walk recordings' notes: site notes for a new estimate or a revision.
-  const walkFiles = j && !packed.length && (action === "estimate" || action === "revise") ? jobWalks(hub, n).slice(0, 3).map((w) => w.file) : [];
+  const walkFiles = j && !packed.length && (action === "estimate" || action === "revise" || action === "add") ? jobWalks(hub, n).slice(0, 3).map((w) => w.file) : [];
   attach.push(...walkFiles);
   const lines = [
     "Use the forefront-estimate skill.",
@@ -69,10 +71,18 @@ export function handoffPrompt(hub: Hub, n: number, action: HandoffAction, note =
 
 const when = (iso: string) => (iso ? iso.slice(0, 10) : "");
 /** Everything Keystone knows about the job as one readable file for Claude (made without any paid AI). */
-export function briefMarkdown(d: JobDossier): string {
+export function briefMarkdown(d: JobDossier, o: { since?: string; sheets?: string[] } = {}): string {
+  const since = o.since ? o.since.slice(0, 10) : "";
+  // Only what's new since the last hand-off (an addition or a revision): dated items on or after that day.
+  const fresh = <T,>(xs: T[], at: (x: T) => string) => (since ? xs.filter((x) => { const a = String(at(x) ?? ""); return !/^\d{4}-\d{2}-\d{2}/.test(a) || a.slice(0, 10) >= since; }) : xs);
+  d = { ...d, emails: fresh(d.emails, (e) => e.at), texts: fresh(d.texts, (t) => t.at), calls: fresh(d.calls, (c) => c.at),
+    notes: { ...d.notes, teamNotes: fresh(d.notes.teamNotes, (x) => x.at), walks: fresh(d.notes.walks, (w) => w.at) },
+    conversation: d.conversation && since ? { ...d.conversation, summary: "", points: fresh(d.conversation.points, (p) => (p as { when: string }).when) } : d.conversation,
+    photos: o.sheets ? { ...d.photos, sheets: (d.photos.sheets ?? []).filter((x) => o.sheets!.includes(x)), notes: d.photos.notes?.filter((p) => o.sheets!.includes(p.sheet)) } : d.photos };
   const j = d.job as Record<string, any>;
   const list = (xs: string[]) => (xs.length ? xs.map((x) => `- ${x}`).join("\n") : "- (none)");
   const out: string[] = [`# Job brief: #${j.jobNumber} ${j.name}`, "", `Put together by Keystone on ${new Date().toLocaleDateString("en-US", { timeZone: "America/Denver", month: "long", day: "numeric", year: "numeric" })}. Summaries marked "digest" were written by a free assistant from the originals: where a point decides scope, quantity or price and looks off, ask Hunter.`, ""];
+  if (since) out.push(`**Only what's new since the last hand-off (${since}).** Everything older was sent then and is already in the estimate; the job folder (job-card.md, notes/, email/) has it if you need to look something up.`, "");
   out.push("## The job", list([`Address: ${j.address}`, `Stage: ${j.stage}`, j.customer?.name ? `Customer: ${[j.customer.company || j.customer.name, j.customer.attention && `attention ${j.customer.attention}`, j.customer.email, j.customer.phone].filter(Boolean).join(", ")}` : "", j.adjuster?.name ? `Adjuster: ${[j.adjuster.name, j.adjuster.email, j.adjuster.phone].filter(Boolean).join(", ")}` : "", j.carrier || j.claimNumber ? `Insurance: ${[j.carrier, j.claimNumber && `claim ${j.claimNumber}`].filter(Boolean).join(", ")}` : "", j.insurance === "oop" ? "Out of pocket (no claim)" : "", j.market ? `Price list market: ${j.market}` : ""].filter(Boolean)), "");
   if (d.missing.length) out.push("## Not checked or missing", list(d.missing), "");
   if (d.conversation) {
@@ -101,17 +111,23 @@ export function briefMarkdown(d: JobDossier): string {
  * transcripts, the photo contact sheets, and the current estimate for a revision. Uses only free work (Gemini for
  * the digest, when it's connected). Returns the folder and what's in it.
  */
-export async function handoffPackage(hub: Hub, n: number): Promise<{ folder: string; files: string[]; skipped: string[] }> {
+export async function handoffPackage(hub: Hub, n: number, o: { /** What went last time (path -> fingerprint): only new or changed files go again. */ sent?: Record<string, string>; since?: string } = {}): Promise<{ folder: string; files: string[]; skipped: string[]; /** Every file this hand-off covers (sent now or before), path -> fingerprint. */ sources: Record<string, string>; /** Files left out because they went last time, unchanged. */ alreadySent: string[] }> {
   const d = await jobDossier(hub, n);
   const root = hub.jobs.folder(n), dir = path.join(root, HANDOFF_DIR);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, "Job brief.md"), briefMarkdown(d));
-  const skipped: string[] = [];
+  const skipped: string[] = [], alreadySent: string[] = [], sources: Record<string, string> = {};
+  const prev = o.sent;
+  const print = (from: string) => createHash("sha1").update(readFileSync(from)).digest("hex").slice(0, 16);
+  // The base of an addition or revision always goes: the estimate as it stands and the sketch pages it prints.
+  const always = (rel: string) => /(^|\/)estimate\/estimate\.json$/i.test(rel) || /^Estimate sketch /.test(rel);
   const add = (rel: string, as?: string) => {
     const from = path.join(root, rel);
     if (!existsSync(from)) return;
     if (statSync(from).size > 28 * 1024 * 1024) return void skipped.push(`${path.basename(rel)} (too big to attach)`);
+    const key = rel.split(path.sep).join("/"), fp = print(from);
+    sources[key] = fp;
+    if (prev && prev[key] === fp && !always(key) && !always(as ?? "")) return void alreadySent.push(key);
     let name = as ?? path.basename(rel);
     for (let i = 2; existsSync(path.join(dir, name)); i++) name = `${path.basename(as ?? rel, path.extname(rel))} (${i})${path.extname(rel)}`;
     copyFileSync(from, path.join(dir, name));
@@ -134,6 +150,8 @@ export async function handoffPackage(hub: Hub, n: number): Promise<{ folder: str
   for (const s of d.photos.sheets ?? []) add(s, `Photos ${path.basename(s)}`);
   for (const r of d.itel) add(r.file);
   for (const f of ["estimate/estimate.json"]) add(f);
-  hub.jobs.log(n, "Got the files ready for the Claude app");
-  return { folder: dir, files: readdirSync(dir).sort(), skipped };
+  const newSheets = prev ? (d.photos.sheets ?? []).filter((x) => !alreadySent.includes(x.split(path.sep).join("/"))) : undefined;
+  writeFileSync(path.join(dir, "Job brief.md"), briefMarkdown(d, prev ? { since: o.since, sheets: newSheets } : {}));
+  hub.jobs.log(n, prev ? `Got the new files ready for the AI (${alreadySent.length} sent before left out)` : "Got the files ready for the AI");
+  return { folder: dir, files: readdirSync(dir).sort(), skipped, sources, alreadySent };
 }
