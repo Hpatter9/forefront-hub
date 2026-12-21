@@ -1,3 +1,4 @@
+import { asPicked } from "../core/pickedScope.js";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -35,7 +36,7 @@ export interface SubOrder {
 }
 
 const IMAGE = /\.(jpe?g|png|webp)$/i;
-const MONEY = /price|total|amount|cost|markup|overhead|profit|tax|subtotal|rcv|acv|deprec|o&p|billing|deposit|allowance/i;
+const MONEY = /price|total|amount|cost|markup|overhead|profit|tax|subtotal|rcv|acv|deprec|o&p|billing|deposit|allowance|^printed$|^op(_pct)?$/i;
 
 /** The estimate with every price, total and percentage taken out: what's left is rooms, items and quantities. */
 export function withoutPrices(x: unknown): unknown {
@@ -105,7 +106,7 @@ export async function makeSubReport(hub: Hub, n: number, o: { trade?: string } =
   const trade = (o.trade ?? "").trim();
   const estFile = hub.jobs.path(n, "estimate", "estimate.json");
   let estimate: unknown = null;
-  try { estimate = existsSync(estFile) ? withoutPrices(JSON.parse(readFileSync(estFile, "utf8"))) : null; } catch { estimate = null; }
+  try { estimate = existsSync(estFile) ? withoutPrices(asPicked(JSON.parse(readFileSync(estFile, "utf8")))) : null; } catch { estimate = null; }
   const walksDir = hub.jobs.path(n, "notes", "walks");
   const walks = existsSync(walksDir) ? readdirSync(walksDir).filter((f) => f.endsWith(".md")).sort().map((f) => read(path.join(walksDir, f), 50_000)) : [];
   const notes = read(hub.jobs.path(n, "notes", "notes.txt"), 12_000);

@@ -1,3 +1,4 @@
+import { pickedText } from "../core/pickedScope.js";
 import { recordClaude } from "../workflows/spend.js";
 import { safeFileName } from "../core/fileName.js";
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -63,7 +64,7 @@ async function planWithGemini(hub: Hub, n: number, say: (m: string) => void): Pr
   const useJson = existsSync(json);
   if (!useJson && !pdfs.length) throw new Error("No estimate on this job yet (estimate/estimate.json or an estimate PDF). Write the estimate first, or add categories by hand.");
   const source = useJson ? "estimate/estimate.json" : path.basename(pdfs[0]);
-  const estimateText = useJson ? readFileSync(json, "utf8").slice(0, 60000) : "";
+  const estimateText = useJson ? pickedText(readFileSync(json, "utf8")).slice(0, 60000) : "";
   const images = useJson ? [] : [{ mimeType: "application/pdf", data: readFileSync(pdfs[0]).toString("base64") }];
   const system = "You set up the owner's selections list for Forefront Building + Restoration reconstruction jobs. Work only from the estimate given; never invent quantities.";
   say(`  selections #${n}: reading ${source}`);

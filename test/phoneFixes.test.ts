@@ -346,6 +346,17 @@ describe("email", () => {
     expect(e.map((x: any) => [x.from, x.jobNumber]).sort()).toEqual([["Nancy Newman", 6001], ["Old Customer", 6002]]);
   });
 
+  it("an adjuster on two jobs stays on My day until both are dealt with", async () => {
+    const people = [{ name: "Alex Adjuster", role: "Adjuster", email: "alex@ins.example" }];
+    const gone = new Date(NOW.getTime() + 60_000).toISOString();
+    const reply = async (a: object, b: object) => {
+      const p = phone({ threads: { t1: msg("Alex <alex@ins.example>", "Forbes claim") }, store: cards([card(6002, { people, ...a }), card(6001, { people, ...b })]) });
+      return (await p.k.dayList(true)).items.filter((x: any) => x.kind === "email").length;
+    };
+    expect(await reply({ repliesGoneAt: gone }, {})).toBe(1);
+    expect(await reply({ repliesGoneAt: gone }, { repliesGoneAt: gone })).toBe(0);
+  });
+
   it("a drafted reply goes in the same conversation, to the person who wrote", async () => {
     const p = phone({ ai: [calls("gmail_draft", { to: ["wrong@example.com"], subject: "Starting", body: "Monday." }), text("Drafted."), calls("gmail_draft", { to: ["bob@example.com"], subject: "Bob", body: "Hi" }), text("Drafted.")] });
     await p.k.ask("reply", [], undefined, { reply: { threadId: "t1", messageId: "<m1@example.com>", references: "<m0@example.com>", subject: "RE: Tile", to: "nancy@new.example" } });

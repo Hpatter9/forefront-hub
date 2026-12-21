@@ -314,7 +314,7 @@ $("#h-notices").onclick = (e) => {
   if (n === "wait") waitingSheet();
   if (n === "here") {
     const list = stillHere();
-    sheet("Still on this phone", "Not sent yet. Open one to send it.", list.map((x) => [`${x.job > 0 ? `${x.name || `#${x.job}`}` : x.name || "No job yet"}: ${x.title}`, () => {
+    sheet("Still on this phone", [list.some((x) => x.kind === "scan") ? "Open a scan to send it." : "", list.some((x) => x.kind === "photo") ? "Photos go by themselves when there's signal, so don't add them again." : ""].filter(Boolean).join(" "), list.map((x) => [`${x.job > 0 ? `${x.name || `#${x.job}`}` : x.name || "No job yet"}: ${x.title}`, () => {
       if (x.kind === "photo" && x.job > 0) return openJob(x.job);
       if (Native.scan) call("scan", x.job > 0 ? { jobNumber: x.job, name: x.name, address: K.savedJob(x.job)?.address || "", stage: K.savedJob(x.job)?.stage || "" } : { jobNumber: 0 }).then(() => { if (view === "home") drawNotices(); });
     }]));

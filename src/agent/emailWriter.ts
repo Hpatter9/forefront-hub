@@ -1,3 +1,4 @@
+import { pickedText } from "../core/pickedScope.js";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -97,6 +98,6 @@ export function skillStep6(skillDir: string): string {
 function readEstimate(hub: Hub, n: number, max = 15000): string {
   const f = hub.jobs.path(n, "estimate", "estimate.json");
   if (!existsSync(f)) return "";
-  const s = readFileSync(f, "utf8");
+  const s = pickedText(readFileSync(f, "utf8"));
   return s.length > max ? `${s.slice(0, max)}…(cut)` : s;
 }

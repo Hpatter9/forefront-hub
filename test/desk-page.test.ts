@@ -179,7 +179,7 @@ describe.skipIf(!exe)("the desktop page", () => {
       await expect.poll(() => calls.at(-1)?.body?.last).toBe("Example");
       expect(calls.at(-1)!.body.slot).toBe(2);
       await event({ type: "task", id: "adj1", label: "Set adjuster", state: "error", error: "Homebase refused the adjuster" });
-      expect([await visible("#adjdlg"), await page.inputValue("#adj-first")]).toEqual([true, "Alex"]);
+      await expect.poll(async () => [await visible("#adjdlg"), await page.inputValue("#adj-first")]).toEqual([true, "Alex"]);
     });
     it("Details: a No keeps the edit, and after a save Homebase's own way of writing it shows", async () => {
       let phone = "303-555-0101", id = 0;

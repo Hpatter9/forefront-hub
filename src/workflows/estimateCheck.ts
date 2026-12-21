@@ -1,3 +1,4 @@
+import { asPicked } from "../core/pickedScope.js";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { complete } from "../agent/llm.js";
@@ -231,7 +232,7 @@ export async function reviewAgainstSources(hub: Hub, n: number, est: Estimate): 
 - a measurement, count or material in the estimate that conflicts with one stated in the sources (say both numbers);
 - a room named in the sources as damaged that has no section.
 Do not comment on prices, wording, order, or things the sources are silent about. Do not suggest extra work. If everything agrees, return an empty list. Each finding is one sentence and names its source.`,
-      prompt: `THE ESTIMATE (prices removed):\n${JSON.stringify(withoutPrices(est)).slice(0, 120_000)}\n\nSCOPE WALK TRANSCRIPTS:\n${walks.join("\n---\n") || "(none)"}\n\nHUNTER'S NOTES:\n${notes || "(none)"}\n\nTEAM NOTES:\n${team || "(none)"}\n\nEMAILS AND TEXTS:\n${said || "(none)"}`,
+      prompt: `THE ESTIMATE (prices removed):\n${JSON.stringify(withoutPrices(asPicked(est))).slice(0, 120_000)}\n\nSCOPE WALK TRANSCRIPTS:\n${walks.join("\n---\n") || "(none)"}\n\nHUNTER'S NOTES:\n${notes || "(none)"}\n\nTEAM NOTES:\n${team || "(none)"}\n\nEMAILS AND TEXTS:\n${said || "(none)"}`,
       schema: REVIEW_SCHEMA,
     });
     return { review: (out?.findings ?? []).filter((f) => f?.what).slice(0, 25).map((f) => ({ level: f.level === "wrong" ? "wrong" : "look", where: String(f.where ?? ""), what: String(f.what) })), note: "" };

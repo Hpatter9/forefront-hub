@@ -8,7 +8,6 @@ import type { Job } from "../core/job.js";
 import type { Hub } from "../hub.js";
 import { allContacts, isCoworker } from "./contacts.js";
 import { allSigns, sureSign } from "./jobMail.js";
-import { obviousNoReply } from "./replyCheck.js";
 
 /**
  * Texts from Hunter's iPhone (a work phone: every text is work). Keystone reads the phone's backup and files each
@@ -188,14 +187,16 @@ export async function syncTexts(hub: Hub, days = 90): Promise<TextsSync> {
 }
 
 /** Asks for something even though it opens with a thanks or an okay ("Ok, call me when you're close"). */
-const ASKS = /\?|\b(can|could|would) you\b|\b(please|need|call|text|send|let me know|but|when|what|where|why|how|still)\b/i;
+const ASKS = /\?|\b(can|could|would) you\b|\b(please|need|call|text|send|let me know|but|when|what|where|why|how|still|again|leak\w*|water|problem|issue|wrong|broke\w*|not|never|cancel\w*|reschedul\w*|can.?t|won.?t|didn.?t|isn.?t)\b/i;
+/** Opens like a thanks or an okay. Looser than the rule for emails, which have the AI's check behind them; texts don't. */
+const THANKS = /^(thanks?|thank you|thx|ty|sounds good|perfect|great|awesome|ok(ay)?|got it|will do|appreciate (it|you|that)|you too|have a (great|good|nice)|received|confirmed)\b/i;
 /** Texts nobody answers: a thumbs-up, a reaction an older or Android phone spells out, a plain thanks or okay. */
 export function textNeedsNoAnswer(text: string): boolean {
   const t = text.trim();
   if (/^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(t)) return true;
   if (/^(liked|loved|disliked|laughed at|emphasi[sz]ed|questioned|reacted .{1,8} to) ([“"]|an? (image|photo|video|attachment|message)\b)/i.test(t)) return true;
   if (/^removed an? .{1,20} from ([“"]|an? )/i.test(t)) return true;
-  return !!obviousNoReply({ from: "", subject: "", snippet: t }) && !ASKS.test(t);
+  return t.length < 140 && THANKS.test(t) && !ASKS.test(t);
 }
 
 /**

@@ -2015,7 +2015,7 @@ function openSendoff(v = view) {
 $("#sendoff").addEventListener("close", async () => {
   if ($("#sendoff").returnValue !== "go") return;
   const to = [$("#so-home").checked && "homeowner", $("#so-adj").checked && "adjuster"].filter(Boolean);
-  if (to.length) try { await api(`/api/jobs/${sendoffJob}/sendoff`, { method: "POST", body: { to } }); } catch (e) { log(e.message, "t-err"); }
+  if (to.length) try { const r = await api(`/api/jobs/${sendoffJob}/sendoff`, { method: "POST", body: { to } }); whenDone(r.taskId, (ok, error) => { if (!ok && error) snack(error); }); } catch (e) { log(e.message, "t-err"); }
 });
 /** What was typed about a call stays with its job until it's logged, so it never turns up on another job. */
 let logJob = 0;

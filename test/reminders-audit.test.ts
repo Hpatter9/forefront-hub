@@ -108,8 +108,8 @@ describe("texts answer the person they went to", () => {
     expect(replies(two).sort()).toEqual(["Text: Can you come Tuesday?", "Text: Photos please"]);
   });
   it("a thanks or a thumbs-up isn't waiting on him, but a question before it still is", async () => {
-    for (const t of ["Thanks!", "👍", "Liked “See you Tuesday at 10”", "Loved an image", "Ok sounds good"]) expect(textNeedsNoAnswer(t), t).toBe(true);
-    for (const t of ["Ok, call me when you're close", "Great, can you come Friday", "Loved the tile, which one is it", "The ceiling is leaking"]) expect(textNeedsNoAnswer(t), t).toBe(false);
+    for (const t of ["Thanks!", "👍", "Liked “See you Tuesday at 10”", "Loved an image", "Ok sounds good", "ok sounds good to me", "Thanks man", "Ok we are home by 5"]) expect(textNeedsNoAnswer(t), t).toBe(true);
+    for (const t of ["Ok, call me when you're close", "Great, can you come Friday", "Loved the tile, which one is it", "The ceiling is leaking", "Ok it is leaking again", "Ok that won't work"]) expect(textNeedsNoAnswer(t), t).toBe(false);
     const { hub, set } = setup([{ handle: D, text: "Thanks!", d: 0.1 }, { handle: D, text: "See you at 10", fromMe: true, d: 0.2 }]);
     await syncTexts(hub);
     expect(replies(hub)).toEqual([]);

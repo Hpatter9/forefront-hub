@@ -450,7 +450,11 @@ const server = http.createServer(async (req, res) => {
         byStage,
         proposals: proposals.slice(0, 12),
         insurance: (await import("../workflows/reminders.js")).waitingOnInsurance(hub),
-        finishedNotSent: (await import("../workflows/reminders.js")).finishedNotSent(hub.jobs),
+        // The brief's own rule: with a fresh draft made, the job is under "Drafts waiting to send" instead.
+        finishedNotSent: await import("../workflows/reminders.js").then((r) => {
+          const toSend = new Set(r.reminders(hub).filter((x) => x.kind === "send").map((x) => x.jobNumber));
+          return r.finishedNotSent(hub.jobs).filter((x) => toSend.has(x.jobNumber));
+        }),
         handoffs: (await import("../workflows/contractSigned.js")).handoffReview(hub),
         covering: await import("../workflows/covering.js").then((cv) => ({ ...cv.covering(hub), jobs: cv.covering(hub).on ? cv.coveringJobs(hub) : [] })),
         schedule,

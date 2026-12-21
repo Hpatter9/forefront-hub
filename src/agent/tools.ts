@@ -183,7 +183,7 @@ export function hubToolDefs(hub: Hub) {
         if (a.jobNumber && hub.jobs.exists(a.jobNumber) && a.kind !== "other") {
           const j = hub.jobs.get(a.jobNumber);
           const d: SendoffDraft = { id: ref.id, kind: a.kind, to: a.to, subject: a.subject, messageId: ref.messageId, attachments: files.map((f) => path.basename(f)), createdAt: new Date().toISOString() };
-          hub.jobs.upsert(a.jobNumber, { sendoff: { ...j.sendoff, drafts: [...j.sendoff.drafts, d], homebaseLoggedAt: null } });
+          hub.jobs.upsert(a.jobNumber, { sendoff: { ...j.sendoff, drafts: [...j.sendoff.drafts.map((x) => (j.sendoff.homebaseLoggedAt ? { ...x, logged: true } : x)), d], homebaseLoggedAt: null } });
           hub.jobs.log(a.jobNumber, `Draft (${a.kind}) "${a.subject}"`);
         }
         return { draftId: ref.id, threadId: ref.threadId, bcc, note: "Draft created in Gmail. Hunter reviews and sends it." };

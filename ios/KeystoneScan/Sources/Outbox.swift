@@ -156,6 +156,9 @@ struct OutRecord: Codable {
     let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601
     guard let d = try? e.encode(scan), var all = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return "" }
     all.removeValue(forKey: "houses")
+    // Every visit's 3D model is sent, so a newly built one counts.
+    let models: [String] = scan.houses.map { $0.compactMap(\.model) } ?? [scan.houseModel].compactMap { $0 }
+    all["houseModels"] = models
     let rooms = all["rooms"] as? [[String: Any]] ?? []
     all["rooms"] = rooms.map { room -> [String: Any] in
       var kept = room
@@ -532,9 +535,11 @@ struct OutRecord: Codable {
   func unsentText() -> String {
     var out: [[String: Any]] = []
     var listed = Set<Int>()
-    for s in store?.everything() ?? [] where !s.rooms.isEmpty {
+    for s in store?.everything() ?? [] {
       let n = s.jobNumber
-      if n > 0, let r = records[n], r.assumed || r.stopped || gone(r), r.signature == Self.signature(s) { continue }
+      let unfinished = !(store?.leftovers(n).isEmpty ?? true) // a scan that stopped partway and hasn't been recovered
+      if s.rooms.isEmpty && !unfinished { continue }
+      if !unfinished, n > 0, let r = records[n], r.assumed || r.stopped || gone(r), r.signature == Self.signature(s) { continue }
       out.append(["kind": "scan", "job": max(0, n), "name": s.jobName, "count": 1])
       listed.insert(n)
     }

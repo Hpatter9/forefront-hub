@@ -69,9 +69,11 @@ final class ScanStore: ObservableObject {
   /// Every scan on the phone, on a job or not.
   func everything() -> [JobScan] {
     let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-    return names.compactMap { n -> JobScan? in
-      guard n.hasSuffix(".json"), let num = Int(n.dropLast(5)) else { return nil }
-      return scans[num] ?? load(num)
+    // A first scan that never got to Finish has only its folder.
+    let numbers = Set(names.compactMap { Int($0.hasSuffix(".json") ? String($0.dropLast(5)) : $0) })
+    return numbers.compactMap { num -> JobScan? in
+      if let s = scans[num] ?? load(num) { return s }
+      return leftovers(num).isEmpty ? nil : JobScan(jobNumber: num, jobName: "", address: "", rooms: [])
     }
     .sorted { $0.jobNumber < $1.jobNumber }
   }

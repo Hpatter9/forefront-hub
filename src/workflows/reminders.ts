@@ -1,3 +1,4 @@
+import { emailOf } from "../connectors/gmail/mime.js";
 import { handoffReview } from "./contractSigned.js";
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
@@ -436,7 +437,7 @@ export async function pulse(hub: Hub, j: Job): Promise<Job["pulse"]> {
   return { lastTouchAt: touches[0]?.at ?? "", lastTouch: touches[0]?.what ?? "", lastMineAt, waiting, proposalAmount: detail?.proposalAmount ?? null, checkedAt: new Date().toISOString(), gmailCheckedAt, adjusterTouchAt: adjNow.at ?? "", adjusterTouch: adjNow.what ?? "", adjusterGuess };
 }
 
-const address = (from: string) => from.match(/[\w.+-]+@[\w.-]+/)?.[0]?.toLowerCase() ?? "";
+const address = emailOf;
 
 /** Insurers' and independent adjusting firms' mail domains (an adjuster writing from one of these is evidence enough). */
 const INSURER = /(statefarm|allstate|usaa|farmers|libertymutual|safeco|travelers|amfam|americanfamily|nationwide|progressive|chubb|thehartford|hartford|cinfin|auto-owners|autoowners|erie|homesite|assurant|metlife|kemper|mercury|amica|countryfinancial|shelter|westfield|acuity|grange|pemco|encompass|plymouthrock|hanover|selective|qbe|aig|zurich|crawco|crawford|sedgwick|seibels|eberl|pilotcat|alacrity|cunningham|lindsey|ncaclaims|claimsolutions|claims|adjust|insurance|ins\.)/i;

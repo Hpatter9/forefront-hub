@@ -920,7 +920,7 @@
           const from = emailOf(h("from"));
           const person = byEmail.get(from);
           if (!from || from === me || !person || !emailOf(h("to")) || !h("to").toLowerCase().includes(me)) continue;
-          out.push({ threadId: t.id, at: new Date(Number(last.internalDate) || h("date")).toISOString(), from: person.name, fromEmail: from, messageId: h("message-id"), references: h("references"), subject: h("subject") || "(no subject)", snippet: (last.snippet || "").slice(0, 160), jobNumber: person.jobs?.[0]?.jobNumber || null, job: person.jobs?.[0] ? `#${person.jobs[0].jobNumber} ${person.jobs[0].name}` : "" });
+          out.push({ threadId: t.id, at: new Date(Number(last.internalDate) || h("date")).toISOString(), from: person.name, fromEmail: from, messageId: h("message-id"), references: h("references"), subject: h("subject") || "(no subject)", snippet: (last.snippet || "").slice(0, 160), jobNumber: person.jobs?.[0]?.jobNumber || null, jobNumbers: (person.jobs || []).map((x) => x.jobNumber), job: person.jobs?.[0] ? `#${person.jobs[0].jobNumber} ${person.jobs[0].name}` : "" });
         }
       }));
       out.sort((a, b) => b.at.localeCompare(a.at));
@@ -1057,7 +1057,9 @@
       const time = (iso) => (/T/.test(iso || "") ? new Date(iso).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }).replace(":00", "").replace(" ", "").toLowerCase() : "All day");
       const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
       const now = [], later = [];
-      for (const m of d.email.items) if (!noReply(m, cards) && !replyGone(m, cardOf(m.jobNumber))) now.push({ id: `e:${m.threadId}`, kind: "email", warn: true, title: `Reply to ${m.from}`, sub: `Waiting on you · ${m.subject}`, threadId: m.threadId, at: m.at, from: m.from, fromEmail: m.fromEmail, messageId: m.messageId, references: m.references, jobNumber: m.jobNumber, subject: m.subject, snippet: m.snippet });
+      // Someone on several jobs (an adjuster): dealt with only when it's dealt with on each of them.
+      const goneEverywhere = (m) => { const on = m.jobNumbers?.length ? m.jobNumbers : [m.jobNumber]; return on.every((n) => replyGone(m, cardOf(n))); };
+      for (const m of d.email.items) if (!noReply(m, cards) && !goneEverywhere(m)) now.push({ id: `e:${m.threadId}`, kind: "email", warn: true, title: `Reply to ${m.from}`, sub: `Waiting on you · ${m.subject}`, threadId: m.threadId, at: m.at, from: m.from, fromEmail: m.fromEmail, messageId: m.messageId, references: m.references, jobNumber: m.jobNumber, subject: m.subject, snippet: m.snippet });
       for (const e of d.calendar.items) (e.day === d.today ? now : later).push({ id: `c:${e.start}:${e.title}`, kind: "cal", title: `${e.day === d.today ? "" : "Tomorrow "}${/T/.test(e.start || "") && dayOf(e.start) < d.today ? `Until ${time(e.end)}` : time(e.start)} ${e.title}`, sub: e.location || "", location: e.location || "" });
       for (const t of d.tasks.items) (t.due && t.due <= d.today ? now : later).push({ id: `t:${t.id}`, kind: "task", task: t.id, list: t.list, title: t.title, sub: !t.due ? "Task" : t.due < d.today ? "Task · overdue" : t.due === d.today ? "Task · due today" : "Task · due tomorrow" });
       for (const j of d.leads.items) if (!j.walk && !walkKnown(j, cardOf(j.jobNumber), d.calendar.items) && !gone(j.jobNumber, "walk")) now.push({ id: `l:${j.jobNumber}`, kind: "job", jobNumber: j.jobNumber, title: `Book a walk with ${j.name}`, sub: `${j.stage}${j.days != null ? ` · ${plural(j.days, "day")}` : ""}` });
