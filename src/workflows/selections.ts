@@ -71,8 +71,13 @@ export const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-$
 export function setCategories(hub: Hub, n: number, plan: Omit<Category, "id" | "status" | "picks">[], builtFrom: string): Selections {
   const old = loadSelections(hub, n);
   const key = (c: { name: string; room?: string }) => `${slug(c.name)}|${slug(c.room ?? "")}`;
-  const cats: Category[] = plan.map((c) => {
-    const prev = old.categories.find((o) => key(o) === key(c)) ?? old.categories.find((o) => slug(o.name) === slug(c.name));
+  // Each old category carries over once: to the same name and room first, then to the first of that name.
+  const used = new Set<Category>();
+  const take = (match: (o: Category) => boolean) => { const o = old.categories.find((x) => !used.has(x) && match(x)); if (o) used.add(o); return o; };
+  const exact = plan.map((c) => take((o) => key(o) === key(c)));
+  const from = plan.map((c, i) => exact[i] ?? take((o) => slug(o.name) === slug(c.name)));
+  const cats: Category[] = plan.map((c, i) => {
+    const prev = from[i];
     return { ...c, budgetTotal: round(c.budgetTotal || c.budgetPerUnit * c.quantity), id: prev?.id ?? `${slug(c.name)}-${Math.random().toString(36).slice(2, 6)}`, status: prev?.status ?? "needed", picks: prev?.picks ?? [] };
   });
   // Categories that had picks but aren't in the new plan stay, so nothing a customer sent is lost.

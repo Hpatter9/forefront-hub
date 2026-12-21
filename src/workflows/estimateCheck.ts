@@ -90,14 +90,41 @@ const money = (n: number) => `$${n.toFixed(2)}`;
 const near = (a: number, b: number[]) => b.some((x) => Math.abs(a - x) < 0.011);
 const says = (b: number[]) => [...new Set(b)].map(money).join(" or ");
 
-interface Item { description?: string; quantity?: number; unit?: string; unit_price?: number; price_source?: string; trade?: string }
+interface Item { description?: string; note?: string; quantity?: number; unit?: string; unit_price?: number; price_source?: string; trade?: string }
 interface Estimate { price_list?: string; rooms?: { name?: string; floor_sf?: number; wall_sf?: number; ceiling_sf?: number; floor_perimeter_lf?: number }[]; sections?: { name?: string; option?: string; items?: Item[] }[] }
 
+/** An ITEL report as the check needs it; `unread` when Keystone hasn't summarised it, so its price isn't known. */
+export interface ItelFact { material: string; unitPrice: number | null; unit: string; file: string; unread?: boolean }
+
+const LABOR_MIN = /\blabor minimum\s*$/i;
+/**
+ * A labor minimum below the list's: the skill's rule charges the minimum less the labor already in the category, with
+ * the math in the note ("Labor minimum $322.48 less $53.02 ..."). This only checks that the sum adds up.
+ */
+function laborMinimum(tag: string, price: number, onList: number[], note: string, list: string): Omit<Finding, "where"> | null {
+  if (price > Math.max(...onList) + 0.011) return { level: "wrong", what: `${tag} is priced ${money(price)}; the ${list} list's minimum is ${says(onList)}.` };
+  const m = note.match(/\$\s?([\d,]+(?:\.\d+)?)\s+(?:less|minus)\s+\$\s?([\d,]+(?:\.\d+)?)/i);
+  if (!m) return near(price, onList) ? null : { level: "look", what: `${tag} is ${money(price)}, under the list's ${says(onList)}, and its note doesn't show the labor taken off. Check the math.` };
+  const [min, off] = [m[1], m[2]].map((x) => Number(x.replace(/,/g, "")));
+  if (!near(min, onList)) return { level: "wrong", what: `${tag}: its note starts from ${money(min)}, but the ${list} list's minimum is ${says(onList)}.` };
+  if (Math.abs(min - off - price) >= 0.011) return { level: "wrong", what: `${tag}: its note says ${money(min)} less ${money(off)}, which is ${money(min - off)}, but the line is priced ${money(price)}.` };
+  return null;
+}
+/** The price list's labor minimum for the same work as one worded the price book's way ("Electrical labor minimum"). */
+function listMinimumFor(desc: string, list: Map<string, number[]>): { name: string; price: number[] } | null {
+  const cat = (x: string) => x.toLowerCase().replace(LABOR_MIN, "").replace(/[\s-]+$/, "").trim();
+  const all = [...list].map(([k, price]) => ({ name: k.split("|")[0], price })).filter((x) => LABOR_MIN.test(x.name));
+  const same = all.filter((x) => cat(x.name) === cat(desc));
+  const hits = same.length ? same : all.filter((x) => cat(x.name).split(/\W+/)[0] === cat(desc).split(/\W+/)[0]);
+  return hits.length === 1 ? hits[0] : null;
+}
+
 /** The facts: prices against the skill's price files, quantities against the room's own measurements, plain slips. */
-export function checkFacts(hub: Hub, est: Estimate, itel: { material: string; unitPrice: number | null; unit: string; file: string }[] = []): Pick<EstimateCheck, "lines" | "pricesOk" | "findings"> {
+export function checkFacts(hub: Hub, est: Estimate, reports: ItelFact[] = []): Pick<EstimateCheck, "lines" | "pricesOk" | "findings"> {
   const p = priceFiles(hub.cfg.skillDir);
   const list = p.list.get(est.price_list ?? "") ?? new Map<string, number[]>();
   const findings: Finding[] = [];
+  const itel = reports.filter((x) => !x.unread), unread = reports.filter((x) => x.unread).map((x) => x.file.split("/").pop());
   let lines = 0, pricesOk = 0;
   const rooms = new Map((est.rooms ?? []).map((r) => [String(r.name ?? "").trim().toLowerCase(), r]));
   if (est.price_list && !p.list.has(est.price_list)) findings.push({ level: "look", where: "Price list", what: `The estimate uses price list ${est.price_list}, which isn't in the skill's price file, so list prices couldn't be checked.` });
@@ -121,12 +148,19 @@ export function checkFacts(hub: Hub, est: Estimate, itel: { material: string; un
       if (it.price_source === "xactimate") { pricesOk++; }
       else if (it.price_source === "itel") {
         const prices = itel.map((r) => r.unitPrice).filter((x): x is number => x != null);
-        if (!itel.length) findings.push({ level: "wrong", where, what: `${tag} says it's priced from an ITEL report, but there's no ITEL report on the job.` });
+        if (!reports.length) findings.push({ level: "wrong", where, what: `${tag} says it's priced from an ITEL report, but there's no ITEL report on the job.` });
+        else if (unread.length && !(prices.length && near(price, prices))) findings.push({ level: "look", where, what: `${tag} is priced from an ITEL report (${money(price)}), and Keystone hasn't read ${unread.join(", ")} yet. Check the price against the PDF.` });
         else if (prices.length && !near(price, prices)) findings.push({ level: "look", where, what: `${tag} is priced ${money(price)} "per ITEL", but the job's ITEL report${prices.length === 1 ? " says" : "s say"} ${says(prices)}. Check the unit (per SY vs per SF) and whether it includes installation.` });
         else pricesOk++;
       }
       else if (it.price_source === "estimated") findings.push({ level: "look", where, what: `${tag} is priced by estimate (${money(price)}), not from the price list or price book. Confirm the number.` });
-      else if (onList !== undefined) {
+      else if (onList !== undefined && LABOR_MIN.test(d) && price > 0) {
+        const f = laborMinimum(tag, price, onList, String(it.note ?? ""), est.price_list ?? "");
+        if (f) findings.push({ ...f, where }); else pricesOk++;
+      } else if (onList === undefined && LABOR_MIN.test(d) && listMinimumFor(d, list)) {
+        const x = listMinimumFor(d, list)!;
+        findings.push({ level: "look", where, what: `${tag} (${money(price)}) uses the price book's old labor minimum. The ${est.price_list} list has "${x.name}" at ${says(x.price)}, less the labor already there.` });
+      } else if (onList !== undefined) {
         if (near(price, onList)) pricesOk++;
         else if (it.price_source === "price_book" && inBook !== undefined && near(price, inBook)) findings.push({ level: "look", where, what: `${tag} uses the price book's ${money(price)}, but it's on the ${est.price_list} list at ${says(onList)}.` });
         else findings.push({ level: "wrong", where, what: `${tag} is priced ${money(price)}; the ${est.price_list} list says ${says(onList)} per ${u}.` });
@@ -137,7 +171,8 @@ export function checkFacts(hub: Hub, est: Estimate, itel: { material: string; un
       // Quantity against the room it's in, when the section is a measured room.
       if (room && q > 0) {
         const lower = d.toLowerCase(), U = u.toUpperCase();
-        const floor = Number(room.floor_sf) || 0, walls = Number(room.wall_sf) || 0, ceil = Number(room.ceiling_sf) || 0, perim = Number(room.floor_perimeter_lf) || 0;
+        const floor = Number(room.floor_sf) || 0, walls = Number(room.wall_sf) || 0, ceil = Number(room.ceiling_sf) || floor, // (left out, it's the same as the floor)
+          perim = Number(room.floor_perimeter_lf) || 0;
         const over = (limit: number, what: string) => { if (limit > 0 && q > limit * 1.15 + 1) findings.push({ level: "look", where, what: `${tag}: ${q} ${u} is more than the room's ${what} (${Math.round(limit * 10) / 10} ${u}).` }); };
         if (U === "SF" && /floor|vinyl|carpet|pad\b|underlayment|laminate|hardwood|tile floor|lvp|lvt/.test(lower) && !/wall|ceiling/.test(lower)) over(floor, "floor");
         else if (U === "SF" && /ceiling/.test(lower) && !/wall/.test(lower)) over(ceil, "ceiling");
@@ -211,7 +246,7 @@ export async function checkEstimate(hub: Hub, n: number, o: { review?: boolean }
   let est: Estimate;
   try { est = JSON.parse(readFileSync(f, "utf8")); } catch (e) { return { at: new Date().toISOString(), lines: 0, pricesOk: 0, findings: [{ level: "wrong", where: "Estimate", what: `estimate.json can't be read: ${(e as Error).message}` }], review: [], reviewNote: "" }; }
   const { itelReports } = await import("./itel.js");
-  const itel = (await itelReports(hub, n, { cachedOnly: true }).catch(() => [])).filter((r) => r.summary).map((r) => ({ material: r.summary!.material, unitPrice: r.summary!.unitPrice, unit: r.summary!.unit, file: r.file }));
+  const itel = (await itelReports(hub, n, { cachedOnly: true }).catch(() => [])).map((r): ItelFact => (r.summary ? { material: r.summary.material, unitPrice: r.summary.unitPrice, unit: r.summary.unit, file: r.file } : { material: "", unitPrice: null, unit: "", file: r.file, unread: true }));
   const facts = checkFacts(hub, est, itel);
   const r = o.review === false ? { review: [], note: "" } : await reviewAgainstSources(hub, n, est);
   return { at: new Date().toISOString(), ...facts, review: r.review, reviewNote: r.note };

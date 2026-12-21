@@ -49,3 +49,95 @@ describe("getting a job ready for the Claude app (the subscription)", () => {
     expect(existsSync(nodePath.join(r.folder, "Job brief (2).md"))).toBe(false);
   });
 });
+
+describe("what goes in the hand-off folder", () => {
+  async function job() {
+    const { mkdirSync } = await import("node:fs");
+    const nodePath = await import("node:path");
+    const t = testHub();
+    t.hub.jobs.upsert(6100, { name: "Sample", address: "9 Nowhere Rd, Pueblo, CO" }); // (no CompanyCam project)
+    const put = (rel: string, text: string) => { const f = nodePath.join(t.hub.jobs.folder(6100), rel); mkdirSync(nodePath.dirname(f), { recursive: true }); writeFileSync(f, text); };
+    const { sendToDrive } = await import("../src/workflows/driveHandoff.js");
+    const { readFileSync } = await import("node:fs");
+    const send = async (action: "convert" | "revise" | "add" | "estimate" | "agreement", note = "") => {
+      process.env.JOBS_IN_DRIVE = "on";
+      try { return { ...(await sendToDrive(t.hub, 6100, action, note)), request: readFileSync(t.hub.jobs.path(6100, "for-claude", "Request.md"), "utf8"), brief: readFileSync(t.hub.jobs.path(6100, "for-claude", "Job brief.md"), "utf8") }; }
+      finally { delete process.env.JOBS_IN_DRIVE; }
+    };
+    return { ...t, put, send };
+  }
+
+  it("Convert sends the Xactimate PDF it names, and the brief lists the job's other documents", async () => {
+    const { put, send } = await job();
+    put("files/Alpha carrier Xactimate.pdf", "%PDF x");
+    put("files/Homeowner wish list.pdf", "%PDF w");
+    const r = await send("convert");
+    expect(r.files).toContain("Alpha carrier Xactimate.pdf");
+    expect(r.request).toMatch(/Attached: .*Alpha carrier Xactimate\.pdf/);
+    expect(r.brief).toMatch(/Other documents on the job[\s\S]*files\/Homeowner wish list\.pdf/);
+    expect(r.warning).toBe("");
+  });
+
+  it("says so when there's nothing to convert or to revise", async () => {
+    const { send } = await job();
+    expect((await send("convert")).warning).toMatch(/no Xactimate PDF/);
+    const r = await send("revise", "add a closet");
+    expect(r.warning).toMatch(/no estimate on this job/);
+    expect(r.request).toMatch(/no estimate on this job in Keystone: ask me/);
+  });
+
+  it("Revise sends the estimate PDFs when there's no estimate.json, and says what's really attached", async () => {
+    const { put, send } = await job();
+    put("estimate/Doe - Reconstruction Estimate.pdf", "%PDF e");
+    put("estimate/Doe - Itemized Estimate.pdf", "%PDF i");
+    const r = await send("revise", "add a closet");
+    expect(r.files).toEqual(expect.arrayContaining(["Doe - Reconstruction Estimate.pdf", "Doe - Itemized Estimate.pdf"]));
+    expect(r.request).toMatch(/there's no estimate\.json/);
+    expect(r.request).toMatch(/The change: add a closet/);
+    put("estimate/estimate.json", "{}");
+    const j = await send("agreement");
+    expect(j.files).toContain("estimate.json");
+    expect(j.request).toMatch(/estimate\.json is the estimate as it stands/);
+  });
+
+  it("sends the newest iPhone scan and scope walk first, no file twice, and names what was left out", async () => {
+    const { put, send } = await job();
+    for (let d = 1; d <= 6; d++) {
+      put(`sketch/room-scan-6100-2026120${d}-0900.json`, `{"d":${d}}`);
+      put(`sketch/room-scan-6100-2026120${d}-0900.png`, `png ${d}`);
+      put(`sketch/scope-walk-6100-2026120${d}-0900.pdf`, `%PDF ${d}`);
+    }
+    put("sketch/DocuSketch plan.pdf", "%PDF ds");
+    const r = await send("estimate");
+    expect(r.files).toEqual(expect.arrayContaining(["room-scan-6100-20261206-0900.json", "room-scan-6100-20261206-0900.png", "scope-walk-6100-20261206-0900.pdf", "DocuSketch plan.pdf"]));
+    expect(r.files.filter((f) => /\(2\)/.test(f))).toEqual([]);
+    expect(r.skipped.length).toBe(19 - 10);
+    expect(r.brief).toMatch(/Left out of this folder[\s\S]*room-scan-6100-20261201-0900\.png/);
+  });
+
+  it("a follow-up has a text that reached the PC late, whatever its date, and not the ones that went", async () => {
+    const { hub, put, send } = await job();
+    const text = (at: string, t: string) => ({ at, fromMe: false, who: "Pat Sample", role: "customer", text: t });
+    const early = text("2026-12-08T17:00:00.000Z", "The hall floor is cupping");
+    put("notes/texts.json", JSON.stringify([early]));
+    await send("estimate");
+    put("estimate/estimate.json", "{}"); // it came back
+    put("notes/texts.json", JSON.stringify([early, text("2026-12-09T17:00:00.000Z", "Please also replace the hall carpet")]));
+    const r = await send("add", "hall carpet");
+    expect(r.brief).toContain("Please also replace the hall carpet");
+    expect(r.brief).not.toContain("The hall floor is cupping");
+    void hub;
+  });
+
+  it("Convert knows Xactimate's own file names, and counts one that came by email", async () => {
+    const { handoffHas } = await import("../src/workflows/claudeHandoff.js");
+    const { hub, put, send } = await job();
+    const n = 6100;
+    expect(handoffHas(hub, n)).toEqual({ estimate: false, xactimate: false });
+    put("email/Carrier Xactimate.pdf", "%PDF c");
+    expect(handoffHas(hub, n).xactimate).toBe(true);
+    put("files/Roofer estimate.pdf", "%PDF r");
+    put("files/SAMPLE-DENVER-RC.pdf", "%PDF s");
+    expect((await send("convert")).files).toEqual(expect.arrayContaining(["SAMPLE-DENVER-RC.pdf", "Carrier Xactimate.pdf"]));
+  });
+});

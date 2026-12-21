@@ -4342,7 +4342,7 @@ function renderHandoff(d) {
     <p style="margin:12px 0 4px"><b>2. What do you want?</b></p>
     <div class="hacts">${HANDOFF.map(([k, v]) => `<button type="button" class="${k === handoffAct ? "on" : ""}" data-hact="${k}">${esc(v)}</button>`).join("")}</div>
     <textarea id="ho-note" rows="2" placeholder="${handoffAct === "add" ? "What the customer wants added (e.g. the basement bedroom and hall, new DocuSketch above)" : handoffAct === "revise" ? "What to change (e.g. make the hallway LVP instead of carpet)" : handoffAct === "agreement" ? "What they picked, with the product links (optional)" : "Anything to add for the AI (optional)"}"></textarea>
-    <p style="margin:12px 0 4px"><b>3. Send it:</b> press <b>Send to AI</b>, then in your AI chat (Claude, ChatGPT or Antigravity) say what you want on job ${d.job.jobNumber}. When it finishes, the PDFs come back here by themselves within a couple of minutes (or press <b>Get what the AI made</b>).${handoffAct === "add" || handoffAct === "revise" ? " Only what's new since the last send goes; the rest is listed, not sent again." : ""}</p>
+    <p style="margin:12px 0 4px"><b>3. Send it:</b> press <b>Send to AI</b>, then in your AI chat (Claude, ChatGPT or Antigravity) say what you want on job ${d.job.jobNumber}. When it finishes, the PDFs come back here by themselves about ten minutes after it's done saving (or, sooner, press <b>Get what the AI made</b>).${handoffAct === "add" || handoffAct === "revise" ? " Only what's new since the last send goes; the rest is listed, not sent again." : ""}</p>
     <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" type="button" id="ho-drive">Send to AI</button><button class="btn" type="button" id="ho-drive-get">Get what the AI made</button><button class="btn" type="button" id="ho-folder">Show the job's files</button></div>
   </div>`;
   renderEstState();
@@ -4350,6 +4350,10 @@ function renderHandoff(d) {
   $("#ho-add").addEventListener("click", () => $("#est-pick").click());
   $("#ho-folder").addEventListener("click", async () => { try { const r = await api(`/api/jobs/${d.job.jobNumber}/open-folder`, { method: "POST", body: {} }); snack(`Opened ${r.folder}`); } catch (e) { log(e.message, "t-err"); } });
   $("#ho-drive").addEventListener("click", async () => {
+    // Nothing for the AI to work from: said before anything is sent.
+    const cur = estData?.job?.jobNumber === d.job.jobNumber ? estData : d;
+    const lacks = ["revise", "add", "agreement", "selections"].includes(handoffAct) && cur.has?.estimate === false ? "There's no estimate on this job yet for the AI to work from." : handoffAct === "convert" && cur.has?.xactimate === false ? "There's no Xactimate PDF in this job's files to convert." : "";
+    if (lacks && !confirm(`${lacks} Drop the PDF on this page first, or send it anyway?`)) return;
     try { await api(`/api/jobs/${d.job.jobNumber}/drive-send`, { method: "POST", body: { action: handoffAct, note: $("#ho-note")?.value || "" } }); snack("Getting the job's files together for your AI. This takes a minute or two; you'll see a message when it's ready."); }
     catch (e) { snack(e.message); }
   });

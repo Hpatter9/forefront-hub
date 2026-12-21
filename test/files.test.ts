@@ -133,3 +133,30 @@ describe("room scans from the iPhone app", () => {
     expect(existsSync(hub.jobs.path(9001, "sketch", "room-scan-9001-20261125-1410.json"))).toBe(true);
   });
 });
+
+describe("Homebase documents with the same name", () => {
+  it("each keep their own file, and ones already saved over each other are fetched again", async () => {
+    const { mkdirSync } = await import("node:fs");
+    const { hub, homebase, root } = testHub(true);
+    await pullJob(hub, 9001);
+    const docs = [1, 2, 3].map((v) => {
+      const f = path.join(root, `v${v}`, v === 3 ? "young-rc.PDF" : "YOUNG-RC.pdf");
+      mkdirSync(path.dirname(f), { recursive: true });
+      writeFileSync(f, `%PDF v${v}`);
+      return { doc: { ...mockDoc(f, "other"), id: `d${v}`, createdAt: "2026-12-01T10:00:00Z" }, file: f };
+    });
+    homebase.docs.set(9001, docs);
+    const r = await syncFiles(hub, 9001);
+    const text = (x: { localFile?: string }) => readFileSync(path.join(hub.jobs.folder(9001), x.localFile!), "utf8");
+    expect(r.docs.map(text)).toEqual(["%PDF v1", "%PDF v2", "%PDF v3"]);
+    expect(new Set(r.docs.map((d) => d.localFile!.toLowerCase())).size).toBe(3);
+    // As an older version left it: v2 and v3 recorded under one file, which holds v3.
+    const idx = hub.jobs.path(9001, "homebase", "index.json");
+    const index = JSON.parse(readFileSync(idx, "utf8"));
+    writeFileSync(hub.jobs.path(9001, "homebase", index.d2.file), "%PDF v3");
+    index.d3.file = index.d2.file;
+    writeFileSync(idx, JSON.stringify(index));
+    expect((await syncFiles(hub, 9001)).docs.map(text)).toEqual(["%PDF v1", "%PDF v2", "%PDF v3"]);
+    expect((await syncFiles(hub, 9001)).downloaded).toEqual([]);
+  });
+});

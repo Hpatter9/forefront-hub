@@ -251,7 +251,7 @@ describe("cutting and removing recordings", () => {
     expect(r.status).toBe(0);
     utimesSync(f, at, at);
     const [w] = await scanWalks(t.hub, { now: new Date(at.getTime() + 3600e3), transcriber: async () => ({ ...notes(), cuts: [[40, 60]] }) });
-    const said = trimWalkAudio(t.hub, w.id);
+    const said = await trimWalkAudio(t.hub, w.id);
     expect(said).toMatch(/Trimmed the audio from 1 to 0 min \(1 stretch that weren't the walk and long silences cut\)/);
     const copy = t.hub.jobs.path(9001, "notes", "walks", w.notesFile!.split("/").pop()!.replace(/\.md$/, ".m4a"));
     const len = (file: string) => Number((spawnSync(ff, ["-hide_banner", "-i", file], { encoding: "utf8" }).stderr.match(/Duration: (\d+):(\d+):([\d.]+)/) ?? []).slice(1).reduce((a, x, i) => a + Number(x) * [3600, 60, 1][i], 0));
@@ -260,5 +260,151 @@ describe("cutting and removing recordings", () => {
     expect(len(f)).toBeGreaterThan(59); // the original is untouched
     removeWalk(t.hub, w.id);
     expect(existsSync(copy)).toBe(false);
+  });
+});
+
+describe("recordings keep to themselves", () => {
+  const night = () => { const d = new Date(Date.now() - 2 * 864e5); d.setHours(22, 0, 0, 0); return d; };
+  const pine = () => notes({ transcript: "We're at 45 Pine Ave looking at the kitchen." }); // job 9002
+  const folder = async (t: ReturnType<typeof setup>, n: number) => { const { readdirSync } = await import("node:fs"); const d = t.hub.jobs.path(n, "notes", "walks"); return existsSync(d) ? readdirSync(d).sort() : []; };
+
+  it("two from the same minute on one job are both kept, and doing one over replaces only its own notes", async () => {
+    const { walkNotesText } = await import("../src/workflows/walks.js");
+    const t = setup(), at = night();
+    t.rec("New Recording 12.m4a", at); t.rec("New Recording 13.m4a", at);
+    const said = (f: string) => async () => ({ ...pine(), summary: `This is ${f}` });
+    const fresh = await scanWalks(t.hub, { transcriber: (f) => said(path.basename(f))() });
+    expect(fresh.map((w) => w.jobNumber)).toEqual([9002, 9002]);
+    expect((await folder(t, 9002)).filter((f) => f.endsWith(".md"))).toHaveLength(2);
+    for (const w of fresh) expect(walkNotesText(t.hub, w.id)).toContain(`This is ${w.name}`);
+    await scanWalks(t.hub, { only: "New Recording 13.m4a", redo: true, transcriber: said("13 done over") });
+    expect((await folder(t, 9002)).filter((f) => f.endsWith(".md"))).toHaveLength(2);
+    expect(walkNotesText(t.hub, fresh[0].id)).toContain("This is New Recording 12.m4a");
+  });
+
+  it("what Hunter does to one while another is transcribed stands", async () => {
+    const { removeWalk } = await import("../src/workflows/walks.js");
+    const t = setup(), at = night();
+    t.rec("a.m4a", at); t.rec("gone.m4a", at);
+    await scanWalks(t.hub, { transcriber: async () => notes({ transcript: "Just some notes." }) });
+    const [a, gone] = ["a.m4a", "gone.m4a"].map((n) => walks(t.hub).find((w) => w.name === n)!);
+    expect(a.status).toBe("needs-job");
+    t.rec("b.m4a", at);
+    await scanWalks(t.hub, { transcriber: async () => { fileWalk(t.hub, a.id, 9002); removeWalk(t.hub, gone.id); return pine(); } });
+    expect(walks(t.hub).find((w) => w.id === a.id)).toMatchObject({ status: "filed", jobNumber: 9002 });
+    expect(walks(t.hub).find((w) => w.id === gone.id)).toMatchObject({ summary: "(removed)" });
+    expect(walks(t.hub)).toHaveLength(3);
+  });
+
+  it("waits for Gemini's daily limit to reset instead of giving up", async () => {
+    const { walkFolder } = await import("../src/workflows/walks.js");
+    const t = setup(), start = Date.now() + 3600e3;
+    t.rec("long day.m4a", night());
+    let asked = 0;
+    const out = async () => { asked++; throw new Error("Gemini: gemini-3.5-flash hit its daily quota (limit)"); };
+    for (let i = 0; i < 10; i++) await scanWalks(t.hub, { now: new Date(start + i * 15 * 60e3), transcriber: out });
+    expect(asked).toBeLessThanOrEqual(2); // (the reset may fall in between)
+    expect(walks(t.hub)).toEqual([]); // not marked as failed
+    expect(walkFolder(t.hub, new Date(start))[0].waiting).toMatch(/free limit is used up/);
+    for (let d = 1; d <= 7; d++) await scanWalks(t.hub, { now: new Date(start + d * 25 * 3600e3), transcriber: out });
+    expect(walks(t.hub)).toEqual([]);
+    expect(await scanWalks(t.hub, { now: new Date(start + 9 * 25 * 3600e3), transcriber: async () => pine() })).toHaveLength(1);
+  });
+
+  it("moves the only audio copy along when the original is gone", async () => {
+    const { refileWalk } = await import("../src/workflows/walks.js");
+    const { rmSync } = await import("node:fs");
+    const t = setup(), at = night();
+    const f = t.rec("Voice 050.m4a", at);
+    const [w] = await scanWalks(t.hub, { transcriber: async () => pine() });
+    rmSync(f);
+    refileWalk(t.hub, w.id, 9001);
+    expect(await folder(t, 9002)).toEqual([]);
+    expect((await folder(t, 9001)).map((x) => path.extname(x))).toEqual([".m4a", ".md"]);
+  });
+
+  it("a long one that stops partway carries on from the pieces it has", async () => {
+    const { ffmpegPath } = await import("../src/workflows/walks.js");
+    const ff = ffmpegPath();
+    if (!ff) return;
+    const { spawnSync } = await import("node:child_process");
+    const t = setup();
+    t.hub.cfg.ai = { provider: "gemini", geminiKey: "k", geminiModel: "m", geminiFastModel: "f" };
+    const f = t.rec("Voice 051.m4a", new Date(Date.now() - 3600e3));
+    spawnSync(ff, ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "1200", "-c:a", "aac", "-f", "mp4", f]);
+    t.hub.gemini = new MockGemini((_r, i) => { if (i === 2) throw new Error("the request was refused"); return `Hunter: part ${i + 1}`; });
+    await expect(transcribe(t.hub, f)).rejects.toThrow(/refused/);
+    const g = (t.hub.gemini = new MockGemini((req) => (req.jsonSchema ? JSON.stringify(notes()) : "Hunter: part 3")));
+    const n = await transcribe(t.hub, f);
+    expect(g.uploads).toHaveLength(1); // only the third piece
+    expect(n.transcript).toBe("Hunter: part 1\nHunter: part 2\nHunter: part 3");
+  });
+
+  it("trimming twice gives the same audio, without holding up the app, and never cuts an already cut copy again", async () => {
+    const { ffmpegPath, trimWalkAudio } = await import("../src/workflows/walks.js");
+    const ff = ffmpegPath();
+    if (!ff) return;
+    const { spawnSync } = await import("node:child_process");
+    const { rmSync } = await import("node:fs");
+    const t = setup(), at = night();
+    const f = path.join(t.dir, "Voice 052.m4a");
+    spawnSync(ff, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:r=8000:d=240", "-c:a", "aac", f]);
+    utimesSync(f, at, at);
+    const [w] = await scanWalks(t.hub, { transcriber: async () => ({ ...pine(), cuts: [[30, 150]] }) });
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 5);
+    const first = trimWalkAudio(t.hub, w.id);
+    expect(await trimWalkAudio(t.hub, w.id)).toMatch(/already being trimmed/);
+    expect(await first).toMatch(/from 4 to 2 min/);
+    clearInterval(timer);
+    expect(ticks).toBeGreaterThan(3); // the rest of Keystone kept running
+    expect(await trimWalkAudio(t.hub, w.id)).toMatch(/from 4 to 2 min/);
+    rmSync(f); // the original is cleared out: only the cut copy is left
+    expect(await trimWalkAudio(t.hub, w.id)).toMatch(/from 2 to 2 min \(long silences cut\)/);
+  });
+
+  it("doing one over that fails keeps the notes on the job, and a lost record doesn't leave two copies", async () => {
+    const t = setup(), at = night();
+    t.rec("Voice 060.m4a", at);
+    const [w] = await scanWalks(t.hub, { transcriber: async () => pine() });
+    const shown: string[] = [];
+    t.hub.notice = (m) => shown.push(m);
+    for (const why of ["the request was refused", "Gemini: x hit its daily quota (limit)"]) await scanWalks(t.hub, { only: "Voice 060.m4a", redo: true, transcriber: async () => { throw new Error(why); } });
+    expect(walks(t.hub)).toEqual([w]);
+    expect(shown).toHaveLength(2);
+    expect(shown[0]).toMatch(/notes it already had are kept/);
+    // An older version turned the record into an error; its notes are still on the job.
+    writeFileSync(path.join(t.hub.cfg.stateDir, "walks.json"), JSON.stringify([{ ...w, status: "error", jobNumber: undefined, notesFile: undefined }]));
+    await scanWalks(t.hub, { only: "Voice 060.m4a", redo: true, transcriber: async () => pine() });
+    expect(jobWalks(t.hub, 9002)).toHaveLength(1);
+  });
+
+  it("waits only until the first Gemini model is free, and still does an old recording he asked for", async () => {
+    const t = setup(), at = night(), now = Date.now() + 3600e3;
+    t.hub.cfg.walks.since = new Date(Date.now() - 1000).toISOString();
+    t.rec("Voice 061.m4a", at);
+    t.hub.gemini = Object.assign(new MockGemini(() => ""), { status: () => ({ resting: [{ until: new Date(now + 5 * 60e3).toISOString() }, { until: new Date(now + 9 * 3600e3).toISOString() }] }) });
+    const out = async () => { throw new Error("Gemini: x hit its daily quota (limit)"); };
+    expect(await scanWalks(t.hub, { now: new Date(now), only: "Voice 061.m4a", transcriber: out })).toEqual([]);
+    expect(await scanWalks(t.hub, { now: new Date(now + 60e3), transcriber: async () => pine() })).toEqual([]);
+    expect(await scanWalks(t.hub, { now: new Date(now + 15 * 60e3), transcriber: async () => pine() })).toHaveLength(1);
+  });
+
+  it("a recording moved while it's being trimmed is trimmed in its new job", async () => {
+    const { ffmpegPath, refileWalk, trimWalkAudio } = await import("../src/workflows/walks.js");
+    const ff = ffmpegPath();
+    if (!ff) return;
+    const { spawnSync } = await import("node:child_process");
+    const t = setup(), at = night(), f = path.join(t.dir, "Voice 062.m4a");
+    spawnSync(ff, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:r=8000:d=120", "-c:a", "aac", f]);
+    utimesSync(f, at, at);
+    const [w] = await scanWalks(t.hub, { transcriber: async () => ({ ...pine(), cuts: [[30, 90]] }) });
+    const first = trimWalkAudio(t.hub, w.id);
+    refileWalk(t.hub, w.id, 9001);
+    expect(await trimWalkAudio(t.hub, w.id)).toMatch(/already being trimmed/);
+    expect(await first).toBe("");
+    for (let i = 0; i < 200 && !walks(t.hub)[0].trimmed; i++) await new Promise((r) => setTimeout(r, 50));
+    expect(walks(t.hub)[0]).toMatchObject({ jobNumber: 9001, trimmed: expect.stringMatching(/from 2 to 1 min/) });
+    expect(await folder(t, 9002)).toEqual([]);
   });
 });

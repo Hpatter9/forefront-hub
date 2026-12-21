@@ -40,6 +40,8 @@ export interface Hub {
   skill: EstimateSkill;
   approver: Approver;
   say: (msg: string) => void;
+  /** Shows a message on screen for a few seconds: a problem Hunter should see (`say` only reaches the activity log). */
+  notice?: (msg: string) => void;
   /** A draft was made for something Hunter asked for (the page opens it in Keystone's compose window). */
   onDraft?: (d: { threadId?: string; jobNumber?: number; subject: string; source: string }) => void;
 }

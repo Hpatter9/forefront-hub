@@ -56,3 +56,17 @@ describe("the sub work order", () => {
     await expect(makeSubReport(hub, 6600)).rejects.toThrow(/nothing to build a work order from/);
   });
 });
+
+describe("a big job with a lot unsettled", () => {
+  it("prints the questions over as many pages as they need", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const { PYTHON, testHub } = await import("./helpers.js");
+    const dir = testHub().root;
+    const order = path.join(dir, "order.json");
+    writeFileSync(order, JSON.stringify({ job_number: 1, customer: "Sample", questions: Array.from({ length: 90 }, (_, i) => `Room ${i + 1}: which walls get painted, and what color and sheen?`), rooms: [] }));
+    const out = execFileSync(PYTHON, [path.join(process.cwd(), "scripts", "sub_report.py"), order, "--out", dir], { encoding: "utf8" }).match(/-> (.*\.pdf)/)![1];
+    const text = execFileSync(PYTHON, ["-c", "import sys,pdfplumber\nprint('\\n'.join(p.extract_text() for p in pdfplumber.open(sys.argv[1]).pages))", out], { encoding: "utf8" });
+    expect(text).toContain("Room 1:");
+    expect(text).toContain("Room 90:");
+  });
+});

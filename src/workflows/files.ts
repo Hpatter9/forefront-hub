@@ -47,13 +47,35 @@ function standardKind(name: string): DocumentKind | undefined {
   return STANDARD_FILES.find((s) => name.endsWith(s.suffix))?.kind;
 }
 
+/** A name no other document of the job has (Windows sees "A.pdf" and "a.PDF" as one file): the day in front, then "(2)", "(3)"... */
+function freeName(name: string, createdAt: string, taken: Set<string>): string {
+  if (!taken.has(name.toLowerCase())) return name;
+  const dated = `${createdAt.slice(0, 10)} ${name}`.trim(), ext = path.extname(dated);
+  let next = dated;
+  for (let i = 2; taken.has(next.toLowerCase()); i++) next = `${dated.slice(0, dated.length - ext.length)} (${i})${ext}`;
+  return next;
+}
+
+/** Documents recorded under one file name (an older version saved them over each other): the one that's really there keeps it, the rest are fetched again. */
+function untangle(dir: string, index: Index) {
+  const byName = new Map<string, string[]>();
+  for (const [id, v] of Object.entries(index)) byName.set(v.file.toLowerCase(), [...(byName.get(v.file.toLowerCase()) ?? []), id]);
+  for (const ids of byName.values()) {
+    if (ids.length < 2) continue;
+    const f = path.join(dir, index[ids[0]].file), there = existsSync(f) ? sha256(f) : "";
+    const keeper = ids.find((id) => index[id].sha256 === there);
+    for (const id of ids) if (id !== keeper) delete index[id];
+  }
+}
+
 export async function syncFiles(hub: Hub, jobNumber: number): Promise<FileSyncResult> {
   if (!hub.homebase.documents || !hub.homebase.downloadDocument) return { docs: [], downloaded: [], toUpload: localOnly(hub, jobNumber, new Set()) };
   const docs = await hub.homebase.documents(jobNumber);
   const dir = hub.jobs.path(jobNumber, "homebase");
   const indexFile = path.join(dir, "index.json");
   const index = readJson<Index>(indexFile, {});
-  const taken = new Set(Object.values(index).map((v) => v.file));
+  untangle(dir, index);
+  const taken = new Set([...Object.values(index).map((v) => v.file.toLowerCase()), "index.json"]);
   const downloaded: string[] = [];
 
   for (const doc of docs) {
@@ -63,10 +85,10 @@ export async function syncFiles(hub: Hub, jobNumber: number): Promise<FileSyncRe
       continue;
     }
     let name = known?.file ?? safeName(doc.fileName || doc.title || doc.id);
-    if (!known && taken.has(name)) name = `${doc.createdAt.slice(0, 10)} ${name}`;
+    if (!known) name = freeName(name, doc.createdAt, taken);
     await hub.homebase.downloadDocument(doc, path.join(dir, name));
     index[doc.id] = { file: name, sha256: doc.sha256, createdAt: doc.createdAt, title: doc.title };
-    taken.add(name);
+    taken.add(name.toLowerCase());
     downloaded.push(name);
     const kind = standardKind(doc.fileName);
     const target = hub.jobs.path(jobNumber, "estimate", doc.fileName);
