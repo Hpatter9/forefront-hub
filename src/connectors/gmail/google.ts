@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { google, type gmail_v1 } from "googleapis";
 import { GoogleAuth, openBrowser, SCOPES, type GoogleOpts } from "../google/auth.js";
-import { buildMime, decodeEntities, htmlToText, newMessageId } from "./mime.js";
+import { buildMime, decodeEntities, emailOf, htmlToText, INLINE_IMAGE, newMessageId, splitAddresses, uniqueNames } from "./mime.js";
 import type { DraftInput, DraftRef, DraftStatus, Label, MailClient, Message, ThreadSummary } from "./types.js";
 
 // modify = read, label (archive / mark read / star / trash) and send; compose = drafts. Claude and the workflows only
@@ -53,15 +53,16 @@ export class GoogleGmail implements MailClient {
     return (await this.sendAs()).html;
   }
 
-  async createDraft(d: DraftInput): Promise<DraftRef> {
+  private assertFiles(d: DraftInput) {
     for (const f of d.attachments) if (!existsSync(f)) throw new Error(`Attachment not found: ${f}`);
+  }
+
+  async createDraft(d: DraftInput): Promise<DraftRef> {
+    this.assertFiles(d);
     const { html, from } = await this.sendAs();
     const messageId = newMessageId();
-    const raw = Buffer.from(buildMime({ ...d, from, messageId, signatureHtml: html })).toString("base64url");
-    const { data } = await this.gmail().users.drafts.create({
-      userId: "me",
-      requestBody: { message: { raw, threadId: d.threadId } },
-    });
+    const mime = buildMime({ ...d, from, messageId, signatureHtml: html });
+    const { data } = await posted(mime, (raw, media) => this.gmail().users.drafts.create({ userId: "me", requestBody: { message: { raw, threadId: d.threadId } }, media }));
     // Label just this draft message (not the whole thread), so it shows under the label in Gmail too.
     if (d.labels?.length && data.message?.id) {
       try {
@@ -80,10 +81,10 @@ export class GoogleGmail implements MailClient {
 
   /** keepMessageId: the draft's Message-ID header, kept so Keystone still recognizes it once it's sent. */
   async updateDraft(draftId: string, d: DraftInput, keepMessageId?: string) {
-    for (const f of d.attachments) if (!existsSync(f)) throw new Error(`Attachment not found: ${f}`);
+    this.assertFiles(d);
     const { html, from } = await this.sendAs();
-    const raw = Buffer.from(buildMime({ ...d, from, messageId: keepMessageId || newMessageId(), signatureHtml: html })).toString("base64url");
-    const { data } = await this.gmail().users.drafts.update({ userId: "me", id: draftId, requestBody: { id: draftId, message: { raw, threadId: d.threadId } } });
+    const mime = buildMime({ ...d, from, messageId: keepMessageId || newMessageId(), signatureHtml: html });
+    const { data } = await posted(mime, (raw, media) => this.gmail().users.drafts.update({ userId: "me", id: draftId, requestBody: { id: draftId, message: { raw, threadId: d.threadId } }, media }));
     if (d.labels?.length && data.message?.id) {
       try {
         const ids = await Promise.all(d.labels.map((l) => this.ensureLabel(l)));
@@ -153,14 +154,10 @@ export class GoogleGmail implements MailClient {
 
   private async summary(id: string): Promise<ThreadSummary> {
     const th = await this.gmail().users.threads.get({ userId: "me", id, format: "metadata", metadataHeaders: ["Subject", "From", "Date", "To", "Cc"] });
-    const h = (m: gmail_v1.Schema$Message | undefined, n: string) => m?.payload?.headers?.find((x) => x.name === n)?.value ?? "";
+    const h = header;
     // A copy forwarded to office+<job#> only so Homebase logs it isn't part of the conversation: the thread is
     // described by its real emails (a thread of nothing but copies stays one copy, which the lists leave out).
     const all = th.data.messages ?? [];
-    const isCopy = (m: gmail_v1.Schema$Message) => {
-      const to = h(m, "To").match(/[\w.+-]+@[\w.-]+/g) ?? [];
-      return to.length > 0 && to.every((a) => /^office\+\d+@/i.test(a)) && !h(m, "Cc").trim();
-    };
     const real = all.filter((m) => !isCopy(m));
     const msgs = real.length ? real : all.slice(-1);
     const first = msgs[0];
@@ -190,11 +187,11 @@ export class GoogleGmail implements MailClient {
   }
 
   async send(d: DraftInput) {
-    for (const f of d.attachments) if (!existsSync(f)) throw new Error(`Attachment not found: ${f}`);
+    this.assertFiles(d);
     const { html, from } = await this.sendAs();
     const messageId = newMessageId();
-    const raw = Buffer.from(buildMime({ ...d, from, messageId, signatureHtml: html })).toString("base64url");
-    const { data } = await this.gmail().users.messages.send({ userId: "me", requestBody: { raw, threadId: d.threadId } });
+    const mime = buildMime({ ...d, from, messageId, signatureHtml: html });
+    const { data } = await posted(mime, (raw, media) => this.gmail().users.messages.send({ userId: "me", requestBody: { raw, threadId: d.threadId }, media }));
     return { id: data.id!, threadId: data.threadId!, messageId };
   }
 
@@ -225,12 +222,19 @@ export class GoogleGmail implements MailClient {
 
   async search(q: string, max = 15): Promise<ThreadSummary[]> {
     const { data } = await this.gmail().users.threads.list({ userId: "me", q, maxResults: max });
+    // A thread is described by its newest real email: an unsent draft isn't an answer, and a copy for Homebase's log
+    // isn't either. Threads with nothing but a draft are left out, unless drafts are what's being looked for.
+    const wantDrafts = /\b(in|is|label):"?drafts?\b/i.test(q);
     const out: ThreadSummary[] = [];
     for (const t of data.threads ?? []) {
       const th = await this.gmail().users.threads.get({ userId: "me", id: t.id!, format: "metadata", metadataHeaders: ["Subject", "From", "Date", "To", "Cc"] });
-      const last = th.data.messages?.at(-1);
-      const h = (n: string) => last?.payload?.headers?.find((x) => x.name === n)?.value ?? "";
-      out.push({ id: t.id!, subject: h("Subject"), from: h("From"), date: h("Date"), to: h("To"), cc: h("Cc"), snippet: decodeEntities(last?.snippet ?? ""), messageCount: th.data.messages?.length ?? 0 });
+      const all = (th.data.messages ?? []).filter((m) => wantDrafts || !m.labelIds?.includes("DRAFT"));
+      if (!all.length) continue;
+      const real = all.filter((m) => !isCopy(m));
+      const msgs = real.length ? real : all.slice(-1);
+      const last = msgs.at(-1)!;
+      const h = (n: string) => header(last, n);
+      out.push({ id: t.id!, subject: h("Subject"), from: h("From"), date: h("Date"), to: h("To"), cc: h("Cc"), snippet: decodeEntities(last.snippet ?? ""), messageCount: msgs.length, labelIds: [...new Set(msgs.flatMap((m) => m.labelIds ?? []))] });
     }
     return out;
   }
@@ -263,6 +267,53 @@ export class GoogleGmail implements MailClient {
   }
 }
 
+const header = (m: gmail_v1.Schema$Message | undefined, n: string) => m?.payload?.headers?.find((x) => x.name === n)?.value ?? "";
+
+/** A copy sent only to office+<job#> (no Cc), so Homebase logs the email. */
+function isCopy(m: gmail_v1.Schema$Message): boolean {
+  const to = header(m, "To").match(/[\w.+-]+@[\w.-]+/g) ?? [];
+  return to.length > 0 && to.every((a) => /^office\+\d+@/i.test(a)) && !header(m, "Cc").trim();
+}
+
+/**
+ * Hands Gmail a finished email. The ordinary way first; when Gmail refuses it as too big, once more through its
+ * upload address, which takes the full attachment size. (A refused email wasn't sent, so nothing goes out twice.)
+ */
+async function posted<T>(mime: string, call: (raw: string | undefined, media: { mimeType: string; body: string } | undefined) => Promise<T>): Promise<T> {
+  try {
+    return await call(Buffer.from(mime).toString("base64url"), undefined);
+  } catch (e: any) {
+    const status = Number(e?.code ?? e?.status ?? e?.response?.status);
+    if (status !== 413 && !/too large|payload size|larger than/i.test(String(e?.message ?? ""))) throw e;
+    return await call(undefined, { mimeType: "message/rfc822", body: mime });
+  }
+}
+
+const escapeText = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r?\n/g, "<br>");
+
+/**
+ * What an email says, whole. Apple Mail writes "text, photo, text" as separate pieces, so pieces side by side are
+ * joined in order; of a multipart/alternative's versions the richest is taken. A forwarded email attached as a file
+ * (message/rfc822) and text files sent as attachments aren't what the sender typed.
+ */
+function contentOf(p: gmail_v1.Schema$MessagePart | undefined): { text?: string; html?: string } {
+  if (!p) return {};
+  const type = (p.mimeType ?? "").toLowerCase();
+  if (type.startsWith("multipart/")) {
+    const kids = (p.parts ?? []).map(contentOf).filter((k) => k.text !== undefined || k.html !== undefined);
+    if (type === "multipart/alternative") return { text: kids.find((k) => k.html === undefined && k.text?.trim())?.text ?? kids.find((k) => k.text !== undefined)?.text, html: kids.filter((k) => k.html !== undefined).at(-1)?.html };
+    if (kids.length < 2) return kids[0] ?? {};
+    return {
+      text: kids.map((k) => (k.text?.trim() ? k.text : htmlToText(k.html ?? "")).replace(/\s+$/, "")).filter(Boolean).join("\n\n"),
+      html: kids.some((k) => k.html !== undefined) ? kids.map((k) => k.html ?? `<div>${escapeText(k.text ?? "")}</div>`).join("\n") : undefined,
+    };
+  }
+  if (p.filename || (type !== "text/plain" && type !== "text/html")) return {};
+  if (/^attachment/i.test(p.headers?.find((x) => x.name?.toLowerCase() === "content-disposition")?.value ?? "")) return {};
+  const s = p.body?.data ? Buffer.from(p.body.data, "base64url").toString("utf8") : "";
+  return type === "text/html" ? { html: s } : { text: s };
+}
+
 function toMessage(m: gmail_v1.Schema$Message): Message {
   const headers = m.payload?.headers ?? [];
   const h = (n: string) => headers.find((x) => x.name?.toLowerCase() === n.toLowerCase())?.value ?? "";
@@ -273,25 +324,30 @@ function toMessage(m: gmail_v1.Schema$Message): Message {
     p.parts?.forEach(walk);
   };
   walk(m.payload);
-  const decode = (p?: gmail_v1.Schema$MessagePart) => (p?.body?.data ? Buffer.from(p.body.data, "base64url").toString("utf8") : "");
-  const text = parts.find((p) => p.mimeType === "text/plain" && !p.filename);
-  const html = parts.find((p) => p.mimeType === "text/html" && !p.filename);
+  const { text, html } = contentOf(m.payload);
+  const files = parts.filter((p) => p.filename && p.body?.attachmentId);
+  const names = uniqueNames(files.map((p) => p.filename!));
+  const cid = (p: gmail_v1.Schema$MessagePart) => (p.headers?.find((x) => x.name?.toLowerCase() === "content-id")?.value ?? "").replace(/^\s*<|>\s*$/g, "").trim();
+  const inline = parts
+    .filter((p) => INLINE_IMAGE.test(p.mimeType ?? "") && cid(p) && (p.body?.attachmentId || p.body?.data))
+    .map((p) => ({ cid: cid(p), mimeType: p.mimeType!.toLowerCase(), name: p.filename || `picture.${p.mimeType!.split("/")[1].toLowerCase()}`, ...(p.body!.attachmentId ? { id: p.body!.attachmentId } : { data: Buffer.from(p.body!.data!, "base64url").toString("base64") }) }));
+  const replyTo = h("Reply-To").trim();
   return {
     id: m.id!,
     from: h("From"),
-    to: h("To").split(",").map((s) => s.trim()).filter(Boolean),
-    cc: h("Cc").split(",").map((s) => s.trim()).filter(Boolean),
-    bcc: h("Bcc").split(",").map((s) => s.trim()).filter(Boolean),
+    ...(emailOf(replyTo) && emailOf(replyTo) !== emailOf(h("From")) ? { replyTo } : {}),
+    to: splitAddresses(h("To")),
+    cc: splitAddresses(h("Cc")),
+    bcc: splitAddresses(h("Bcc")),
     date: m.internalDate ? new Date(Number(m.internalDate)).toISOString() : h("Date"),
     subject: h("Subject"),
-    body: text ? decode(text) : htmlToText(decode(html)),
-    html: html ? decode(html) : undefined,
+    body: text?.trim() || html === undefined ? text ?? "" : htmlToText(html),
+    html,
     messageIdHeader: h("Message-ID") || h("Message-Id") || undefined,
     references: h("References") || undefined,
     labelIds: m.labelIds ?? [],
-    attachments: parts
-      .filter((p) => p.filename && p.body?.attachmentId)
-      .map((p) => ({ id: p.body!.attachmentId!, filename: p.filename!, mimeType: p.mimeType ?? "", size: p.body?.size ?? undefined })),
+    attachments: files.map((p, i) => ({ id: p.body!.attachmentId!, filename: names[i], mimeType: p.mimeType ?? "", size: p.body?.size ?? undefined })),
+    ...(inline.length ? { inline } : {}),
   };
 }
 

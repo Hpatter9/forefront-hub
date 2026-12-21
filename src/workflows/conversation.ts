@@ -1,3 +1,4 @@
+import { emailOf } from "../connectors/gmail/mime.js";
 import type { Message } from "../connectors/gmail/types.js";
 import type { Hub } from "../hub.js";
 import { allSigns, belongsToJob, jobMailQuery } from "./jobMail.js";
@@ -23,6 +24,8 @@ export interface ConvItem {
   subject?: string;
   threadId?: string;
   from?: string;
+  /** Where the sender wants answers to go, when it isn't the From address. */
+  replyTo?: string;
   to?: string[];
   cc?: string[];
   messageIdHeader?: string;
@@ -32,6 +35,8 @@ export interface ConvItem {
   unread?: boolean;
   /** The full text when `body` was cut down to the new part. */
   full?: string;
+  /** Even `full` stops short: the rest is in the thread. */
+  cut?: boolean;
 }
 
 /**
@@ -48,7 +53,7 @@ export function threadForAi(th: { id: string; messages: Message[] }, o: { messag
     const part = text.slice(from, from + room);
     const left = text.length - from - part.length;
     return {
-      messageId: m.id, from: m.from, to: m.to, cc: m.cc, date: m.date, subject: m.subject,
+      messageId: m.id, from: m.from, ...(m.replyTo ? { replyTo: m.replyTo } : {}), to: m.to, cc: m.cc, date: m.date, subject: m.subject,
       ...(m.labelIds?.includes("DRAFT") ? { draft: true } : {}),
       attachments: m.attachments.map((a) => a.filename),
       ...(from ? { startsAt: from } : {}),
@@ -80,8 +85,11 @@ export function stripQuoted(body: string): string {
   return kept || body.trim();
 }
 
-const addr = (s: string) => s.match(/[\w.+-]+@[\w.-]+/)?.[0]?.toLowerCase() ?? "";
+const addr = emailOf;
 const nameOf = (s: string) => s.replace(/<.*>/, "").replace(/"/g, "").trim() || addr(s);
+
+/** The most of one email the By job view shows; Open thread has it all. */
+const FULL_MAX = 20_000;
 
 /** The Gmail threads that belong to a job (jobMail.ts decides: an address shared with other jobs isn't enough), newest first. */
 export async function jobThreads(hub: Hub, n: number): Promise<{ id: string; messages: Message[] }[]> {
@@ -118,11 +126,12 @@ export async function jobConversation(hub: Hub, n: number): Promise<{ items: Con
       const fromMe = addr(m.from) === me;
       // A copy forwarded to the job's office+ address only logs the email in Homebase: not part of the conversation.
       if (fromMe && m.to.length > 0 && !m.cc.length && m.to.every((a) => /^office\+\d+@/i.test(addr(a)))) continue;
-      const body = stripQuoted(m.body ?? "");
+      const whole = (m.body ?? "").trim();
+      const body = stripQuoted(m.body ?? "").slice(0, 4000);
       items.push({
         kind: "email", id: m.id, threadId: th.id, at: (isNaN(Date.parse(m.date)) ? new Date() : new Date(m.date)).toISOString(), fromMe,
         who: fromMe ? `to ${m.to.map(nameOf).slice(0, 3).join(", ") || "?"}` : nameOf(m.from),
-        subject: m.subject, from: m.from, to: m.to, cc: m.cc, body: body.slice(0, 4000), full: body.length < (m.body ?? "").trim().length ? (m.body ?? "").slice(0, 20000) : undefined,
+        subject: m.subject, from: m.from, replyTo: m.replyTo, to: m.to, cc: m.cc, body, full: body.length < whole.length ? whole.slice(0, FULL_MAX) : undefined, cut: whole.length > FULL_MAX || undefined,
         messageIdHeader: m.messageIdHeader, references: m.references, attachments: m.attachments.map((a) => a.filename),
         draft: m.labelIds?.includes("DRAFT") || undefined, unread: m.labelIds?.includes("UNREAD") || undefined,
       });

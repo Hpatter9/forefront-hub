@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Message } from "../connectors/gmail/types.js";
 import type { Hub } from "../hub.js";
-import { matchJob } from "../workflows/inbox.js";
+import { matchJob, threadsSince } from "../workflows/inbox.js";
 import { isAutomated } from "../workflows/reminders.js";
 import { addCategory, addPick, compare, loadSelections, productFromUrl, setCategories, type Category } from "../workflows/selections.js";
 import { agentOptions, systemPrompt } from "./run.js";
@@ -169,6 +169,7 @@ const PICK_SCHEMA = {
 
 interface State {
   since?: string;
+  lastChecked?: string; // the last look that got all the way through
   done: Record<string, number>; // messageId -> picks added
 }
 const stateFile = (hub: Hub) => path.join(hub.cfg.stateDir, "selection-emails.json");
@@ -255,9 +256,12 @@ export async function selectionsFromInbox(hub: Hub): Promise<{ jobNumber: number
   saveState(hub, s);
   const me = hub.cfg.gmail.address.toLowerCase();
   const out: { jobNumber: number; added: number; subject: string }[] = [];
-  const { threads } = await hub.gmail.listThreads({ q: "newer_than:3d -from:me -in:sent -in:chats -category:promotions", max: 30 });
-  for (const th of threads) {
+  // Back to the last complete look, so nothing is missed when Keystone was closed for a while.
+  const started = new Date().toISOString();
+  let complete = true;
+  for (const th of await threadsSince(hub, "-from:me -in:sent -in:chats -category:promotions", s.lastChecked)) {
     const t = await hub.gmail.getThread(th.id, th.historyId).catch(() => null);
+    if (!t) complete = false;
     for (const m of t?.messages ?? []) {
       if (s.done[m.id] !== undefined || new Date(m.date) < new Date(s.since)) continue;
       if (m.from.toLowerCase().includes(me) || isAutomated(m.from, "", m.subject) || !looksLikePick(m)) {
@@ -273,12 +277,13 @@ export async function selectionsFromInbox(hub: Hub): Promise<{ jobNumber: number
         hub.say(`Couldn't read selections from "${m.subject}": ${(e as Error).message}`);
         return -1;
       });
-      if (added < 0) continue; // try again next run
+      if (added < 0) { complete = false; continue; } // try again next run
       s.done[m.id] = added;
       saveState(hub, s);
       if (added) out.push({ jobNumber: match.jobNumber, added, subject: m.subject });
     }
   }
+  if (complete) s.lastChecked = started;
   saveState(hub, s);
   return out;
 }

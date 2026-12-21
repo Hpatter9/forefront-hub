@@ -15,6 +15,8 @@ export interface DraftInput {
   quoteHtml?: string;
   /** Local file paths, attached as-is. */
   attachments: string[];
+  /** Pictures shown inside the text (the HTML's src="cid:..."): the local file and the Content-ID it goes by. */
+  inline?: { file: string; cid: string; mimeType: string }[];
   /** Put the draft in an existing thread (a reply). */
   threadId?: string;
   inReplyTo?: string;
@@ -58,6 +60,8 @@ export interface ThreadSummary {
 export interface Message {
   id: string;
   from: string;
+  /** Where the sender wants answers to go, when that isn't the From address. */
+  replyTo?: string;
   to: string[];
   cc: string[];
   /** Only drafts (and your own sent mail) carry a Bcc line. */
@@ -73,6 +77,8 @@ export interface Message {
   references?: string;
   labelIds?: string[];
   attachments: { id: string; filename: string; mimeType: string; size?: number }[];
+  /** Pictures the HTML shows inside the text, by Content-ID. `id` is its attachment id; a tiny one comes as `data` (base64) instead. */
+  inline?: { cid: string; mimeType: string; name: string; id?: string; data?: string }[];
 }
 
 export interface Label {

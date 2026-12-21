@@ -73,6 +73,9 @@ export function decodeEntities(s: string): string {
 
 export function htmlToText(html: string): string {
   return decodeEntities(html
+    // Style code, scripts and comments are never something the sender wrote.
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(head|style|script|title)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(div|p|tr|li|blockquote|h[1-6])>/gi, "\n")
     .replace(/<[^>]+>/g, ""))
@@ -90,6 +93,38 @@ export function replyRefs(references: string | undefined, inReplyTo: string): st
   return [...new Set(ids)].slice(-20).join(" ");
 }
 
+/** An email address, with the characters real ones use (pat.o'brien@...). It never starts with a quote mark ('a@b.com' in quotes). */
+const ADDRESS = /[\w+][\w.!#$%&'*+/=?^`{|}~-]*@[\w.-]+/;
+
+/** The address in "Name <a@b.com>" (the one in the brackets when there are any), lowercased; "" when there's none. */
+export function emailOf(s: string): string {
+  return (s.match(/<\s*([^<>\s]+@[^<>\s]+)\s*>/)?.[1] ?? "").match(ADDRESS)?.[0]?.toLowerCase() ?? s.match(ADDRESS)?.[0]?.toLowerCase() ?? "";
+}
+
+/** A To / Cc line as separate entries: commas inside quotes ("Smith, John" <j@x.com>) or brackets don't split. */
+export function splitAddresses(line: string): string[] {
+  return (line.match(/(?:"[^"]*"|<[^>]*>|[^,;])+/g) ?? []).map((x) => x.trim()).filter(Boolean);
+}
+
+/** The names, each different: a second "image.png" becomes "image (2).png". */
+export function uniqueNames(names: string[]): string[] {
+  const used = new Set<string>();
+  return names.map((n) => {
+    const ext = n.match(/\.[A-Za-z0-9]{1,8}$/)?.[0] ?? "";
+    let out = n;
+    for (let i = 2; used.has(out.toLowerCase()); i++) out = `${n.slice(0, n.length - ext.length)} (${i})${ext}`;
+    used.add(out.toLowerCase());
+    return out;
+  });
+}
+
+/** Pictures an email shows inside its text; only these kinds (an SVG can carry scripts). */
+export const INLINE_IMAGE = /^image\/(png|jpe?g|gif|webp|bmp)$/i;
+/** The Content-IDs an email's HTML points at (src="cid:..."). */
+export function cidsIn(html: string): Set<string> {
+  return new Set([...html.matchAll(/\bcid:([^"'\s>)]+)/gi)].map((m) => { try { return decodeURIComponent(decodeEntities(m[1])); } catch { return m[1]; } }));
+}
+
 /**
  * A list of addresses as a header Gmail accepts. Each entry may be "Name <a@b.com>", a bare address, or something
  * messier from a job file ("Smith, John <j@x.com>", "a@x.com; b@y.com", a name with quotes or accents): every real
@@ -100,7 +135,7 @@ export function addressList(list: string[]): string {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const entry of list) {
-    const emails = String(entry ?? "").match(/[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) ?? [];
+    const emails = String(entry ?? "").match(/[A-Za-z0-9_+][A-Za-z0-9._%+'-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) ?? [];
     // A display name only when the entry is one address with a name in front of it ("Name <a@b.com>").
     const named = emails.length === 1 ? String(entry).match(/^\s*"?([^"<]*?)"?\s*<[^>]+>\s*$/) : null;
     const name = (named?.[1] ?? "").replace(/["\\\r\n]/g, "").trim();
@@ -120,6 +155,11 @@ export function buildMime(d: DraftInput & { from: string; messageId: string; sig
   const boundary = `mixed_${Math.random().toString(36).slice(2)}`;
   const alt = `alt_${Math.random().toString(36).slice(2)}`;
   const text = messageText(d, d.signatureHtml);
+  const html = messageHtml(d, d.signatureHtml);
+  // Pictures the HTML shows inside the text go in beside it (multipart/related), each under its Content-ID.
+  const used = cidsIn(html);
+  const pics = (d.inline ?? []).filter((p, i, all) => used.has(p.cid) && INLINE_IMAGE.test(p.mimeType) && !/[<>\s"]/.test(p.cid) && all.findIndex((x) => x.cid === p.cid) === i);
+  const rel = `rel_${Math.random().toString(36).slice(2)}`;
   const headers = [
     `From: ${d.from}`,
     addressList(d.to) ? `To: ${addressList(d.to)}` : "",
@@ -134,6 +174,7 @@ export function buildMime(d: DraftInput & { from: string; messageId: string; sig
 
   const parts = [
     `--${boundary}`,
+    ...(pics.length ? [`Content-Type: multipart/related; boundary="${rel}"`, "", `--${rel}`] : []),
     `Content-Type: multipart/alternative; boundary="${alt}"`,
     "",
     `--${alt}`,
@@ -145,9 +186,14 @@ export function buildMime(d: DraftInput & { from: string; messageId: string; sig
     "Content-Type: text/html; charset=UTF-8",
     "Content-Transfer-Encoding: base64",
     "",
-    wrap76(Buffer.from(messageHtml(d, d.signatureHtml), "utf8").toString("base64")),
+    wrap76(Buffer.from(html, "utf8").toString("base64")),
     `--${alt}--`,
   ];
+  for (const p of pics) {
+    const name = encodeHeader(path.basename(p.file));
+    parts.push(`--${rel}`, `Content-Type: ${p.mimeType}; name="${name}"`, `Content-Disposition: inline; filename="${name}"`, `Content-ID: <${p.cid}>`, "Content-Transfer-Encoding: base64", "", wrap76(readFileSync(p.file).toString("base64")));
+  }
+  if (pics.length) parts.push(`--${rel}--`);
   for (const file of d.attachments) {
     const name = path.basename(file);
     const type = MIME_TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream";

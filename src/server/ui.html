@@ -1440,7 +1440,7 @@ async function loadToday() {
           ${d.walks.map((w) => `<div class="rem"><div class="l"><div class="ttl">${esc(w.name)} <span class="muted small">${fmtDate(w.recordedAt)}</span></div><div class="small muted">${w.status === "error" ? `<span style="color:var(--bad)">${esc(w.error || "Couldn't process it")}</span>` : esc((w.summary || "").slice(0, 220))}</div></div><div class="r">${w.status === "needs-job" ? `${(w.candidates || []).map((c) => `<button class="btn small primary" data-walk="${esc(w.id)}" data-walkjob="${c.jobNumber}">${esc(jobLabel(c.jobNumber, c.name))}</button>`).join("")}<input type="text" class="walkpick" data-walk="${esc(w.id)}" list="dl-jobs" placeholder="Job # or name…" style="width:150px"><button class="btn small" data-walk="${esc(w.id)}" data-walkgo="1">File</button>` : `<button class="btn small" data-walk="${esc(w.id)}" data-walkretry="1">Try again</button>`}<button class="btn small" data-walk="${esc(w.id)}" data-walkdrop="1" title="Leave this recording out">Dismiss</button></div></div>`).join("")}</div>` : ""}
         ${d.teamChanges && !dashFilter ? `<div class="group"><h3>Homebase team <span class="muted">${d.teamChanges} job${d.teamChanges === 1 ? "" : "s"} don't have you as Estimator and Shannon as PM</span></h3><div class="rem"><div class="l"><div class="ttl">Set the team on ${d.teamChanges} job${d.teamChanges === 1 ? "" : "s"}</div><div class="small muted">One card lists every change; nothing is written until you say Yes.</div></div><div class="r"><button class="btn small primary" data-do="teamfix">Set the team</button></div></div></div>` : ""}
         ${d.unfiled?.length && (!dashFilter || dashFilter === "reply") ? `<div class="group"><h3>Emails to file <span class="muted">${d.unfiled.length} · couldn't tell which job; pick one</span></h3>
-          ${d.unfiled.map((u) => { const who = String(u.from || "").replace(/<.*>/, "").replace(/"/g, "").trim(), em = (String(u.from || "").match(/[\w.+'-]+@[\w.-]+\.\w+/) || [""])[0]; return `<div class="fileme"><div class="fm-top"><b>${esc(who || em)}</b>${who && em ? ` <span class="small muted">${esc(em)}</span>` : ""}<span class="small muted" style="margin-left:auto">${fmtDate(u.at)}</span></div><div class="fm-subj">${esc(u.subject || "(no subject)")}</div>${u.snippet ? `<div class="fm-snip">${esc(u.snippet)}</div>` : `<div class="fm-snip muted">Open it to read the email.</div>`}${u.files?.length ? `<div class="small muted">📎 ${u.files.map(esc).join(", ")}</div>` : ""}<div class="fm-acts"><span class="small muted">File it to:</span>${u.candidates.map((c) => `<button class="btn small primary" data-do="fileto" data-thread="${esc(u.threadId)}" data-msg="${esc(u.messageId)}" data-n="${c.jobNumber}" title="#${c.jobNumber} ${esc(c.name)}">${esc(jobLabel(c.jobNumber, c.name))}</button>`).join("")}<select class="fm-other" data-thread="${esc(u.threadId)}" data-msg="${esc(u.messageId)}"><option value="">${u.candidates.length ? "Another job…" : "Pick the job…"}</option>${jobs.slice().sort((a, b) => jobLabel(a.jobNumber, a.name).localeCompare(jobLabel(b.jobNumber, b.name))).map((j) => `<option value="${j.jobNumber}">${esc(jobLabel(j.jobNumber, j.name))}${j.address ? ` · ${esc(String(j.address).split(",")[0])}` : ""}</option>`).join("")}</select><span style="flex:1"></span><button class="btn small" data-do="thread" data-thread="${esc(u.threadId)}">Open</button><button class="btn small" data-do="notjob" data-msg="${esc(u.messageId)}">Not a job email</button></div></div>`; }).join("")}</div>` : ""}
+          ${d.unfiled.map((u) => { const who = String(u.from || "").replace(/<.*>/, "").replace(/"/g, "").trim(), em = (String(u.from || "").match(/[\w.+'-]+@[\w.-]+\.\w+/) || [""])[0]; return `<div class="fileme"><div class="fm-top"><b>${esc(who || em)}</b>${who && em ? ` <span class="small muted">${esc(em)}</span>` : ""}<span class="small muted" style="margin-left:auto">${fmtDate(u.at)}</span></div><div class="fm-subj">${esc(u.subject || "(no subject)")}</div>${u.snippet ? `<div class="fm-snip">${esc(u.snippet)}</div>` : `<div class="fm-snip muted">Open it to read the email.</div>`}${u.files?.length ? `<div class="small muted">📎 ${u.files.map(esc).join(", ")}</div>` : ""}${u.why ? `<div class="small muted">${esc(u.why)}</div>` : ""}<div class="fm-acts"><span class="small muted">File it to:</span>${u.candidates.map((c) => `<button class="btn small primary" data-do="fileto" data-thread="${esc(u.threadId)}" data-msg="${esc(u.messageId)}" data-n="${c.jobNumber}" title="#${c.jobNumber} ${esc(c.name)}">${esc(jobLabel(c.jobNumber, c.name))}</button>`).join("")}<select class="fm-other" data-thread="${esc(u.threadId)}" data-msg="${esc(u.messageId)}"><option value="">${u.candidates.length ? "Another job…" : "Pick the job…"}</option>${jobs.slice().sort((a, b) => jobLabel(a.jobNumber, a.name).localeCompare(jobLabel(b.jobNumber, b.name))).map((j) => `<option value="${j.jobNumber}">${esc(jobLabel(j.jobNumber, j.name))}${j.address ? ` · ${esc(String(j.address).split(",")[0])}` : ""}</option>`).join("")}</select><span style="flex:1"></span><button class="btn small" data-do="thread" data-thread="${esc(u.threadId)}">Open</button><button class="btn small" data-do="notjob" data-msg="${esc(u.messageId)}">Not a job email</button></div></div>`; }).join("")}</div>` : ""}
         ${groups.map((g) => `<div class="group"><h3>${esc(g.label)} <span class="muted">${by[g.kind].length} · ${esc(g.hint)}</span></h3>${groupRows(by[g.kind])}</div>`).join("") || `<div class="alldone">${d.lastSync || d.folders ? "Nothing is waiting on you." : "The first sync is still running. This fills in when it finishes (about a minute)."}</div>`}
         </div></div>
       <div class="side">
@@ -1853,7 +1853,35 @@ const GLABELS = [["INBOX", "Inbox", "inbox"], ["STARRED", "Starred", "star"], ["
 const GCATS = [["primary", "Primary", "inbox"], ["promotions", "Promotions", "sell"], ["social", "Social", "group"], ["updates", "Updates", "info"]];
 const AVC = ["#e8710a", "#1a73e8", "#d93025", "#188038", "#9334e6", "#e52592", "#12b5cb", "#f9ab00", "#5f6368"];
 const nameOf = (from) => (from || "").replace(/<.*>/, "").replace(/"/g, "").trim() || (from || "").replace(/[<>]/g, "");
-const addrOf = (s) => ((s || "").match(/[\w.+-]+@[\w.-]+/) || [s || ""])[0];
+// (The address in the <...> when there is one; o'brien@ keeps its apostrophe, a quote mark around an address doesn't count.)
+const ADDR_RE = /[\w+][\w.!#$%&'*+/=?^`{|}~-]*@[\w.-]+/;
+const addrOf = (s) => { s = s || ""; const b = s.match(/<\s*([^<>\s]+@[^<>\s]+)\s*>/); return ((b && b[1].match(ADDR_RE)) || s.match(ADDR_RE) || [s])[0]; };
+/** Who a reply goes to: the sender's Reply-To when they gave one, like Gmail. */
+const answerTo = (m, me) => (m.replyTo && addrOf(m.replyTo).toLowerCase() !== me ? m.replyTo : m.from);
+/** Pictures pasted inside an email's text are written as src="cid:...": swapped for the picture itself to show them,
+ *  and back again (from data-cid) before anything is saved, so what's sent carries the picture and not Keystone's address. */
+const picsOf = (m) => (m.inline || []).filter((p) => /^image\/(png|jpe?g|gif|webp|bmp)$/i.test(p.mimeType)).map((p) => ({ msg: m.id, ...p }));
+function picsIn(html, pics) {
+  if (!pics?.length || !/cid:/i.test(html || "")) return html || "";
+  const d = new DOMParser().parseFromString(html, "text/html");
+  d.querySelectorAll("img[src]").forEach((im) => {
+    const src = im.getAttribute("src"); if (!/^cid:/i.test(src)) return;
+    let cid = src.slice(4); try { cid = decodeURIComponent(cid); } catch {}
+    const p = pics.find((x) => x.cid === cid); if (!p) return;
+    im.setAttribute("data-cid", src);
+    im.setAttribute("src", p.data ? `data:${p.mimeType};base64,${p.data}` : `/api/mail/attachment/${encodeURIComponent(p.msg)}/${encodeURIComponent(p.id)}?name=${encodeURIComponent(p.name)}`);
+  });
+  // (Whole emails bring their own <style> blocks, which sit in the head.)
+  return [...d.head.querySelectorAll("style")].map((x) => x.outerHTML).join("") + d.body.outerHTML;
+}
+function picsOut(html) {
+  if (!/data-cid=/i.test(html || "")) return html || "";
+  const d = new DOMParser().parseFromString(html, "text/html");
+  d.querySelectorAll("img[data-cid]").forEach((im) => { im.setAttribute("src", im.getAttribute("data-cid")); im.removeAttribute("data-cid"); });
+  return d.body.innerHTML;
+}
+/** An email's attachments without the pictures already shown in its text (those travel inside the text). */
+const looseAtts = (m) => { const shown = new Set([...String(m.html || "").matchAll(/cid:([^"'\s>)]+)/gi)].map((x) => { try { return decodeURIComponent(x[1].replace(/&amp;/g, "&")); } catch { return x[1]; } })); const inText = new Set(picsOf(m).filter((p) => p.id && shown.has(p.cid)).map((p) => p.id)); return m.attachments.filter((a) => !inText.has(a.id)); };
 const avatar = (from) => { const n = nameOf(from) || "?"; let h = 0; for (const c of n) h = (h * 31 + c.charCodeAt(0)) >>> 0; return `<div class="gm-av" style="background:${AVC[h % AVC.length]}">${esc(n[0].toUpperCase())}</div>`; };
 const gDate = (d) => { if (!d) return ""; const t = new Date(d), now = new Date(); if (t.toDateString() === now.toDateString()) return t.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }); if (t.getFullYear() === now.getFullYear()) return t.toLocaleDateString("en-US", { month: "short", day: "numeric" }); return t.toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "2-digit" }); };
 const msI = (n, fill) => `<span class="ms${fill ? " fill" : ""}">${n}</span>`;
@@ -2164,14 +2192,14 @@ async function openThread(id) {
   const detRow = (k, v) => (v ? `<tr><th>${k}:</th><td>${v}</td></tr>` : "");
   const others = (list) => list.filter((a) => addrOf(a).toLowerCase() !== me && !/^office\+\d+@/i.test(addrOf(a)));
   const uniq = (list) => list.filter((a, i) => list.findIndex((b) => addrOf(b).toLowerCase() === addrOf(a).toLowerCase()) === i);
-  const allTo = (m) => uniq(addrOf(m.from).toLowerCase() === me ? others(m.to) : [m.from, ...others(m.to)]);
+  const allTo = (m) => uniq(addrOf(m.from).toLowerCase() === me ? others(m.to) : [answerTo(m, me), ...others(m.to)]);
   const msgHtml = (m, i) => (isDraftMsg(m)
     ? `<div class="gm-msg draft" data-mi="${i}">${avatar(m.from)}<div style="min-width:0"><div class="ge-host" data-draft="${i}"></div></div></div>`
     : `<div class="gm-msg ${i === lastReal || m.labelIds?.includes("UNREAD") ? "" : "col"}" data-mi="${i}">${avatar(m.from)}<div style="min-width:0">
           <div class="gm-mh"><b>${esc(nameOf(m.from))}</b><button type="button" class="em" data-copy="${esc(addrOf(m.from))}" title="Copy address">&lt;${esc(addrOf(m.from))}&gt;</button>${m.attachments.length ? `<span class="ms clip" title="Has attachments">attach_file</span>` : ""}<span class="when">${when(m.date)}</span><span class="gm-mact"><button type="button" class="gm-ib" data-mreply="${i}" title="Reply">${msI("reply")}</button><button type="button" class="gm-ib" data-mmore="${i}" title="More">${msI("more_vert")}</button></span></div>
           <div class="snip">${esc(m.body.replace(/\s+/g, " ").slice(0, 200))}</div>
           <div class="gm-to"><span>${esc(toLine(m))}</span><button type="button" class="gm-det" data-mdet title="Show details">${msI("arrow_drop_down")}</button></div>
-          <div class="gm-details" hidden><table>${detRow("from", addrChip(m.from))}${detRow("to", m.to.map(addrChip).join(", "))}${detRow("cc", m.cc.map(addrChip).join(", "))}${detRow("bcc", (m.bcc || []).map(addrChip).join(", "))}${detRow("date", esc(isNaN(Date.parse(m.date)) ? "" : new Date(m.date).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })))}${detRow("subject", esc(m.subject || ""))}</table></div>
+          <div class="gm-details" hidden><table>${detRow("from", addrChip(m.from))}${m.replyTo ? detRow("reply-to", splitAddrs(m.replyTo).map(addrChip).join(", ")) : ""}${detRow("to", m.to.map(addrChip).join(", "))}${detRow("cc", m.cc.map(addrChip).join(", "))}${detRow("bcc", (m.bcc || []).map(addrChip).join(", "))}${detRow("date", esc(isNaN(Date.parse(m.date)) ? "" : new Date(m.date).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })))}${detRow("subject", esc(m.subject || ""))}</table></div>
           <div class="gm-body">${m.html ? `<iframe sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" data-i="${i}" title="Message" scrolling="no"></iframe>` : textMail(m.body)}</div>
           ${m.attachments.length ? `<div class="gm-atts">${m.attachments.length > 1 ? `<div class="gm-attn">${m.attachments.length} Attachments</div>` : `<div class="gm-attn">One attachment</div>`}${m.attachments.map((a) => `<a class="gm-att" href="/api/mail/attachment/${esc(m.id)}/${esc(a.id)}?name=${encodeURIComponent(a.filename)}" target="_blank" title="${esc(a.filename)}">${msI(/\.pdf$/i.test(a.filename) ? "picture_as_pdf" : /\.(jpe?g|png|gif|heic|webp)$/i.test(a.filename) ? "image" : "attach_file")}<span>${esc(a.filename)}</span>${a.size ? `<small>${fmtBytes(a.size)}</small>` : ""}</a>`).join("")}</div>` : ""}
         </div></div>`);
@@ -2193,7 +2221,7 @@ async function openThread(id) {
   // The frame may be measured (allow-same-origin) but can't run scripts (no allow-scripts).
   $$("#reader iframe").forEach((f) => {
     const m = t.messages[Number(f.dataset.i)];
-    f.srcdoc = `<!doctype html><html><head><base target="_blank"><style>html,body{margin:0;padding:0;background:#fff}body{font:14px/1.55 Arial,Helvetica,sans-serif;color:#222;overflow-wrap:anywhere;padding:2px 0 8px}img{max-width:100%;height:auto}table{max-width:100%}a{color:#0b57d0}.gmail_quote,blockquote[type=cite],#appendonsend,div[id*=divRplyFwdMsg],div[id*=divRplyFwdMsg]~*{display:none}body.showq .gmail_quote,body.showq blockquote[type=cite],body.showq #appendonsend,body.showq div[id*=divRplyFwdMsg],body.showq div[id*=divRplyFwdMsg]~*{display:block}</style></head><body>${m.html}</body></html>`;
+    f.srcdoc = `<!doctype html><html><head><base target="_blank"><style>html,body{margin:0;padding:0;background:#fff}body{font:14px/1.55 Arial,Helvetica,sans-serif;color:#222;overflow-wrap:anywhere;padding:2px 0 8px}img{max-width:100%;height:auto}table{max-width:100%}a{color:#0b57d0}.gmail_quote,blockquote[type=cite],#appendonsend,div[id*=divRplyFwdMsg],div[id*=divRplyFwdMsg]~*{display:none}body.showq .gmail_quote,body.showq blockquote[type=cite],body.showq #appendonsend,body.showq div[id*=divRplyFwdMsg],body.showq div[id*=divRplyFwdMsg]~*{display:block}</style></head><body>${picsIn(m.html, picsOf(m))}</body></html>`;
     const fit = () => { try { if (f.offsetParent) f.style.height = f.contentDocument.documentElement.scrollHeight + "px"; } catch {} };
     f._fit = fit;
     f.onload = () => {
@@ -2216,9 +2244,9 @@ async function openThread(id) {
   const re = reSubject(t.messages[0].subject || rmsg.subject);
   const replyOpts = (kind, m, carry = {}) => {
     const base = { job: job?.jobNumber, ...carry };
-    if (kind === "forward") return { ...base, to: "", cc: "", subject: `Fwd: ${String(m.subject || t.messages[0].subject || "").replace(/^(\s*fwd?\s*:\s*)+/i, "")}`, quoteHtml: fwdQuote(m), quoteOpen: true, threadId: "", inReplyTo: "", references: "", inThread: false, files: [...(carry.files || []).filter((f) => !f.ref?.msg), ...m.attachments.map((a) => ({ label: a.filename, size: a.size, ref: { msg: m.id, id: a.id, name: a.filename } }))] };
-    const to = addrOf(m.from).toLowerCase() === me ? m.to : [m.from];
-    return { ...base, to: (kind === "all" ? allTo(m) : to).join(", "), cc: kind === "all" ? others(m.cc).join(", ") : "", subject: re, quoteHtml: replyQuote(m), threadId: t.id, inReplyTo: m.messageIdHeader, references: refsFor(m), inThread: true, files: (carry.files || []).filter((f) => !f.ref?.msg) };
+    if (kind === "forward") return { ...base, to: "", cc: "", subject: `Fwd: ${String(m.subject || t.messages[0].subject || "").replace(/^(\s*fwd?\s*:\s*)+/i, "")}`, quoteHtml: fwdQuote(m), quoteOpen: true, threadId: "", inReplyTo: "", references: "", inThread: false, files: [...(carry.files || []).filter((f) => !f.ref?.msg), ...looseAtts(m).map((a) => ({ label: a.filename, size: a.size, ref: { msg: m.id, id: a.id, name: a.filename } }))], pics: [...(carry.pics || []), ...picsOf(m)] };
+    const to = addrOf(m.from).toLowerCase() === me ? m.to : [answerTo(m, me)];
+    return { ...base, to: (kind === "all" ? allTo(m) : to).join(", "), cc: kind === "all" ? others(m.cc).join(", ") : "", subject: re, quoteHtml: replyQuote(m), threadId: t.id, inReplyTo: m.messageIdHeader, references: refsFor(m), inThread: true, files: (carry.files || []).filter((f) => !f.ref?.msg), pics: [...(carry.pics || []), ...picsOf(m)] };
   };
   let bottomEd = null;
   const box = $("#gm-replybox"), boxHost = box.querySelector(".ge-host");
@@ -2230,7 +2258,7 @@ async function openThread(id) {
     box.hidden = false; $("#gm-replies").hidden = true;
     bottomEd = mkEditor(boxHost, replyOpts(kind, m, carry), { inline: true, kind,
       onClose: (why) => { closeBox(); if (why === "sent") $("#gm-replies").insertAdjacentHTML("beforebegin", `<div class="gm-sending">Answer the card to send it. Say no and it stays here as a draft.</div>`); },
-      onKind: (k) => { const s = bottomEd.snapshot(); openReply(k, mi, { html: s.html, files: s.files, draftId: s.draftId, draftMsgId: s.draftMsgId, header: s.header, dirty: true }); },
+      onKind: (k) => { const s = bottomEd.snapshot(); openReply(k, mi, { html: s.html, pics: s.pics, files: s.files, draftId: s.draftId, draftMsgId: s.draftMsgId, header: s.header, dirty: true }); },
       onPop: () => popOut(bottomEd, closeBox) });
     box.scrollIntoView({ block: "nearest", behavior: "smooth" });
     bottomEd.focus(kind === "forward" ? "to" : "body");
@@ -2250,7 +2278,7 @@ function draftOpts(t, i, jobN) {
   const m = t.messages[i], sp = m.html ? splitDraftHtml(m.html) : { html: textToHtml(noSig(m.body)), quoteHtml: "" };
   const prev = t.messages.slice(0, i).reverse().find((x) => !isDraftMsg(x)) || [...t.messages].reverse().find((x) => !isDraftMsg(x));
   const tag = m.draft?.generated ? `<span class="tagd">${msI("auto_awesome")} AI draft${m.draft.source && m.draft.source !== "Claude" ? ` · ${esc(m.draft.source)}` : ""}</span>` : `<span class="tagd plain">Draft</span>`;
-  return { existed: true, draftMsgId: m.id, header: m.messageIdHeader, threadId: t.id, inReplyTo: prev?.messageIdHeader || "", references: prev ? refsFor(prev) : "", inThread: !!prev, to: m.to.join(", "), cc: m.cc.join(", "), bcc: (m.bcc || []).join(", "), subject: m.subject, title: m.subject, html: sp.html, quoteHtml: sp.quoteHtml, keep: m.attachments.map((a) => a.filename), job: jobN,
+  return { existed: true, draftMsgId: m.id, header: m.messageIdHeader, threadId: t.id, inReplyTo: prev?.messageIdHeader || "", references: prev ? refsFor(prev) : "", inThread: !!prev, to: m.to.join(", "), cc: m.cc.join(", "), bcc: (m.bcc || []).join(", "), subject: m.subject, title: m.subject, html: sp.html, quoteHtml: sp.quoteHtml, keep: looseAtts(m).map((a) => a.filename), pics: picsOf(m), job: jobN,
     banner: `${tag}<span class="nots">Not sent. Nothing goes out until you press Send and confirm.</span>` };
 }
 $("#reader").addEventListener("click", async (e) => {
@@ -2362,7 +2390,7 @@ function bjReply(id, all) {
   const me = (bjData.me || "").toLowerCase(), n = bjData.job.jobNumber;
   const first = bjData.items.find((i) => i.kind === "email" && i.threadId === x.threadId) || x;
   const others = (list) => (list || []).map(addrOf).filter((a) => a && a.toLowerCase() !== me && !/^office\+\d+@/i.test(a));
-  const to = x.fromMe ? others(x.to) : [addrOf(x.from), ...(all ? others(x.to) : [])];
+  const to = x.fromMe ? others(x.to) : [...splitAddrs(answerTo(x, me)).map(addrOf), ...(all ? others(x.to) : [])];
   openCompose({ to: [...new Set(to)].join(", "), cc: all ? others(x.cc).join(", ") : "", subject: reSubject(first.subject), quoteHtml: replyQuote({ date: x.at, from: x.from, body: x.full || x.body }), focus: "body", threadId: x.threadId, inReplyTo: x.messageIdHeader, references: refsFor(x), job: n });
 }
 document.addEventListener("click", (e) => {
@@ -2372,7 +2400,7 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("[data-bjclear]")) { $("#mq").value = ""; $("#mq-clear").hidden = true; bjSearch(""); return; }
   const rp = e.target.closest("[data-bjreply]"); if (rp) { bjReply(rp.dataset.bjreply, !!rp.dataset.all); return; }
   const op = e.target.closest("[data-bjopen]"); if (op) { openThread(op.dataset.bjopen); return; }
-  const mr = e.target.closest("[data-bjmore]"); if (mr) { const x = bjData?.items.find((i) => i.id === mr.dataset.bjmore); const el = mr.closest(".bj-b")?.querySelector(".body"); if (x && el) { el.textContent = x.full || x.body; mr.remove(); } return; }
+  const mr = e.target.closest("[data-bjmore]"); if (mr) { const x = bjData?.items.find((i) => i.id === mr.dataset.bjmore); const el = mr.closest(".bj-b")?.querySelector(".body"); if (x && el) { el.textContent = (x.full || x.body) + (x.cut ? "\n\n[This email is longer than fits here. Press Open thread to read the rest.]" : ""); mr.remove(); } return; }
   const dr = e.target.closest("[data-bjdraft]"); if (dr) { askClaude(`Read Gmail thread ${dr.dataset.bjdraft} (job #${bjData.job.jobNumber}) and draft my reply in Gmail as a draft in that thread, in my voice. Don't send it.`, bjData.job.jobNumber); return; }
   if (e.target.closest("[data-bjnew]") && bjData) { const j = bjData.job; openCompose({ to: j.customer.email || "", subject: "", job: j.jobNumber }); }
 });
@@ -2438,7 +2466,7 @@ const GE_FMT = [["undo", "undo", "Undo (Ctrl-Z)"], ["redo", "redo", "Redo (Ctrl-
 
 function mkEditor(host, o, ui = {}) {
   for (const e of editors) if (!e.host.isConnected) editors.delete(e);
-  const st = { draftId: o.draftId || "", draftMsgId: o.draftMsgId || "", header: o.header || "", threadId: o.threadId || "", inReplyTo: o.inReplyTo || "", references: o.references || "", inThread: !!o.inThread, quoteHtml: o.quoteHtml || "", subject: o.subject || "", keep: [...(o.keep || [])], files: [...(o.files || [])], dirty: !!o.dirty, chain: Promise.resolve(), timer: 0, gone: false, dead: false, existed: !!(o.existed || o.draftMsgId || o.draftId), saved: false, busy: 0 };
+  const st = { draftId: o.draftId || "", draftMsgId: o.draftMsgId || "", header: o.header || "", threadId: o.threadId || "", inReplyTo: o.inReplyTo || "", references: o.references || "", inThread: !!o.inThread, quoteHtml: o.quoteHtml || "", subject: o.subject || "", keep: [...(o.keep || [])], files: [...(o.files || [])], pics: [...(o.pics || [])], dirty: !!o.dirty, chain: Promise.resolve(), timer: 0, gone: false, dead: false, existed: !!(o.existed || o.draftMsgId || o.draftId), saved: false, busy: 0 };
   const inline = !!ui.inline, showSubj = !inline;
   const kindIcon = { all: "reply_all", forward: "forward" }[ui.kind] || "reply";
   const rcpRow = (f, label) => `<div class="ge-rcp" data-f="${f}" ${f === "to" ? "" : "hidden"}>${f === "to" && inline && ui.onKind ? `<button type="button" class="ge-kind" title="Type of response">${msI(kindIcon)}${msI("arrow_drop_down")}</button>` : `<span class="lb">${label}</span>`}<div class="ge-chips"><input type="text" autocomplete="off" spellcheck="false" aria-label="${label}"></div>${f === "to" ? `<span class="ge-ccb"><button type="button" data-show="cc" title="Add Cc recipients">Cc</button><button type="button" data-show="bcc" title="Add Bcc recipients">Bcc</button></span>${inline && ui.onPop ? `<button type="button" class="ge-ib ge-pop" title="Pop out reply">${msI("open_in_new")}</button>` : ""}` : ""}</div>`;
@@ -2472,7 +2500,7 @@ function mkEditor(host, o, ui = {}) {
     const row = q1(`.ge-rcp[data-f="${f}"]`), box = row.querySelector(".ge-chips"), inp = box.querySelector("input");
     const add = (raw) => {
       const s = String(raw).trim(); if (!s) return;
-      const a = addrOf(s), n = nameOf(s), ok = /^[\w.+-]+@[\w.-]+\.\w{2,}$/.test(a);
+      const a = addrOf(s), n = nameOf(s), ok = ADDR_RE.exec(a)?.[0] === a && /\.\w{2,}$/.test(a);
       if ([...box.querySelectorAll(".ge-chip")].some((c) => addrOf(c.dataset.a).toLowerCase() === a.toLowerCase())) return;
       const c = document.createElement("span"); c.className = "ge-chip" + (ok ? "" : " bad"); c.dataset.a = s; c.title = ok ? a : `"${s}" isn't an email address`;
       c.innerHTML = `<span>${esc(ok && n && n.toLowerCase() !== a.toLowerCase() ? n : s)}</span><button type="button" tabindex="-1" aria-label="Remove">×</button>`;
@@ -2496,10 +2524,10 @@ function mkEditor(host, o, ui = {}) {
   if (rows.cc.list().length) showRow("cc");
   if (rows.bcc.list().length) showRow("bcc");
   subj.value = st.subject;
-  bodyEl.innerHTML = o.html !== undefined ? safeHtml(o.html) : textToHtml(o.body);
+  bodyEl.innerHTML = o.html !== undefined ? safeHtml(picsIn(o.html, st.pics)) : textToHtml(o.body);
   getSig().then((h) => { const s = q1(".ge-sig"); if (h && s) { s.innerHTML = `<div>-- </div>${h}`; s.hidden = false; } });
   const qb = q1(".ge-qb"), qEl = q1(".ge-quote");
-  const showQuote = (on) => { if (!qEl) return; if (on && !qEl.innerHTML) qEl.innerHTML = safeHtml(st.quoteHtml); qEl.hidden = !on; };
+  const showQuote = (on) => { if (!qEl) return; if (on && !qEl.innerHTML) qEl.innerHTML = safeHtml(picsIn(st.quoteHtml, st.pics)); qEl.hidden = !on; };
   if (qb) { qb.onclick = () => showQuote(qEl.hidden); if (o.quoteOpen) showQuote(true); }
 
   // ---- attachments: what the draft already had, files from the job's folder, files picked or dropped from the PC
@@ -2539,7 +2567,7 @@ function mkEditor(host, o, ui = {}) {
   });
 
   // ---- saving and sending
-  const data = () => ({ draftId: st.draftId || undefined, draftMsgId: st.draftMsgId || undefined, header: st.header || undefined, threadId: st.threadId || undefined, inReplyTo: st.inReplyTo || undefined, references: st.references || undefined, inThread: st.inThread || undefined, to: rows.to.value(), cc: rows.cc.value(), bcc: rows.bcc.value(), subject: showSubj ? subj.value : st.subject, html: bodyEl.innerHTML, body: bodyEl.innerText.replace(/\n{3,}/g, "\n\n").trim(), quoteHtml: st.quoteHtml || undefined, jobNumber: jobSel.value ? Number(jobSel.value) : undefined, attachments: st.files.filter((f) => f.ref).map((f) => f.ref), keep: st.keep });
+  const data = () => ({ draftId: st.draftId || undefined, draftMsgId: st.draftMsgId || undefined, header: st.header || undefined, threadId: st.threadId || undefined, inReplyTo: st.inReplyTo || undefined, references: st.references || undefined, inThread: st.inThread || undefined, to: rows.to.value(), cc: rows.cc.value(), bcc: rows.bcc.value(), subject: showSubj ? subj.value : st.subject, html: picsOut(bodyEl.innerHTML), body: bodyEl.innerText.replace(/\n{3,}/g, "\n\n").trim(), quoteHtml: st.quoteHtml || undefined, inline: st.pics.length ? st.pics : undefined, jobNumber: jobSel.value ? Number(jobSel.value) : undefined, attachments: st.files.filter((f) => f.ref).map((f) => f.ref), keep: st.keep });
   const isEmpty = () => !st.existed && !st.draftId && !rows.to.value() && !rows.cc.value() && !(showSubj && subj.value.trim()) && !bodyEl.innerText.trim() && !st.files.length;
   const save = () => {
     clearTimeout(st.timer);
@@ -2609,7 +2637,7 @@ function mkEditor(host, o, ui = {}) {
   });
   // Pasting from Word or a web page keeps its formatting but never its scripts.
   bodyEl.addEventListener("paste", () => setTimeout(() => { if (/<(script|style|iframe)|\son\w+=/i.test(bodyEl.innerHTML)) bodyEl.innerHTML = safeHtml(bodyEl.innerHTML); touch(); }, 0));
-  const snapshot = () => ({ to: rows.to.value(), cc: rows.cc.value(), bcc: rows.bcc.value(), subject: showSubj ? subj.value : st.subject, html: bodyEl.innerHTML, quoteHtml: st.quoteHtml, quoteOpen: qEl ? !qEl.hidden : false, threadId: st.threadId, inReplyTo: st.inReplyTo, references: st.references, inThread: st.inThread, job: jobSel.value ? Number(jobSel.value) : undefined, files: st.files.filter((f) => f.ref), keep: st.keep, draftId: st.draftId, draftMsgId: st.draftMsgId, header: st.header, existed: st.existed, dirty: st.dirty, banner: o.banner });
+  const snapshot = () => ({ to: rows.to.value(), cc: rows.cc.value(), bcc: rows.bcc.value(), subject: showSubj ? subj.value : st.subject, html: picsOut(bodyEl.innerHTML), pics: st.pics, quoteHtml: st.quoteHtml, quoteOpen: qEl ? !qEl.hidden : false, threadId: st.threadId, inReplyTo: st.inReplyTo, references: st.references, inThread: st.inThread, job: jobSel.value ? Number(jobSel.value) : undefined, files: st.files.filter((f) => f.ref), keep: st.keep, draftId: st.draftId, draftMsgId: st.draftMsgId, header: st.header, existed: st.existed, dirty: st.dirty, banner: o.banner });
   q1(".ge-kind")?.addEventListener("click", (e) => gmMenu(e.currentTarget, [{ icon: "reply", label: "Reply", run: () => ui.onKind("reply") }, { icon: "reply_all", label: "Reply to all", run: () => ui.onKind("all") }, { icon: "forward", label: "Forward", run: () => ui.onKind("forward") }, "-", { icon: "open_in_new", label: "Pop out reply", run: () => ui.onPop?.() }]));
   q1(".ge-pop")?.addEventListener("click", () => ui.onPop?.());
   drawAtts();

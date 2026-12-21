@@ -10,15 +10,26 @@ import type { Hub } from "../hub.js";
  */
 export const replyKey = (w: { at: string; subject: string }) => `${w.at}|${w.subject}`;
 
-const THANKS = /^(thanks?|thank you|thx|ty|sounds good|perfect|great|awesome|ok(ay)?|got it|will do|appreciate (it|you|that)|you too|have a (great|good|nice)|received|confirmed|👍)\b/i;
+// Plain thanks, by rule: it opens with a thank-you or an okay, asks for nothing, and what's left once the niceties are
+// taken out is at most a name. Anything else ("Great, send me the contract") is left to the AI check, and shows
+// until that has looked. The phone has the same rule (phone/assets/app.js): change both together.
+const OPENER = /^(?:thanks?|thank you|thx|ty|sounds good|perfect|great|awesome|ok(?:ay)?|got it|will do|appreciate (?:it|you|that)|you too|have a (?:great|good|nice)|received|confirmed)\b|^👍/i;
+const ASKS = /\b(please|pls|plz|send|resend|need|call|text|email|but|however|except|missing|revise|sign|move forward|go ahead|proceed|approved?|den(?:y|ied)|declined?|can|could|would|should|will you|let me know|let us know|lets|let's|we'd|i'd|when|what|where|why|how|who|which|change|add|remove|fix|wrong|instead|before|asap|waiting|until|not|don't|doesn't|didn't|isn't|can't|won't|never|still|also|question|schedule|start|ready|yes|no)\b/i;
+const NICETIES = /sent from my \w+|get outlook for \w+|have a (?:great|good|nice|wonderful) (?:day|one|night|evening|weekend|week|afternoon)|(?:see|talk to) you (?:then|there|soon|tomorrow|later|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|(?:thank you|thanks?)(?: (?:so|very) much| again| a lot| a bunch)?|sounds good|got it|will do|appreciate (?:it|you|that)|you too|\b(?:thx|ty|ok|okay|great|perfect|awesome|received|confirmed|regards|best|cheers|sincerely|hunter|all|for (?:the|your) (?:update|info|information|help|quick (?:reply|response)))\b/gi;
+export function justThanks(text: string): boolean {
+  const s = String(text || "").replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ").trim();
+  if (!s || s.length >= 140 || s.includes("?") || !OPENER.test(s) || ASKS.test(s)) return false;
+  const left = s.replace(NICETIES, " ").match(/[\p{L}\p{N}$][\p{L}\p{N}$'.,-]*/gu) || [];
+  return left.length <= 3 && left.every((w) => /^\p{Lu}/u.test(w));
+}
 const AUTOMATED = /(no-?reply|donotreply|do-not-reply|notifications?@|mailer-daemon|calendar-notification|docusign|dropbox|quickbooks|intuit|automated)/i;
 
+const THANKED = "just a thank-you or an okay";
 /** Why an email plainly needs no answer, or null when it might. */
 export function obviousNoReply(w: { from: string; subject: string; snippet?: string }): string | null {
   if (/^(automatic reply|auto-?reply|out of office|accepted:|declined:|tentative:|invitation:|updated invitation|canceled event|cancelled event)/i.test(w.subject)) return "an automatic message";
   if (AUTOMATED.test(w.from)) return "an automated notice";
-  const s = (w.snippet ?? "").trim();
-  if (s && s.length < 140 && THANKS.test(s) && !s.includes("?")) return "just a thank-you or an okay";
+  if (justThanks(w.snippet ?? "")) return THANKED;
   return null;
 }
 
@@ -38,7 +49,8 @@ export async function checkReplies(hub: Hub): Promise<number> {
     const w = j.pulse.waiting;
     if (!w) continue;
     const key = replyKey(w);
-    if (j.replyCheck.key === key) continue;
+    // (An email an older, looser rule called a thank-you is looked at again when today's rule doesn't agree.)
+    if (j.replyCheck.key === key && !(j.replyCheck.why === THANKED && !obviousNoReply(w))) continue;
     let verdict: Job["replyCheck"] = { key, needsReply: true, why: "" };
     const plain = obviousNoReply(w);
     if (plain) verdict = { key, needsReply: false, why: plain };

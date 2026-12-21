@@ -893,7 +893,7 @@ const server = http.createServer(async (req, res) => {
         const files: string[] = [];
         for (const a of m?.attachments ?? []) {
           const f = path.join(cfg.stateDir, "draft-attachments", draftId, safeFileName(a.filename));
-          if (!existsSync(f) && hub.gmail.attachment) {
+          if (hub.gmail.attachment) { // fetched fresh: a copy from an earlier save could be a replaced file
             mkdirSync(path.dirname(f), { recursive: true });
             writeFileSync(f, await hub.gmail.attachment(m!.id, a.id));
           }
@@ -910,6 +910,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (dr[2] === "delete") {
         await hub.gmail.deleteDraft(draftId);
+        (await import("../workflows/compose.js")).forgetDraftFiles(hub, draftId);
         bus.emit({ type: "changed", what: "mail" });
         return send(res, 200, { ok: true });
       }
@@ -918,6 +919,7 @@ const server = http.createServer(async (req, res) => {
         const lines = m ? [`To: ${m.to.join(", ")}`, m.cc.length ? `Cc: ${m.cc.join(", ")}` : "", `Subject: ${m.subject}`, m.attachments.length ? `Attached: ${m.attachments.map((a) => a.filename).join(", ")}` : ""].filter(Boolean) : [];
         if (!(await approver.confirm("Send this draft now?", lines))) return hub.say("Not sent. It's still a draft.");
         await hub.gmail.sendDraft!(draftId);
+        (await import("../workflows/compose.js")).forgetDraftFiles(hub, draftId);
         proposalCheckSoon();
         hub.say(`Sent "${m?.subject ?? "the draft"}"${m ? ` to ${m.to.join(", ")}` : ""}.`);
         bus.emit({ type: "changed", what: "mail" });
@@ -951,7 +953,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
     if (p === "/api/mail/compose/send" && req.method === "POST") {
-      const { saveCompose } = await import("../workflows/compose.js");
+      const { forgetDraftFiles, saveCompose } = await import("../workflows/compose.js");
       const b = await body(req);
       if (!hub.gmail.sendDraft) return send(res, 400, { error: "This Gmail connection can't send." });
       if (hub.gmail.fullAccess && !hub.gmail.fullAccess()) return send(res, 400, { error: "Gmail needs to be reconnected once to send from Keystone: double-click Connect Gmail." });
@@ -972,6 +974,7 @@ const server = http.createServer(async (req, res) => {
         if (!yes) { bus.emit({ type: "changed", what: "mail" }); return hub.say("Not sent. It's saved in Drafts."); }
         bus.emit({ type: "notice", text: "Sending…" });
         await hub.gmail.sendDraft!(saved.draftId);
+        forgetDraftFiles(hub, saved.draftId);
         proposalCheckSoon();
         bus.emit({ type: "notice", text: "Message sent." });
         hub.say(`Sent "${b.subject ?? ""}" to ${[...to, ...cc].join(", ")}.`);
@@ -1361,9 +1364,16 @@ async function runInbox() {
       hub.say(`Filed "${f.subject}" to Homebase #${f.jobNumber}.`);
       bus.emit({ type: "changed", job: f.jobNumber, what: "timeline" });
     }
+    // (Said once: the email then waits under "Emails to file" with the reason.)
+    for (const x of r.stuck) bus.emit({ type: "notice", text: `Couldn't file "${x.subject}" to Homebase. It's under Emails to file on the dashboard.` });
+    if (r.stuck.length) bus.emit({ type: "changed", what: "mail" });
+  } catch (e) {
+    console.error("auto-file:", e);
+  }
+  try {
     // Claude adds Google Tasks for what new emails ask of you.
     const { tasksFromInbox } = await import("../agent/emailTasks.js");
-    const added = await tasksFromInbox(hub);
+    const added = await tasksFromInbox(hub).catch((e) => (console.error("email tasks:", e), []));
     // Customers emailing their selections: filed on the job with the link, a photo and the budget check.
     const { selectionsFromInbox } = await import("../agent/selections.js");
     for (const x of await selectionsFromInbox(hub).catch((e) => (console.error("selections:", e), []))) {
@@ -1373,7 +1383,7 @@ async function runInbox() {
     for (const t of added) hub.say(`New task from email: ${t.title}`);
     if (added.length) bus.emit({ type: "changed", what: "calendar" });
   } catch (e) {
-    console.error("auto-file:", e);
+    console.error("inbox:", e);
   } finally {
     filing = false;
   }

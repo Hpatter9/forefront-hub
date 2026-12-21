@@ -63,7 +63,7 @@ export function cleanDraftBody(body: string, opts: { companies?: string[] } = {}
   const m = s.match(/^(hi|hello|hey|dear|good (?:morning|afternoon))[ ,]+([^\n,]{1,60}),/i);
   if (m) {
     const who = m[2].trim();
-    const company = /\b(insurance|claims?|mutual|farm|farmers|allstate|usaa|geico|travelers|nationwide|liberty|progressive|management|properties|property|group|team|department|dept|llc|inc|company|co\.|services|adjust(?:er|ing)s?|homeowner|customer|there)\b/i.test(who) || (opts.companies ?? []).some((c) => c && who.toLowerCase() === c.trim().toLowerCase());
+    const company = /\b(insurance|claims?|mutual|farm|farmers|allstate|usaa|geico|travelers|nationwide|liberty|progressive|management|properties|property|group|team|department|dept|llc|inc|company|co\.|services|adjust(?:er|ing)s?|homeowner|customer|there)\b/i.test(who) || (opts.companies ?? []).some((c) => c && `${c.trim().toLowerCase()} `.startsWith(`${who.toLowerCase()} `));
     if (company && !/^there$/i.test(who)) s = s.replace(m[0], "Hello,");
   }
   // A typed signature at the end: "-- " and what follows, or a closing followed by Hunter's name block.
@@ -150,10 +150,19 @@ export async function createGeneratedDraft(hub: Hub, d: DraftInput, meta: { jobN
   return ref;
 }
 
+/** Writes what was found out about some drafts onto the list as it is now (a draft made during the check stays on it). */
+function mark(hub: Hub, found: Map<string, Partial<GeneratedDraft>>): GeneratedDraft[] {
+  const list = generatedDrafts(hub);
+  if (!found.size) return list;
+  for (const g of list) Object.assign(g, found.get(g.draftId));
+  save(hub, list);
+  return list;
+}
+
 /** Keystone's drafts still waiting in Gmail, newest first (checks whether each is still a draft every few minutes). */
 export async function openGeneratedDrafts(hub: Hub): Promise<GeneratedDraft[]> {
   const list = generatedDrafts(hub);
-  let changed = false;
+  const seen = new Map<string, Partial<GeneratedDraft>>();
   const fresh = Date.now() - 3 * 60_000;
   await Promise.all(
     list
@@ -162,14 +171,10 @@ export async function openGeneratedDrafts(hub: Hub): Promise<GeneratedDraft[]> {
       .map(async (g) => {
         const st = await hub.gmail.draftStatus({ id: g.draftId, messageId: g.messageId, threadId: g.threadId }).catch(() => null);
         if (!st) return;
-        g.state = st.state;
-        if (st.sentAt) g.sentAt = st.sentAt;
-        g.checkedAt = new Date().toISOString();
-        changed = true;
+        seen.set(g.draftId, { state: st.state, ...(st.sentAt ? { sentAt: st.sentAt } : {}), checkedAt: new Date().toISOString() });
       }),
   );
-  if (changed) save(hub, list);
-  return list.filter((g) => g.state === "draft").reverse();
+  return mark(hub, seen).filter((g) => g.state === "draft").reverse();
 }
 
 /**
@@ -183,17 +188,14 @@ export async function clearOldDrafts(hub: Hub, now = Date.now()): Promise<Genera
   const open = await openGeneratedDrafts(hub).catch(() => [] as GeneratedDraft[]);
   const old = open.filter((g) => now - Date.parse(g.createdAt) >= SIT_DAYS * 864e5 && !/signed|send-?off|hand-?off|estimator/i.test(g.source));
   if (!old.length) return [];
-  const list = generatedDrafts(hub);
   const gone: GeneratedDraft[] = [];
   for (const g of old) {
     try {
       await hub.gmail.deleteDraft(g.draftId);
-      const x = list.find((y) => y.draftId === g.draftId);
-      if (x) x.state = "gone";
       gone.push(g);
       if (g.jobNumber && hub.jobs.exists(g.jobNumber)) hub.jobs.log(g.jobNumber, `Old draft removed (unsent ${SIT_DAYS}+ days): ${g.subject}`);
     } catch { /* already sent or deleted: the next status check marks it */ }
   }
-  save(hub, list);
+  mark(hub, new Map(gone.map((g) => [g.draftId, { state: "gone" as const }])));
   return gone;
 }

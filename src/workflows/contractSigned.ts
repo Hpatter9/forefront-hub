@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { STAGES, type Job } from "../core/job.js";
+import { emailOf } from "../connectors/gmail/mime.js";
 import type { Message, ThreadSummary } from "../connectors/gmail/types.js";
 import type { Hub } from "../hub.js";
 import { createGeneratedDraft } from "./generated.js";
@@ -38,7 +39,7 @@ export function handoffBody(first: string, pm: string, pronoun: { she: string; h
 
 export interface Signing { messageId: string; to: string; signedBy: string; property: string; document: string; at: string }
 
-const addr = (s: string) => s.match(/[\w.+-]+@[\w.-]+/)?.[0]?.toLowerCase() ?? "";
+const addr = emailOf;
 // "Your signed clarry - reconstruction agreement — 2830 South Vine Street, Denver": the long dash comes before the address.
 const SUBJECT = /^Your signed (.+?)\s+[—–]\s+(.+)$/i;
 
