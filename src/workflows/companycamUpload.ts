@@ -37,7 +37,7 @@ function save(hub: Hub, s: State) {
 
 /** "field-photo-scan-3249-1765862400-Main-Bedroom-3.jpg" -> the time it was taken and "Main Bedroom". */
 export function scanPhotoInfo(name: string): { capturedAt?: number; room?: string; scan: boolean; important?: boolean } {
-  const m = name.match(/^field-photo-scan-\d+-(\d{9,11})-(.*?)(?:-\d+)?\.jpe?g$/i);
+  const m = name.match(/^field-photo-scan-\d+-(\d{9,11})-(.*?)(?:-\d+)?(?:-id[0-9a-f]{8})?\.jpe?g$/i);
   if (!m) return { scan: false };
   // "-IMPORTANT" after the room: he tapped the screen on something that matters (the photo has a red ring on it).
   const important = /-IMPORTANT$/.test(m[2]);

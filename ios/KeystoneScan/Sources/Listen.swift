@@ -19,6 +19,8 @@ final class Listener: ObservableObject {
   private var task: SFSpeechRecognitionTask?
   private var quiet: Timer?
   private var finished = false
+  /// The iPhone's own recognizer couldn't start (its English isn't downloaded, say): use Apple's online one.
+  private var online = false
 
   func start() {
     text = ""; problem = nil; finished = false
@@ -33,13 +35,17 @@ final class Listener: ObservableObject {
   }
 
   private func begin() {
-    guard let recognizer, recognizer.isAvailable else { return fail("Speech recognition isn't available right now. Use the keyboard's microphone instead.") }
+    if finished { return } // the sheet was closed while the iPhone was asking about the microphone
+    guard let recognizer, recognizer.isAvailable || recognizer.supportsOnDeviceRecognition else { return fail("Speech recognition isn't available right now. Use the keyboard's microphone instead.") }
     do {
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(.playAndRecord, mode: .measurement, options: [.duckOthers, .defaultToSpeaker])
       try session.setActive(true, options: .notifyOthersOnDeactivation)
       let req = SFSpeechAudioBufferRecognitionRequest()
       req.shouldReportPartialResults = true
+      // On the phone itself when it can, so it works in a basement with no signal.
+      let onPhone = recognizer.supportsOnDeviceRecognition && !online
+      if onPhone { req.requiresOnDeviceRecognition = true }
       request = req
       let input = engine.inputNode
       input.removeTap(onBus: 0)
@@ -49,12 +55,20 @@ final class Listener: ObservableObject {
       active = true
       task = recognizer.recognitionTask(with: req) { [weak self] result, error in
         DispatchQueue.main.async {
-          guard let self, self.active else { return }
+          guard let self, self.active, self.request === req else { return } // (not a try that was given up)
           if let result {
             self.text = result.bestTranscription.formattedString
             self.waitForQuiet(1.8)
             if result.isFinal { self.stop() }
-          } else if error != nil {
+          } else if let error {
+            if self.text.isEmpty {
+              if onPhone && !Self.heardNothing(error) {
+                self.online = true
+                self.release()
+                return self.begin()
+              }
+              self.problem = Self.heardNothing(error) ? "I didn't hear anything. Tap the microphone and try again." : "Couldn't turn speech into text here. Type it, or use the keyboard's microphone."
+            }
             self.stop()
           }
         }
@@ -65,6 +79,11 @@ final class Listener: ObservableObject {
     }
   }
 
+  /// Apple's own "No speech detected" (1110): he didn't say anything, nothing is broken.
+  private static func heardNothing(_ error: Error) -> Bool {
+    (error as NSError).code == 1110 || error.localizedDescription.lowercased().contains("no speech")
+  }
+
   private func waitForQuiet(_ seconds: TimeInterval) {
     quiet?.invalidate()
     quiet = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in self?.stop() }
@@ -72,18 +91,22 @@ final class Listener: ObservableObject {
 
   /// Done listening: hands over what was heard.
   func stop() {
-    quiet?.invalidate()
-    if active {
-      active = false
-      engine.stop()
-      engine.inputNode.removeTap(onBus: 0)
-      request?.endAudio()
-      task?.cancel()
-      task = nil
-      request = nil
-      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-    }
+    release()
     finish(text, problem)
+  }
+
+  /// Lets go of the microphone.
+  private func release() {
+    quiet?.invalidate()
+    guard active else { return }
+    active = false
+    engine.stop()
+    engine.inputNode.removeTap(onBus: 0)
+    request?.endAudio()
+    task?.cancel()
+    task = nil
+    request = nil
+    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
   }
 
   func cancel() {
@@ -147,9 +170,10 @@ struct CameraPicker: UIViewControllerRepresentable {
   }
 }
 
-/// The photo library, for any number of photos (no permission needed: only what's picked is shared).
+/// The photo library, for any number of photos (no permission needed: only what's picked is shared). Hands over the
+/// picks at once; the pictures themselves are read one by one afterwards (Photos.load), as some may still be in iCloud.
 struct LibraryPicker: UIViewControllerRepresentable {
-  var done: ([UIImage]) -> Void
+  var done: ([NSItemProvider]) -> Void
   func makeCoordinator() -> Coordinator { Coordinator(done) }
   func makeUIViewController(context: Context) -> PHPickerViewController {
     var c = PHPickerConfiguration()
@@ -162,20 +186,8 @@ struct LibraryPicker: UIViewControllerRepresentable {
   func updateUIViewController(_ controller: PHPickerViewController, context: Context) {}
 
   final class Coordinator: NSObject, PHPickerViewControllerDelegate {
-    let done: ([UIImage]) -> Void
-    init(_ done: @escaping ([UIImage]) -> Void) { self.done = done }
-    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-      if results.isEmpty { return done([]) }
-      var images = [UIImage?](repeating: nil, count: results.count)
-      let lock = NSLock(), group = DispatchGroup()
-      for (i, r) in results.enumerated() where r.itemProvider.canLoadObject(ofClass: UIImage.self) {
-        group.enter()
-        r.itemProvider.loadObject(ofClass: UIImage.self) { object, _ in
-          lock.lock(); images[i] = object as? UIImage; lock.unlock()
-          group.leave()
-        }
-      }
-      group.notify(queue: .main) { self.done(images.compactMap { $0 }) }
-    }
+    let done: ([NSItemProvider]) -> Void
+    init(_ done: @escaping ([NSItemProvider]) -> Void) { self.done = done }
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) { done(results.map(\.itemProvider)) }
   }
 }

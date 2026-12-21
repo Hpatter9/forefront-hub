@@ -16,6 +16,7 @@ struct KeystoneApp: App {
         .fullScreenCover(item: $shell.scanRequest, onDismiss: { shell.scanDismissed(scanning); scanning = nil }) { req in
           ScanFlow(job: req.job) { rooms, sent in shell.scanClosed(rooms: rooms, sent: sent) }
             .environmentObject(shell.scans)
+            .environmentObject(shell.outbox)
             .onAppear { scanning = req }
         }
         // Talk: listening.
@@ -33,7 +34,7 @@ struct KeystoneApp: App {
           if source == .camera {
             CameraPicker { shell.photosPicked($0) }.ignoresSafeArea()
           } else {
-            LibraryPicker { shell.photosPicked($0) }.ignoresSafeArea()
+            LibraryPicker { shell.libraryPicked($0) }.ignoresSafeArea()
           }
         }
     }

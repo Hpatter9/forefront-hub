@@ -493,18 +493,20 @@ async function measure(j) {
   if (!st) return;
   if (r.error) { st.hidden = false; st.innerHTML = `<span class="err">${esc(r.error)}</span>`; return; }
   st.hidden = !r.rooms;
-  st.textContent = r.sent ? `✓ ${r.rooms} room${r.rooms === 1 ? "" : "s"} measured and sent to Homebase.` : `${r.rooms} room${r.rooms === 1 ? "" : "s"} measured on this phone (not sent yet).`;
+  st.textContent = r.sent ? `✓ ${r.rooms} room${r.rooms === 1 ? "" : "s"} measured and sent to Homebase.` : `${r.rooms} room${r.rooms === 1 ? "" : "s"} measured on this phone (${r.sending ? "sending now" : "not sent yet"}).`;
 }
 /** Take or pick photos; the phone shrinks them and puts them in the job's Documents in Homebase (Keystone then
  *  brings them into the job folder on the laptop). */
 async function addPhotos(j) {
   if (!Native.addPhotos) return alert("This version of the app can't add photos. Install the newest Keystone app from the laptop (Connect phone).");
   const st = $("#photo-state");
-  let t;
-  try { t = await K.photoTarget(j.jobNumber); } catch (e) { return alert(e.message); }
+  // The iPhone app keeps the photos and sends them itself, also later when there's signal: it only needs the job.
+  const ios = Native.platform === "ios";
+  let t = { url: "", headers: {} };
+  if (!ios) try { t = await K.photoTarget(j.jobNumber); } catch (e) { return alert(e.message); }
   const when = new Date().toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   st.hidden = false; st.innerHTML = `<span class="busy"></span>Pick or take the photos…`;
-  const r = await call("addPhotos", t.url, JSON.stringify(t.headers), `Field photo ${when}`);
+  const r = await call("addPhotos", t.url, JSON.stringify(t.headers), `Field photo ${when}`, ...(ios ? [{ jobNumber: j.jobNumber, name: j.name }] : []));
   if (r.error) { st.innerHTML = `<span class="err">${esc(r.error)}</span>`; return; }
   if (!r.uploaded && !r.failed) { st.hidden = true; return; }
   st.innerHTML = r.failed ? `${r.uploaded} photo${r.uploaded === 1 ? "" : "s"} added; ${r.failed} didn't go: ${esc(r.problem || "")}` : `✓ ${r.uploaded} photo${r.uploaded === 1 ? "" : "s"} added to #${j.jobNumber} ${esc(j.name)} in Homebase.`;

@@ -1,6 +1,7 @@
 import AVFoundation
 import SwiftUI
 import UIKit
+import UserNotifications
 import WebKit
 
 /*
@@ -11,27 +12,41 @@ import WebKit
  *   http                 any https request, made by the app (no browser limits)
  *   pair                 the one-time handover from Connect phone on the laptop
  *   listen / speak / quiet   speech to text and reading aloud
- *   addPhotos            camera or library, shrunk to 2000px JPEG, posted to the job's Documents in Homebase
+ *   addPhotos            camera or library, shrunk to 2000px JPEG, kept on the phone (Outbox.swift) until they're in
+ *                        the job's Documents in Homebase
  *   scan                 measure rooms with LiDAR for a job, or with no job number the scans not on a job yet
  *   open                 phone numbers, emails, maps and links open in the iPhone's own apps
+ * The page can also read get("expires") (when the installed app stops opening, "" when not known) and get("unsent")
+ * (what's still on the phone, as JSON); window.onUnsent() is called when that changes and window.onForeground() when
+ * the app comes back to the front.
  */
 struct ScanRequest: Identifiable { let id: String; let job: Job? }
 struct ListenRequest: Identifiable { let id: String }
-struct PhotoRequest { let id: String; let url: String; let headers: [String: String]; let title: String }
+struct PhotoRequest { let id: String; let job: Job; let title: String }
 enum PhotoSource: Int, Identifiable { case camera, library; var id: Int { rawValue } }
 
-final class Shell: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, AVSpeechSynthesizerDelegate {
+@MainActor final class Shell: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, AVSpeechSynthesizerDelegate {
   @Published var scanRequest: ScanRequest?
   @Published var listenRequest: ListenRequest?
   @Published var askPhotoSource = false
   @Published var photoSource: PhotoSource?
 
   let scans = ScanStore()
+  let outbox = Outbox()
   let listener = Listener()
   private let voice = AVSpeechSynthesizer()
+  /// The page's call that's waiting for what he says (its own copy: the sheet's is gone once it's pulled down).
+  private var listening: String?
+  /// What's being read aloud now.
+  private var reading: AVSpeechUtterance?
   private var photo: PhotoRequest?
   private var lastScan: (rooms: Int, sent: Bool) = (0, false)
   private(set) var web: WKWebView!
+  /// This load of the page: answers to calls from before a reload aren't given to the new page.
+  private var run = ""
+  private var needsReload = false
+  private var away = false
+  private var unsent = "[]"
 
   static let background = UIColor(red: 0.04, green: 0.11, blue: 0.21, alpha: 1)
 
@@ -41,7 +56,6 @@ final class Shell: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigat
     let config = WKWebViewConfiguration()
     let content = WKUserContentController()
     content.add(self, name: "native")
-    content.addUserScript(WKUserScript(source: Self.shim(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
     config.userContentController = content
     let w = WKWebView(frame: .zero, configuration: config)
     w.isOpaque = false
@@ -49,22 +63,69 @@ final class Shell: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigat
     w.scrollView.backgroundColor = Self.background
     w.navigationDelegate = self
     w.uiDelegate = self
-    if let page = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "assets") {
-      w.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
-    }
     web = w
+    outbox.start(scans)
+    unsent = outbox.unsentText()
+    outbox.changed = { [weak self] in self?.unsentChanged() }
+    loadPage()
+    NotificationCenter.default.addObserver(self, selector: #selector(wentAway), name: UIApplication.didEnterBackgroundNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(cameBack), name: UIApplication.didBecomeActiveNotification, object: nil)
+    Expiry.remind()
+    outbox.pump()
+  }
+
+  /// Loads the page with the settings as they are now.
+  private func loadPage() {
+    needsReload = false
+    run = String(UUID().uuidString.prefix(8))
+    let content = web.configuration.userContentController
+    content.removeAllUserScripts()
+    content.addUserScript(WKUserScript(source: Self.shim(run: run, unsent: unsent), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    if let page = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "assets") {
+      web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+    }
+  }
+
+  /// iOS shut the page down to free memory (during a scan, or after hours in the background): start it again.
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    if UIApplication.shared.applicationState == .background { needsReload = true } else { loadPage() }
+  }
+
+  /// Loaded: anything that went while it was loading.
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { put("unsent", unsent) }
+
+  @objc private func wentAway() { away = true }
+
+  /// Back in front (not just a notification banner or Control Center closing).
+  @objc private func cameBack() {
+    guard away else { return }
+    away = false
+    if needsReload { loadPage() } else { web.evaluateJavaScript("window.onForeground && window.onForeground()") }
+    outbox.tryNow()
+  }
+
+  /// Something was sent, or is newly waiting: the page's copy, then the page is told.
+  private func unsentChanged() {
+    let now = outbox.unsentText()
+    if now == unsent { return }
+    unsent = now
+    put("unsent", now)
+    DispatchQueue.main.async { self.web.evaluateJavaScript("window.onUnsent && window.onUnsent()") }
   }
 
   /// `window.Native` for the page, with a copy of its settings so `get` can answer at once.
-  private static func shim() -> String {
-    let store = (try? JSONSerialization.data(withJSONObject: KV.all())).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+  private static func shim(run: String, unsent: String) -> String {
+    var settings = KV.all()
+    settings["unsent"] = unsent
+    settings["expires"] = Expiry.date.map { ISO8601DateFormatter().string(from: $0) } ?? ""
+    let store = (try? JSONSerialization.data(withJSONObject: settings)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
     // "1.0.0 (build 5)": the build number is GitHub's run number, so every new app file shows a new one.
     let info = Bundle.main.infoDictionary
     let version = "\((info?["CFBundleShortVersionString"] as? String) ?? "") (build \((info?["CFBundleVersion"] as? String) ?? "?"))"
     return """
     (function () {
       const store = \(store);
-      const post = (m) => window.webkit.messageHandlers.native.postMessage(m);
+      const post = (m) => window.webkit.messageHandlers.native.postMessage(m.id == null ? m : { ...m, id: "\(run):" + m.id });
       window.Native = {
         platform: "ios",
         get: (k) => (k in store ? store[k] : ""),
@@ -74,7 +135,7 @@ final class Shell: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigat
         http: (id, method, url, headers, body) => post({ fn: "http", id, method, url, headers: headers || "{}", body: body == null ? null : String(body) }),
         pair: (id, address, code) => post({ fn: "pair", id, address, code }),
         listen: (id) => post({ fn: "listen", id }),
-        addPhotos: (id, url, headers, title) => post({ fn: "addPhotos", id, url, headers, title }),
+        addPhotos: (id, url, headers, title, job) => post({ fn: "addPhotos", id, url, title, job: job || null }),
         scan: (id, job) => post({ fn: "scan", id, job }),
         speak: (t) => post({ fn: "speak", t: String(t || "") }),
         quiet: () => post({ fn: "quiet" }),
@@ -95,7 +156,7 @@ final class Shell: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigat
     case "http": http(id, method: s("method"), url: s("url"), headers: s("headers"), body: b["body"] as? String)
     case "pair": pair(id, address: s("address"), code: s("code"))
     case "listen": listen(id)
-    case "addPhotos": addPhotos(id, url: s("url"), headers: s("headers"), title: s("title"))
+    case "addPhotos": addPhotos(id, url: s("url"), title: s("title"), job: b["job"] as? [String: Any] ?? [:])
     case "scan": scan(id, b["job"] as? [String: Any] ?? [:])
     case "speak": speak(s("t"))
     case "quiet": voice.stopSpeaking(at: .immediate)
@@ -104,11 +165,14 @@ final class Shell: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigat
     }
   }
 
-  /// Answers the page's call `id` with `result`.
+  /// Answers the page's call `id` with `result` (unless the page has been loaded again since it asked).
   func done(_ id: String, _ result: [String: Any]) {
-    guard let r = try? JSONSerialization.data(withJSONObject: result), let rs = String(data: r, encoding: .utf8),
-          let i = try? JSONSerialization.data(withJSONObject: [id]), let ids = String(data: i, encoding: .utf8) else { return }
-    DispatchQueue.main.async { self.web.evaluateJavaScript("window.nativeDone(\(ids)[0], \(rs))") }
+    guard let r = try? JSONSerialization.data(withJSONObject: result), let rs = String(data: r, encoding: .utf8) else { return }
+    DispatchQueue.main.async {
+      let tag = self.run + ":"
+      guard id.hasPrefix(tag), let i = try? JSONSerialization.data(withJSONObject: [String(id.dropFirst(tag.count))]), let ids = String(data: i, encoding: .utf8) else { return }
+      self.web.evaluateJavaScript("window.nativeDone(\(ids)[0], \(rs))")
+    }
   }
 
   /// Updates the page's copy of a setting the app changed itself.
@@ -128,7 +192,10 @@ final class Shell: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigat
       for (k, v) in h { r.setValue("\(v)", forHTTPHeaderField: k) }
     }
     if let body { r.httpBody = Data(body.utf8) }
+    // A note or a call being saved gets to finish if he puts the phone away.
+    let hold = r.httpMethod == "GET" ? nil : Hold("Save")
     URLSession.shared.dataTask(with: r) { data, response, error in
+      defer { DispatchQueue.main.async { hold?.end() } }
       if let e = error as? URLError {
         let offline: [URLError.Code] = [.notConnectedToInternet, .timedOut, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost, .dnsLookupFailed]
         return self.done(id, ["error": offline.contains(e.code) ? "No connection. Check your signal and try again." : e.localizedDescription])
@@ -155,8 +222,11 @@ final class Shell: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigat
 
   private func listen(_ id: String) {
     voice.stopSpeaking(at: .immediate)
+    if let old = listening { done(old, ["text": ""]) }
+    listening = id
     listener.onFinish = { [weak self] text, problem in
-      guard let self, self.listenRequest?.id == id else { return }
+      guard let self, self.listening == id else { return }
+      self.listening = nil
       self.done(id, problem != nil && text.isEmpty ? ["error": problem!] : ["text": text])
       self.listenRequest = nil
     }
@@ -173,10 +243,21 @@ final class Shell: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigat
     let u = AVSpeechUtterance(string: text)
     u.voice = AVSpeechSynthesisVoice(language: "en-US")
     voice.stopSpeaking(at: .immediate)
+    reading = u
     voice.speak(u)
   }
 
-  func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { spoken() }
+  func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { quiet(after: utterance); spoken() }
+  func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { quiet(after: utterance) }
+
+  /// Done reading aloud: music or a podcast comes back up, unless something else is being read or he's talking.
+  private func quiet(after utterance: AVSpeechUtterance) {
+    DispatchQueue.main.async {
+      guard self.reading === utterance else { return }
+      self.reading = nil
+      if self.listening == nil { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+    }
+  }
 
   private func spoken() {
     DispatchQueue.main.async { self.web.evaluateJavaScript("window.onSpoken && window.onSpoken(true)") }
@@ -184,32 +265,51 @@ final class Shell: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigat
 
   // MARK: - Photos
 
-  private func addPhotos(_ id: String, url: String, headers: String, title: String) {
-    let h = (headers.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]).mapValues { "\($0)" }
-    photo = PhotoRequest(id: id, url: url, headers: h, title: title)
+  private func addPhotos(_ id: String, url: String, title: String, job j: [String: Any]) {
+    guard SetupStore.load() != nil else { return done(id, ["error": "This iPhone isn't connected to Keystone. Connect it from Settings in Keystone."]) }
+    // The job's Homebase id is in the address (…/projects/<id>/documents), when the page has looked it up.
+    let parts = url.components(separatedBy: "/")
+    let at = parts.firstIndex(of: "projects").map { $0 + 1 } ?? parts.count
+    let n = (j["jobNumber"] as? Int) ?? Int("\(j["jobNumber"] ?? "")") ?? 0
+    let job = Job(id: at < parts.count ? parts[at] : "", jobNumber: n, name: j["name"] as? String ?? "", address: "", stage: "")
+    guard n > 0 || !job.id.isEmpty else { return done(id, ["error": "Open the job again, then add the photos."]) }
+    photo = PhotoRequest(id: id, job: job, title: title)
     DispatchQueue.main.async { self.askPhotoSource = true }
   }
 
-  /// The camera or library came back (empty when cancelled): send them, then tell the page.
-  func photosPicked(_ images: [UIImage]) {
+  /// The camera came back (empty when cancelled).
+  func photosPicked(_ images: [UIImage]) { send(images.count) { i in images[i] } }
+
+  /// The library came back with what he picked.
+  func libraryPicked(_ picks: [NSItemProvider]) { send(picks.count) { i in try await Photos.load(picks[i]) } }
+
+  /// Closes the picker, then reads the photos one at a time, keeps each on the phone and sends it. The page hears how
+  /// it went once each has been tried; one that didn't go stays on the phone and is tried again by itself.
+  private func send(_ count: Int, _ image: @escaping (Int) async throws -> UIImage) {
     photoSource = nil
     guard let req = photo else { return }
     photo = nil
-    if images.isEmpty { return done(req.id, ["uploaded": 0, "failed": 0]) }
+    if count == 0 { return done(req.id, ["uploaded": 0, "failed": 0]) }
+    let hold = Hold("Add photos")
     Task {
-      var ok = 0, bad = 0, last = ""
-      for (i, image) in images.enumerated() {
-        guard let jpg = Photos.shrink(image) else { bad += 1; continue }
-        let name = "field-photo-\(Int(Date().timeIntervalSince1970 * 1000))-\(i + 1).jpg"
-        let title = req.title + (images.count > 1 ? " (\(i + 1) of \(images.count))" : "")
+      var names: [String] = [], unread = 0, problems: [String] = []
+      for i in 0..<count {
         do {
-          let (status, body) = try await Photos.upload(url: req.url, headers: req.headers, name: name, title: title, jpg: jpg)
-          if (200..<300).contains(status) { ok += 1 } else { bad += 1; last = body }
+          let title = req.title + (count > 1 ? " (\(i + 1) of \(count))" : "")
+          let picture = try await image(i)
+          names.append(try outbox.add(photo: picture, job: req.job, title: title, number: i + 1))
+          outbox.pump()
         } catch {
-          bad += 1; last = error.localizedDescription
+          unread += 1
+          problems = ["\(unread) couldn't be read or saved on this phone (\(error.localizedDescription)). Pick \(unread == 1 ? "it" : "them") again."]
         }
       }
-      done(req.id, ["uploaded": ok, "failed": bad, "problem": String(last.prefix(300))])
+      unsentChanged()
+      await outbox.tried(names)
+      let waiting = outbox.items.filter { names.contains($0.id) }
+      if let w = waiting.first { problems.insert("\(waiting.count) kept on this phone, sent by itself when there's signal (\(w.homebaseWhy ?? "still sending")).", at: 0) }
+      done(req.id, ["uploaded": names.count - waiting.count, "failed": waiting.count + unread, "problem": problems.joined(separator: " ")])
+      hold.end()
     }
   }
 
@@ -239,7 +339,8 @@ final class Shell: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigat
   /// The scanner closed (by its Done button or pulled down): tell the page how it went.
   func scanDismissed(_ req: ScanRequest?) {
     guard let req else { return }
-    done(req.id, ["rooms": lastScan.rooms, "sent": lastScan.sent])
+    done(req.id, ["rooms": lastScan.rooms, "sent": lastScan.sent, "sending": req.job.map { outbox.sending($0.jobNumber) } ?? false])
+    unsentChanged()
   }
 
   // MARK: - The page's links, alerts and confirms
@@ -281,6 +382,38 @@ struct WebShellView: UIViewRepresentable {
   func updateUIView(_ view: WKWebView, context: Context) {}
 }
 
+/// When the installed app stops opening: Apple's limit on an app installed without a developer account (7 days), read
+/// from the paper Apple puts in the app when it's installed. Nil when there isn't one (TestFlight).
+enum Expiry {
+  static let date: Date? = {
+    guard let u = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"), let d = try? Data(contentsOf: u),
+          let a = d.range(of: Data("<?xml".utf8)), let b = d.range(of: Data("</plist>".utf8), in: a.lowerBound..<d.endIndex) else { return nil }
+    let plist = try? PropertyListSerialization.propertyList(from: d.subdata(in: a.lowerBound..<b.upperBound), options: [], format: nil)
+    return (plist as? [String: Any])?["ExpirationDate"] as? Date
+  }()
+
+  /// A notice on the phone at 6 pm the evening before, for when Keystone hasn't been opened. "Provisional": iOS files
+  /// it quietly in Notification Center without asking first. A fresh install replaces it with its own date.
+  static func remind() {
+    guard let date else { return }
+    let center = UNUserNotificationCenter.current()
+    center.requestAuthorization(options: [.alert, .sound, .provisional]) { ok, _ in
+      let cal = Calendar.current
+      guard ok, let before = cal.date(byAdding: .day, value: -1, to: date), let at = cal.date(bySettingHour: 18, minute: 0, second: 0, of: before), at > Date() else { return }
+      let note = UNMutableNotificationContent()
+      note.title = "Keystone stops opening tomorrow at \(date.formatted(date: .omitted, time: .shortened))"
+      note.body = "Install it again from the PC with Sideloadly, over the top. Don't delete it first: scans not sent yet would go with it."
+      let when = UNCalendarNotificationTrigger(dateMatching: cal.dateComponents([.year, .month, .day, .hour, .minute], from: at), repeats: false)
+      center.add(UNNotificationRequest(identifier: "keystone-expires", content: note, trigger: when))
+    }
+  }
+}
+
+enum PhotoError: LocalizedError {
+  case unreadable
+  var errorDescription: String? { "The photo couldn't be read" }
+}
+
 /// Field photos as the Android app sends them: at most 2000px on the long side, upright, JPEG, into the job's
 /// Documents in Homebase (kind photo, "field-photo-*.jpg"), so the laptop files them the same way.
 enum Photos {
@@ -293,22 +426,13 @@ enum Photos {
     return upright.jpegData(compressionQuality: 0.85)
   }
 
-  static func upload(url: String, headers: [String: String], name: String, title: String, jpg: Data) async throws -> (Int, String) {
-    guard let u = URL(string: url) else { throw URLError(.badURL) }
-    var r = URLRequest(url: u)
-    r.httpMethod = "POST"
-    r.timeoutInterval = 120
-    for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
-    r.setValue("phone-photo:\(name)", forHTTPHeaderField: "Idempotency-Key")
-    let b = "keystone-\(UUID().uuidString)"
-    r.setValue("multipart/form-data; boundary=\(b)", forHTTPHeaderField: "Content-Type")
-    var body = Data()
-    body.append("--\(b)\r\nContent-Disposition: form-data; name=\"kind\"\r\n\r\nphoto\r\n".data(using: .utf8)!)
-    body.append("--\(b)\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\n\(title)\r\n".data(using: .utf8)!)
-    body.append("--\(b)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(name)\"\r\nContent-Type: image/jpeg\r\n\r\n".data(using: .utf8)!)
-    body.append(jpg)
-    body.append("\r\n--\(b)--\r\n".data(using: .utf8)!)
-    let (data, response) = try await URLSession.shared.upload(for: r, from: body)
-    return ((response as? HTTPURLResponse)?.statusCode ?? 0, String(data: data, encoding: .utf8) ?? "")
+  /// One photo picked from the library; it may have to come down from iCloud first.
+  static func load(_ pick: NSItemProvider) async throws -> UIImage {
+    try await withCheckedThrowingContinuation { (c: CheckedContinuation<UIImage, Error>) in
+      guard pick.canLoadObject(ofClass: UIImage.self) else { return c.resume(throwing: PhotoError.unreadable) }
+      _ = pick.loadObject(ofClass: UIImage.self) { object, error in
+        if let image = object as? UIImage { c.resume(returning: image) } else { c.resume(throwing: error ?? PhotoError.unreadable) }
+      }
+    }
   }
 }

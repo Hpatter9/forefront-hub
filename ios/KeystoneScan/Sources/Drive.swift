@@ -3,7 +3,8 @@ import Foundation
 /// The job's own folder in Google Drive ("Keystone/Jobs/<job# name>/"), written to straight from the phone so a scan
 /// is there the moment it's sent: Claude (or anyone with the folder) can use it without Keystone on the PC running.
 /// Uses the Google sign-in that came over with Connect phone. Files are only ever added, never changed or removed;
-/// one already there under the same name is left alone (so Send twice, or the PC's own copy later, makes no doubles).
+/// one already there under the same name is left alone. The names stay the same until the scan changes (Outbox.swift), so
+/// Send twice, or the PC's own copy later, makes no doubles.
 final class DriveClient {
   private let clientId: String, clientSecret: String, refreshToken: String
   private var token = ""
@@ -17,7 +18,7 @@ final class DriveClient {
     clientId = id; clientSecret = secret; refreshToken = rt
   }
 
-  private func fail(_ s: String) -> NSError { NSError(domain: "Drive", code: 1, userInfo: [NSLocalizedDescriptionKey: s]) }
+  private func fail(_ s: String, _ code: Int = 1) -> NSError { NSError(domain: "Drive", code: code, userInfo: [NSLocalizedDescriptionKey: s]) }
 
   private func form(_ s: String) -> String {
     var ok = CharacterSet.alphanumerics; ok.insert(charactersIn: "-._~")
@@ -32,7 +33,7 @@ final class DriveClient {
     r.httpBody = "client_id=\(form(clientId))&client_secret=\(form(clientSecret))&refresh_token=\(form(refreshToken))&grant_type=refresh_token".data(using: .utf8)
     let (d, _) = try await URLSession.shared.data(for: r)
     guard let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let t = j["access_token"] as? String else {
-      throw fail("Google didn't accept this phone's sign-in. Connect the phone again from the laptop.")
+      throw fail("Google didn't accept this phone's sign-in. Connect the phone again from the laptop.", 401)
     }
     token = t
     return t
@@ -44,7 +45,7 @@ final class DriveClient {
     r.timeoutInterval = 120
     let (d, response) = try await URLSession.shared.data(for: r)
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-    guard (200..<300).contains(status) else { throw fail("Google Drive: \(status)") }
+    guard (200..<300).contains(status) else { throw fail("Google Drive: \(status)", status) }
     return d
   }
 
@@ -79,8 +80,9 @@ final class DriveClient {
       throw fail("Couldn't find the Keystone job folders in Google Drive.")
     }
     var folderName: String?
-    if let d = try? await send(URLRequest(url: URL(string: "\(api)/\(cardsId)?alt=media&supportsAllDrives=true")!)),
-       let all = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["jobs"] as? [[String: Any]],
+    // (Not read because the signal dropped: try again later, rather than make the job a second folder.)
+    let d = try await send(URLRequest(url: URL(string: "\(api)/\(cardsId)?alt=media&supportsAllDrives=true")!))
+    if let all = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["jobs"] as? [[String: Any]],
        let card = all.first(where: { ($0["jobNumber"] as? Int) == number }) { folderName = card["folder"] as? String }
     let inJobs = "'\(quoted(jobs))' in parents and mimeType = '\(Self.folderType)' and trashed = false"
     if let n = folderName, let id = try await list("name = '\(quoted(n))' and \(inJobs)").first?["id"] as? String { return id }
