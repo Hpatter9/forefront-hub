@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -137,5 +137,171 @@ describe("the updater also keeps the estimating skill folder up to date", () => 
     expect(s.skill()).toBe("rules v2 with ITEL\n");
     expect(readFileSync(path.join(s.pc, "data", "api_key.txt"), "utf8")).toBe("secret\n");
     expect(g(s.pc, "stash", "list")).toMatch(/keystone-auto/);
+  });
+});
+
+/** A Keystone copy with a library list, and a pretend npm that writes down each call and works or fails as told. */
+function libWorld() {
+  const w = world();
+  const bin = path.join(w.base, "bin"), calls = path.join(w.base, "npm-calls.txt"), broken = path.join(w.base, "npm-broken");
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "npm"), `#!/bin/sh\necho "$@" >> "${calls}"\n[ ! -f "${broken}" ]\n`, { mode: 0o755 });
+  const run = () => {
+    const r = spawnSync(process.execPath, [SCRIPT], { encoding: "utf8", env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, KEYSTONE_ROOT: w.pc, KEYSTONE_UPDATE: "1", KEYSTONE_NO_UPDATE: "", ESTIMATOR_DIR: path.join(w.base, "no-estimator") } });
+    expect(r.status).toBe(0); // Keystone starts whatever happens
+    return r.stdout;
+  };
+  const npmFails = (yes: boolean) => { if (yes) writeFileSync(broken, ""); else execFileSync("rm", ["-f", broken]); };
+  const installs = () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").length : 0);
+  const last = () => JSON.parse(w.read(".hub/update.json"));
+  const offline = () => g(w.pc, "remote", "set-url", "origin", path.join(w.pc, "nowhere.git"));
+  return { ...w, run, npmFails, installs, last, offline };
+}
+
+describe.skipIf(process.platform === "win32")("the updater installs Keystone's libraries, and tries again when that fails", () => {
+  it("installs once, then only when the list of libraries changes", () => {
+    const w = libWorld();
+    w.publish("package-lock.json", "{ \"v\": 1 }\n", "libraries");
+    w.run();
+    expect(w.installs()).toBe(1);
+    w.run();
+    w.publish("app.txt", "v2\n", "no new libraries");
+    w.run();
+    expect(w.installs()).toBe(1);
+    w.publish("package-lock.json", "{ \"v\": 2 }\n", "a new library");
+    w.run();
+    expect(w.installs()).toBe(2);
+    expect(w.last()).toMatchObject({ ok: true, updated: true });
+  });
+
+  it("a failed install goes back to the version that worked, and the next start tries again", () => {
+    const w = libWorld();
+    w.publish("package-lock.json", "{ \"v\": 1 }\n", "libraries");
+    w.run();
+    w.publish("package-lock.json", "{ \"v\": 2 }\n", "a new library");
+    w.publish("app.txt", "needs the new library\n", "uses it");
+    writeFileSync(path.join(w.pc, "start.bat"), "start my own way\n");
+    w.npmFails(true);
+    expect(w.run()).toMatch(/went back to the version it had/);
+    expect(w.read("app.txt")).toBe("v1\n");
+    expect(w.read("start.bat")).toBe("start my own way\n"); // hand edits survive the trip back
+    expect(w.last()).toMatchObject({ ok: false });
+    w.npmFails(false);
+    expect(w.run()).toMatch(/Updated: 2 changes/);
+    expect(w.read("app.txt")).toBe("needs the new library\n");
+    expect(w.last()).toMatchObject({ ok: true });
+    expect(w.installs()).toBe(3);
+  });
+
+  it("goes back even when the first install ever recorded here is the one that fails", () => {
+    const w = libWorld();
+    w.publish("package-lock.json", "{ \"v\": 1 }\n", "libraries");
+    w.npmFails(true);
+    w.run();
+    expect(existsSync(path.join(w.pc, "package-lock.json"))).toBe(false);
+  });
+
+  it("goes back even when npm had rewritten its own list, and keeps hand edits", () => {
+    const w = libWorld();
+    const lock = (top: string) => `${top}\n${"x\n".repeat(20)}end\n`;
+    w.publish("package-lock.json", lock("one"), "libraries");
+    w.run();
+    // npm on this PC changed a line of the list, somewhere the update doesn't touch: the update keeps that line.
+    writeFileSync(path.join(w.pc, "package-lock.json"), lock("one").replace("end", "end, as npm here writes it"));
+    w.publish("package-lock.json", lock("two"), "a new library");
+    w.publish("app.txt", "needs the new library\n", "uses it");
+    writeFileSync(path.join(w.pc, "start.bat"), "start my own way\n");
+    w.npmFails(true);
+    expect(w.run()).toMatch(/went back to the version it had/);
+    expect(w.read("app.txt")).toBe("v1\n");
+    expect(w.read("package-lock.json")).toMatch(/^one\n[^]*as npm here writes it/);
+    expect(w.read("start.bat")).toBe("start my own way\n");
+    expect(g(w.pc, "stash", "list")).toBe("");
+  });
+
+  it("an install cut off partway isn't taken for finished once the old version is back", () => {
+    const w = libWorld();
+    w.publish("package-lock.json", "{ \"v\": 1 }\n", "libraries");
+    w.run();
+    w.publish("package-lock.json", "{ \"v\": 2 }\n", "a new library");
+    w.npmFails(true);
+    w.run();
+    expect(JSON.parse(w.read(".hub/libraries.json")).hash).toBe(""); // not known to be right
+    w.offline();
+    w.npmFails(false);
+    const before = w.installs();
+    w.run(); // no GitHub: the old version's own libraries are checked again
+    expect(w.installs()).toBe(before + 1);
+    expect(JSON.parse(w.read(".hub/libraries.json")).hash).not.toBe("");
+  });
+
+  it("finishes an install that was cut off, even when it's already up to date or offline", () => {
+    const w = libWorld();
+    w.publish("package-lock.json", "{ \"v\": 1 }\n", "libraries");
+    w.run();
+    // The window was closed partway through an install: the code is new, the stamp is still the old one.
+    writeFileSync(path.join(w.pc, ".hub", "libraries.json"), JSON.stringify({ hash: "older" }));
+    w.npmFails(true);
+    w.run();
+    expect(w.last()).toMatchObject({ ok: false, note: expect.stringMatching(/tries again at the next start/) });
+    w.offline();
+    w.npmFails(false);
+    w.run();
+    expect(w.installs()).toBe(3);
+    w.run();
+    expect(w.installs()).toBe(3);
+  });
+});
+
+describe("the updater never keeps Keystone from starting", () => {
+  it("starts even when git here is in a state it doesn't expect", () => {
+    const w = world();
+    writeFileSync(path.join(w.pc, ".git", "HEAD"), "ref: refs/heads/nothing-here\n");
+    const r = w.run();
+    expect(r.status).toBe(0);
+    expect(r.stdout).toMatch(/Starting the version that's here/);
+  });
+
+  it("puts hand edits back when the update can't go in", () => {
+    const w = world();
+    writeFileSync(path.join(w.pc, "start.bat"), "start my own way\n");
+    writeFileSync(path.join(w.pc, "extra.txt"), "a file of mine\n"); // in the way of a new file from GitHub
+    w.publish("extra.txt", "from GitHub\n", "new file");
+    const r = w.run();
+    expect(r.status).toBe(0);
+    expect(r.stdout).toMatch(/didn't go in/);
+    expect(w.read("start.bat")).toBe("start my own way\n");
+    expect(w.read("extra.txt")).toBe("a file of mine\n");
+    expect(g(w.pc, "stash", "list")).toBe("");
+  });
+});
+
+describe("the skill's price book after an update", () => {
+  it("asks for a rebuild when GitHub's copy replaced the prices rebuilt on this PC, and only then", () => {
+    const w = world();
+    const remote = path.join(w.base, "est.git"), pub = path.join(w.base, "est-pub"), pc = path.join(w.base, "Estimator");
+    const refs = path.join("skill", "forefront-estimate", "references");
+    execFileSync("git", ["init", "--bare", "-b", "main", remote]);
+    execFileSync("git", ["clone", "-q", remote, pub]);
+    mkdirSync(path.join(pub, refs), { recursive: true });
+    writeFileSync(path.join(pub, refs, "price_book.csv"), "description,median_price\nPaint,1\n");
+    writeFileSync(path.join(pub, refs, "common_items.md"), "Paint 1\n");
+    writeFileSync(path.join(pub, "SKILL.md"), "v1\n");
+    const push = (msg: string) => { g(pub, "add", "."); g(pub, "commit", "-qm", msg); g(pub, "push", "-q", "origin", "HEAD:main"); };
+    push("v1");
+    execFileSync("git", ["clone", "-q", remote, pc]);
+    writeFileSync(path.join(pc, refs, "price_book.csv"), "description,median_price,now_price\nPaint,1,2\n");
+    writeFileSync(path.join(pc, refs, "common_items.md"), "Paint 2\n");
+    mkdirSync(path.join(w.pc, ".hub"));
+    const state = path.join(w.pc, ".hub", "price-upkeep.json");
+    writeFileSync(state, JSON.stringify({ refreshedAt: "2026-12-01T00:00:00.000Z", imported: { "sheet.pdf|1": "x" } }));
+    const run = () => spawnSync(process.execPath, [SCRIPT], { encoding: "utf8", env: { ...process.env, KEYSTONE_ROOT: w.pc, KEYSTONE_UPDATE: "1", KEYSTONE_NO_UPDATE: "", ESTIMATOR_DIR: pc, ESTIMATOR_REPO_URL: remote } });
+    writeFileSync(path.join(pub, "SKILL.md"), "v2\n"); push("rules only");
+    run();
+    expect(JSON.parse(readFileSync(state, "utf8")).refreshedAt).toBeTruthy(); // prices untouched
+    writeFileSync(path.join(pub, refs, "common_items.md"), "Paint 1, plus tape\n"); push("common items");
+    expect(run().stdout).toMatch(/rebuilds it from your estimates/);
+    expect(readFileSync(path.join(pc, refs, "price_book.csv"), "utf8")).not.toContain("now_price");
+    expect(JSON.parse(readFileSync(state, "utf8"))).toEqual({ imported: { "sheet.pdf|1": "x" } });
   });
 });

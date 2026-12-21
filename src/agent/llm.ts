@@ -96,7 +96,7 @@ export async function complete<T = string>(hub: Hub, o: { system: string; prompt
 /** How long to wait before retrying a step when every Gemini model is busy (tests shorten it). */
 export const BUSY_WAITS = [15_000, 45_000];
 /** An error that means "try again later", not "this won't work". */
-export const BUSY_RX = /busy|unavailable|high demand|overloaded|quota|rate limit|fetch failed|timeout|ECONNRESET/i;
+export const BUSY_RX = /busy|unavailable|high demand|overloaded|quota|rate limit|fetch failed|couldn't reach Google|timeout|ECONNRESET|terminated/i;
 
 export interface ChatTurn {
   role: "user" | "assistant";
@@ -188,11 +188,21 @@ const LIMITS: Record<string, { max: number; str: number }> = {
   gmail_search: { max: 20_000, str: 2_500 },
 };
 export const limitsFor = (tool: string) => LIMITS[tool] ?? { max: RESULT_MAX, str: 2_500 };
+/** How many entries of a list the AI gets: plain rows (jobs, tasks, events) are short, so more of them fit. */
+const LIST_MAX = 40, ROWS_MAX = 150;
+const notShown = (left: number, all: number) => `…${left} more not shown (${all} in all)`;
 export function slim(result: string, max = RESULT_MAX, strMax = 2_500): string {
   let out = result;
   try {
+    const plain = (v: unknown) => v === null || typeof v !== "object" || (Array.isArray(v) && v.length <= 5 && v.every((y) => y === null || typeof y !== "object"));
+    const isRow = (x: unknown) => plain(x) || Object.values(x as object).every(plain);
+    let rowsMax = ROWS_MAX;
+    const room = (list: unknown[]) => (list.every(isRow) ? rowsMax : LIST_MAX);
     const walk = (x: any): any => {
-      if (Array.isArray(x)) return x.slice(0, 40).map(walk);
+      if (Array.isArray(x)) {
+        const n = room(x);
+        return x.length > n ? [...x.slice(0, n).map(walk), notShown(x.length - n, x.length)] : x.map(walk);
+      }
       if (x && typeof x === "object") {
         const o: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(x)) if (!["html", "raw", "payload"].includes(k)) o[k] = walk(v);
@@ -200,7 +210,17 @@ export function slim(result: string, max = RESULT_MAX, strMax = 2_500): string {
       }
       return typeof x === "string" && x.length > strMax ? `${x.slice(0, strMax)}…(cut)` : x;
     };
-    out = JSON.stringify(walk(JSON.parse(result)));
+    const all = JSON.parse(result), small = walk(all);
+    out = JSON.stringify(small);
+    // A long list inside something bigger (a job's timeline) mustn't push what comes after it out of the room.
+    if (!Array.isArray(all) && out.length > max) { rowsMax = LIST_MAX; out = JSON.stringify(walk(all)); }
+    // A list too long for the room: drop whole entries off the end and say how many, instead of cutting mid-entry.
+    if (Array.isArray(all) && out.length > max) {
+      const rows = small.slice(0, Math.min(all.length, room(all))).map((x: unknown) => JSON.stringify(x));
+      let n = 0, size = 60;
+      while (n < rows.length && size + rows[n].length + 1 <= max) size += rows[n++].length + 1;
+      if (n) out = `[${rows.slice(0, n).join(",")},${JSON.stringify(notShown(all.length - n, all.length))}]`;
+    }
   } catch {
     // not JSON: keep as text
   }

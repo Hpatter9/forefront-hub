@@ -10,10 +10,15 @@
  * those edits where they don't clash with the update; where they do clash, the edits are set aside in git's stash
  * and named in the window. Commits made here that GitHub doesn't have are kept on a branch called local-backup-*.
  *
+ * The libraries Keystone needs (npm install) are checked at every start, online or not, against a stamp of the last
+ * install that worked (.hub/libraries.json), so an install that was cut off is done again. If the new version needs
+ * libraries that won't download, Keystone goes back to the last version that had all of its own, so it still opens.
+ *
  *   node scripts/update.mjs           update, then report
  *   node scripts/update.mjs --check   only look (Keystone only): exit code 10 when a newer version is waiting
  */
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,19 +60,21 @@ function updateRepo(dir, branch, name) {
   if (current !== branch) {
     // On another branch (or none): keep where it was, then carry on from the same commit under the right name.
     if (current) notes.push(`${name} was on the branch "${current}"; it now follows "${branch}" (the old branch is still there).`);
-    else { git(["branch", `local-backup-${stamp}`, local]); notes.push(`${name} wasn't on a branch; where it was is kept on local-backup-${stamp}.`); }
+    else { git(["branch", "-f", `local-backup-${stamp}`, local]); notes.push(`${name} wasn't on a branch; where it was is kept on local-backup-${stamp}.`); }
     git(["checkout", "-q", "-B", branch, local]);
   }
   const behind = Number(tryGit(["rev-list", "--count", `${local}..${remote}`]).out || 0);
   if (!behind) return { ok: true, updated: false, version: about(tryGit, local), notes };
   const dirty = git(["status", "--porcelain", "--untracked-files=no"]);
   const ahead = !tryGit(["merge-base", "--is-ancestor", local, remote]).ok;
+  let stashed = false; // hand edits put away and not back yet
   try {
     if (ahead) {
       // Commits here that GitHub doesn't have: keep them on a branch, then take GitHub's version.
-      git(["branch", `local-backup-${stamp}`, local]);
-      if (dirty) git(["stash", "push", "-m", `keystone-auto ${stamp}`]);
+      git(["branch", "-f", `local-backup-${stamp}`, local]);
+      if (dirty) { git(["stash", "push", "-m", `keystone-auto ${stamp}`]); stashed = true; }
       git(["reset", "--hard", remote]);
+      stashed = false;
       notes.push(`This copy had its own commits; they're kept on the branch local-backup-${stamp}.`);
       if (dirty) notes.push(`Hand edits were set aside (git stash, "keystone-auto ${stamp}").`);
     } else {
@@ -75,8 +82,10 @@ function updateRepo(dir, branch, name) {
       let ff = tryGit(["merge", "--ff-only", "--quiet", remote]);
       if (!ff.ok && dirty) {
         git(["stash", "push", "-m", `keystone-auto ${stamp}`]);
+        stashed = true;
         ff = tryGit(["merge", "--ff-only", "--quiet", remote]);
         if (!ff.ok) throw new Error(ff.out);
+        stashed = false;
         // Put the edits back on top of the new version; where they clash, the new version wins and the edits stay in the stash.
         const pop = tryGit(["stash", "pop"]);
         if (!pop.ok) {
@@ -86,17 +95,75 @@ function updateRepo(dir, branch, name) {
       } else if (!ff.ok) throw new Error(ff.out);
     }
   } catch (e) {
+    if (stashed) tryGit(["stash", "pop"]); // no new version after all: the edits go back where they were
     return { ok: false, note: `The update didn't go in: ${String(e.message).split("\n")[0].slice(0, 200)}.` };
   }
   return { ok: true, updated: true, changes: behind, version: about(tryGit, remote), notes, from: local, to: remote };
 }
 
 // ---- 1. Keystone itself ----
+const librariesFile = path.join(root, ".hub", "libraries.json");
+/** What Keystone's libraries should be, boiled down to one value ("" when this folder has no list of them). */
+function librariesHash() {
+  const files = ["package.json", "package-lock.json"].map((f) => path.join(root, f)).filter((f) => existsSync(f));
+  if (!files.length) return "";
+  const h = createHash("sha256");
+  for (const f of files) h.update(readFileSync(f));
+  return h.digest("hex");
+}
+function lastInstall() { try { return JSON.parse(readFileSync(librariesFile, "utf8")) ?? {}; } catch { return {}; } }
+function saveInstall(o) { try { mkdirSync(path.dirname(librariesFile), { recursive: true }); writeFileSync(librariesFile, JSON.stringify(o, null, 1)); } catch { /* checked again next start */ } }
+const librariesDiffer = (tryGit, a, b) => { const d = tryGit(["diff", "--name-only", a, b, "--", "package.json", "package-lock.json"]); return d.ok && !!d.out; };
+
+/** Puts this folder back on `commit`, hand edits kept. Returns what to add to the message, or null when it couldn't. */
+function goBack(tryGit, commit) {
+  // --keep leaves hand edits alone, and refuses (changing nothing) when a file it must change was edited: often just
+  // package-lock.json, which npm itself rewrites. Then the edits step aside and go back on top.
+  if (tryGit(["reset", "--keep", commit]).ok) return "";
+  if (!tryGit(["stash", "push", "-m", `keystone-auto ${stamp} (going back)`]).ok) return null;
+  if (!tryGit(["reset", "--hard", "--quiet", commit]).ok) { tryGit(["stash", "pop"]); return null; }
+  if (tryGit(["stash", "pop"]).ok) return "";
+  tryGit(["reset", "--hard", "--quiet", "HEAD"]);
+  return ` Hand edits that didn't fit it were set aside (git stash, "keystone-auto ${stamp} (going back)").`;
+}
+
+/**
+ * Makes sure the libraries this version needs are installed: does nothing when the last install that worked was for
+ * the same list. `from` is the version before this start's update. Returns "" or what to tell Hunter. If they won't
+ * install and an earlier version had all of its own, the folder goes back to that version (tried again next start).
+ */
+function installLibraries({ tryGit, from = "", offline = false } = {}) {
+  const want = librariesHash();
+  if (!want) return "";
+  const head = tryGit ? tryGit(["rev-parse", "HEAD"]) : { ok: false, out: "" };
+  const commit = head.ok ? head.out : "";
+  const had = lastInstall();
+  if (had.hash === want) { if (commit && had.commit !== commit) saveInstall({ hash: want, commit }); return ""; }
+  if (!had.commit && from && commit && librariesDiffer(tryGit, from, commit)) had.commit = from;
+  // From here until it works the libraries may be half changed (the window closed partway), so the stamp says "not
+  // known to be right" and keeps only the version to go back to.
+  saveInstall({ hash: "", commit: had.commit });
+  say("Installing what this version needs (a minute or so)...");
+  // A connection that hangs is given up on after a minute, not npm's five (Keystone is waiting to start).
+  const install = (quick) => spawnSync("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error", "--fetch-timeout=60000", ...(quick ? ["--prefer-offline", "--fetch-retries=0"] : ["--fetch-retries=1"])], { cwd: root, stdio: "inherit", shell: true }).status === 0;
+  if (install(offline)) { saveInstall({ hash: librariesHash(), commit }); return ""; }
+  if (had.commit && commit && had.commit !== commit && librariesDiffer(tryGit, had.commit, commit)) {
+    const back = goBack(tryGit, had.commit);
+    if (back !== null) {
+      // An earlier install was cut off, so the old version's own libraries may be short too: put them right if it can.
+      if (!had.hash && install(true)) saveInstall({ hash: librariesHash(), commit: had.commit });
+      return `The new version needs parts that didn't download, so Keystone went back to the version it had. It tries again at the next start.${back}`;
+    }
+  }
+  return "Some of Keystone's parts didn't install. It tries again at the next start; if Keystone doesn't open, run Setup Forefront Hub.";
+}
+
 function updateKeystone() {
   const record = (o) => { try { mkdirSync(path.join(root, ".hub"), { recursive: true }); writeFileSync(path.join(root, ".hub", "update.json"), JSON.stringify({ at: new Date().toISOString(), ...o }, null, 1)); } catch { /* not important */ } };
-  if (!existsSync(path.join(root, ".git"))) { if (!check) say("This folder isn't a git copy, so it can't update itself."); return; }
+  const installOnly = () => { if (check) return; const note = installLibraries(); if (note) { say(note); record({ ok: false, note }); } };
+  if (!existsSync(path.join(root, ".git"))) { if (!check) say("This folder isn't a git copy, so it can't update itself."); return installOnly(); }
   const { tryGit } = gitIn(root);
-  if (!tryGit(["--version"]).ok) { if (!check) say("Git isn't installed, so Keystone can't update itself. Run Setup Forefront Hub once."); return; }
+  if (!tryGit(["--version"]).ok) { if (!check) say("Git isn't installed, so Keystone can't update itself. Run Setup Forefront Hub once."); return installOnly(); }
   const branch = process.env.KEYSTONE_BRANCH || "main";
   if (check) {
     if (!tryGit(["fetch", "--quiet", "origin", branch]).ok) return;
@@ -105,15 +172,10 @@ function updateKeystone() {
     return;
   }
   const r = updateRepo(root, branch, "Keystone");
-  if (!r.ok) { say(`${r.note} Starting the version that's here.`); record({ ok: false, note: r.note }); return; }
+  const parts = installLibraries({ tryGit, from: r.from, offline: !r.ok });
+  if (!r.ok) { say(`${r.note} Starting the version that's here.`); if (parts) say(parts); record({ ok: false, note: [r.note, parts].filter(Boolean).join(" ") }); return; }
+  if (parts) { for (const n of r.notes) say(n); say(parts); record({ ok: false, note: parts, version: about(tryGit, "HEAD"), notes: r.notes }); return; }
   if (!r.updated) { say(`Keystone is up to date (${r.version}).`); record({ ok: true, updated: false, version: r.version }); return; }
-  // New libraries only when the list of them changed.
-  const changed = tryGit(["diff", "--name-only", r.from, r.to]).out.split("\n");
-  if (changed.some((f) => f === "package.json" || f === "package-lock.json")) {
-    say("Installing what the new version needs (a minute or so)...");
-    const n = spawnSync("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error"], { cwd: root, stdio: "inherit", shell: true });
-    if (n.status !== 0) r.notes.push("npm install reported a problem; if Keystone doesn't start, run Setup Forefront Hub.");
-  }
   say(`Updated: ${r.changes} change${r.changes === 1 ? "" : "s"}. Now at ${r.version}.`);
   for (const n of r.notes) say(n);
   record({ ok: true, updated: true, changes: r.changes, version: r.version, notes: r.notes });
@@ -177,9 +239,35 @@ function updateEstimator() {
   if (changed.includes("requirements.txt") && existsSync(py)) spawnSync(py, ["-m", "pip", "install", "-r", "requirements.txt", "--quiet", "--disable-pip-version-check"], { cwd: dir, stdio: "inherit" });
 }
 
-updateKeystone();
+/**
+ * The skill's price history as Keystone last rebuilt it from this PC's own estimates (src/workflows/priceUpkeep.ts).
+ * When an update puts GitHub's copy of any of it back, the "rebuilt on" date is cleared, so it's rebuilt after the next
+ * sync instead of up to a month later.
+ */
+function priceHistory() {
+  const refs = path.join(envValue("ESTIMATOR_DIR") || (process.platform === "win32" ? "C:\\Games\\Estimator" : path.join(root, "..", "estimator")), "skill", "forefront-estimate", "references");
+  return ["price_book.csv", "common_items.md", "price_book_info.json"].map((f) => { try { return readFileSync(path.join(refs, f), "utf8"); } catch { return ""; } });
+}
+function rebuildPricesIfChanged(before) {
+  const after = priceHistory();
+  if (before.every((t, i) => t === after[i])) return;
+  const f = path.join(root, ".hub", "price-upkeep.json");
+  try {
+    const s = JSON.parse(readFileSync(f, "utf8"));
+    if (!s.refreshedAt) return;
+    delete s.refreshedAt;
+    writeFileSync(f, JSON.stringify(s, null, 1));
+    say("The update changed the skill's price book. Keystone rebuilds it from your estimates after its next sync.");
+  } catch { /* never rebuilt here: the first sync does it */ }
+}
+
+// Whatever goes wrong here, Keystone still starts.
+try { updateKeystone(); }
+catch (e) { say(`Keystone couldn't update (${String(e.message).split("\n")[0].slice(0, 160)}). Starting the version that's here.`); }
 if (!check && gitIn(root).tryGit(["--version"]).ok) {
+  const prices = priceHistory();
   try { updateEstimator(); }
   catch (e) { say(`Estimating skill: couldn't update (${String(e.message).split("\n")[0].slice(0, 160)}). Using the copy that's here.`); }
+  rebuildPricesIfChanged(prices);
 }
 process.exit(0);

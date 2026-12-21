@@ -34,8 +34,8 @@ const jobNumber = z.number().int().describe("Homebase job number, e.g. 3226");
 export function hubToolDefs(hub: Hub) {
   const tools = [
     // ---------------------------------------------------------------- job folder
-    tool("job_list", "List the local job folders (job.json summaries).", {}, wrap(async () =>
-      hub.jobs.list().map((j) => ({ jobNumber: j.jobNumber, name: j.name, address: j.address, stage: j.stage, estimate: j.estimate.status, folder: hub.jobs.folder(j.jobNumber) })),
+    tool("job_list", "List the open jobs' local folders (job.json summaries). includeClosed: also jobs closed in Homebase over a month ago.", { includeClosed: z.boolean().default(false) }, wrap(async ({ includeClosed }) =>
+      (includeClosed ? hub.jobs.list() : hub.jobs.active()).map((j) => ({ jobNumber: j.jobNumber, name: j.name, address: j.address, stage: j.stage, estimate: j.estimate.status, folder: hub.jobs.folder(j.jobNumber) })),
     )),
     tool(
       "job_review",
@@ -225,13 +225,13 @@ export function hubToolDefs(hub: Hub) {
       "homebase_update_fields",
       "Change fields on the Homebase job (Hunter is shown each old -> new value and must OK it). Keys: detail, propertyType, estimator, preferredContactMethod, picturesLink, fundingType, claimStatus, claimNumber, carrier (an account id from homebase_find_account), deductible, poWoNumber, proposalAmount (also restamps the proposal date to today), estimatedCosts, desiredMargin, mitEstimatedInvoice, lockboxCode, gateCode, alarm, pets, parking, elevatorAccess, accessNotes, customerNotes, pmNotes, toolAccess, address ({street, unit, city, state, zip}).",
       { jobNumber, changes: z.record(z.string(), z.any()) },
-      wrap(async ({ jobNumber: n, changes }) => (await import("../workflows/fields.js")).editFields(hub, n, changes) ?? "Hunter declined; nothing changed."),
+      wrap(async ({ jobNumber: n, changes }) => (await (await import("../workflows/fields.js")).editFields(hub, n, changes)) ?? "Hunter declined; nothing changed."),
     ),
     tool(
       "homebase_set_adjuster",
       "Put an adjuster on the Homebase job (adds the person, or reuses the one Homebase has by that exact name). Asks Hunter first.",
       { jobNumber, slot: z.union([z.literal(1), z.literal(2)]).default(1), first: z.string(), last: z.string(), email: z.string().optional(), phone: z.string().optional() },
-      wrap(async ({ jobNumber: n, slot, ...a }) => (await import("../workflows/fields.js")).setAdjuster(hub, n, slot, a) ?? "Hunter declined; nothing changed."),
+      wrap(async ({ jobNumber: n, slot, ...a }) => (await (await import("../workflows/fields.js")).setAdjuster(hub, n, slot, a)) ?? "Hunter declined; nothing changed."),
     ),
     tool(
       "homebase_find_account",
@@ -242,15 +242,21 @@ export function hubToolDefs(hub: Hub) {
 
     tool(
       "inbox_file_email",
-      "File a Gmail email (or every incoming message in a thread) to a job: forwards it to office+<job#> so Homebase logs it with its attachments, and saves the attachments in the job folder.",
+      "File a Gmail email (or every incoming message in a thread) to a job: forwards it to office+<job#> so Homebase logs it with its attachments, and saves the attachments in the job folder. Asks Hunter first.",
       { threadId: z.string(), jobNumber, messageId: z.string().optional() },
       wrap(async ({ threadId, jobNumber: n, messageId }) => {
-        const { fileMessage } = await import("../workflows/inbox.js");
+        const { fileMessage, inboxState } = await import("../workflows/inbox.js");
         const t = await hub.gmail.getThread(threadId);
         const me = hub.cfg.gmail.address.toLowerCase();
-        const ids = messageId ? [messageId] : t.messages.filter((m) => !m.from.toLowerCase().includes(me)).map((m) => m.id);
-        for (const id of ids) await fileMessage(hub, threadId, id, n);
-        return `Filed ${ids.length} email(s) to #${n}.`;
+        const picked = messageId ? t.messages.filter((m) => m.id === messageId) : t.messages.filter((m) => !m.from.toLowerCase().includes(me));
+        if (!picked.length) return messageId ? "That email isn't in the thread any more; nothing was filed." : "No incoming email in that thread; nothing was filed.";
+        const done = inboxState(hub).filed;
+        const todo = picked.filter((m) => done[m.id]?.jobNumber !== n);
+        if (!todo.length) return `Already filed to Homebase #${n}; nothing was filed again.`;
+        const name = hub.jobs.exists(n) ? ` ${hub.jobs.get(n).name}` : "";
+        if (!(await hub.approver.confirm(`File ${todo.length === 1 ? "this email" : `these ${todo.length} emails`} to Homebase #${n}${name}?`, todo.map((m) => `${m.from}: ${m.subject || "(no subject)"}${m.attachments.length ? ` (${m.attachments.length} attachment${m.attachments.length === 1 ? "" : "s"})` : ""}${done[m.id]?.jobNumber ? ` - already filed to #${done[m.id].jobNumber}` : ""}`)))) return "Hunter declined; nothing was filed.";
+        for (const m of todo) await fileMessage(hub, threadId, m.id, n);
+        return `Filed ${todo.length} email(s) to #${n}.`;
       }),
     ),
     tool(

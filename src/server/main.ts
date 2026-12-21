@@ -292,7 +292,7 @@ const server = http.createServer(async (req, res) => {
       send(res, 200, { ok: true });
       setTimeout(async () => {
         const { spawnSync } = await import("node:child_process");
-        try { spawnSync(process.execPath, [path.join(cfg.hubRoot, "scripts", "update.mjs")], { cwd: cfg.hubRoot, stdio: "inherit", timeout: 300_000 }); } catch { /* the start file tries again */ }
+        try { spawnSync(process.execPath, [path.join(cfg.hubRoot, "scripts", "update.mjs")], { cwd: cfg.hubRoot, stdio: "inherit", timeout: 900_000 }); } catch { /* the start file tries again */ }
         hub.jobs.flushCopies();
         process.exit(75);
       }, 400);

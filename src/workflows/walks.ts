@@ -220,7 +220,7 @@ export async function transcribe(hub: Hub, file: string): Promise<WalkNotes> {
       });
       const mine: SavedPiece = { text: shiftLeftOut(String(text ?? "").trim(), part.start), flags: [] };
       const where = parts.length > 1 ? ` (part ${i + 1}, from ${mmss(part.start)})` : "";
-      if (meta.truncated) mine.flags.push(`The transcript${where} stops early: Gemini hit its length limit. Use Transcribe again later.`);
+      if (meta.truncated) mine.flags.push(`The transcript${where} stops early: Gemini didn't finish it. Use Transcribe again later.`);
       if (meta.model && /lite/i.test(meta.model)) mine.flags.push(`Transcribed${where} by a lighter Gemini model (${meta.model}) because the better ones were busy: Transcribe again later for a fuller one.`);
       pieces.push(mine.text);
       flags.push(...mine.flags);

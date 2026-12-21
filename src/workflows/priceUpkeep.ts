@@ -14,7 +14,7 @@ import { askCard } from "./askCard.js";
  *    offered on a card and, on Yes, loaded with `python -m estimator import-pricelist`.
  */
 const stateFile = (hub: Hub) => path.join(hub.cfg.localDir, "price-upkeep.json");
-interface State { refreshedAt?: string; imported: Record<string, string>; /** Sheets that wouldn't load, and when: offered again a day later. */ failed?: Record<string, string> }
+interface State { refreshedAt?: string; /** When it was last rebuilt early because the price book had lost its current prices. */ healedAt?: string; imported: Record<string, string>; /** Sheets that wouldn't load, and when: offered again a day later. */ failed?: Record<string, string> }
 function load(hub: Hub): State {
   return { imported: {}, ...readJson(stateFile(hub), {}) };
 }
@@ -36,11 +36,21 @@ function estimator(hub: Hub, args: string[]): Promise<{ ok: boolean; out: string
   });
 }
 
+/** Whether the skill's price book has the current prices the monthly rebuild adds (true when there's no price book). */
+function hasCurrentPrices(hub: Hub): boolean {
+  try { return readFileSync(path.join(hub.cfg.skillDir, "references", "price_book.csv"), "utf8").split("\n", 1)[0].includes("now_price"); } catch { return true; }
+}
+
 /** The monthly price-history rebuild (only on a PC that has the Estimator's estimate library). */
 export async function refreshPriceHistory(hub: Hub, o: { force?: boolean; now?: number } = {}): Promise<string | null> {
   if (!existsSync(path.join(hub.cfg.estimatorDir, "data", "library.db"))) return null;
   const s = load(hub), now = o.now ?? Date.now();
-  if (!o.force && s.refreshedAt && now - Date.parse(s.refreshedAt) < 30 * 864e5) return null;
+  const age = (iso?: string) => (iso ? now - Date.parse(iso) : Infinity);
+  // A skill update can put GitHub's older price book back (no now_price column): rebuild it now rather than next month.
+  // Once a month at most, and not while waiting out a failed rebuild (those are dated 29 days back).
+  const lost = age(s.refreshedAt) < 28 * 864e5 && age(s.healedAt) > 30 * 864e5 && !hasCurrentPrices(hub);
+  if (lost) s.healedAt = new Date(now).toISOString();
+  if (!o.force && !lost && age(s.refreshedAt) < 30 * 864e5) return null;
   const r = await estimator(hub, ["refresh-prices"]);
   if (!r.ok) {
     // Tried again tomorrow, not every sync (an Estimator without refresh-prices yet just waits for its update).
