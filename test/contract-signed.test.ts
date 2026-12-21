@@ -69,6 +69,60 @@ describe("project hand-off once it's signed and the deposit is paid", () => {
     expect(review).toEqual({ 9001: "drafted", 9102: "sent", 9103: "waiting-signature" });
   });
 
+  /** Two jobs of the same customer at Job Prep, and the hand-offs in Gmail. */
+  const twoJobs = (mails: { id: string; bcc?: string[]; date?: string; labelIds?: string[] }[]) => {
+    const t = testHub();
+    for (const n of [9301, 9302]) t.hub.jobs.upsert(n, { name: "Manager", stage: "Job Prep", customer: { name: "Pat Manager", email: "pm@example.com", phone: "", company: "", attention: "" } });
+    const full = mails.map((m) => ({ from: t.hub.cfg.gmail.address, to: ["pm@example.com"], cc: [], bcc: [], date: "2026-06-01T16:00:00Z", subject: "Project Handoff", body: "Shannon will be your Project Manager", attachments: [], labelIds: ["SENT"], ...m }));
+    t.hub.gmail.search = async () => full.map((m) => ({ id: m.id, subject: m.subject, from: m.from, to: m.to.join(), date: m.date, snippet: "", messageCount: 1 }));
+    const get = t.hub.gmail.getThread.bind(t.hub.gmail);
+    t.hub.gmail.getThread = async (id: string) => { const m = full.find((x) => x.id === id); return m ? { id, messages: [m] } : get(id); };
+    const line = (n: number) => handoffReview(t.hub).find((x) => x.jobNumber === n)!;
+    return { ...t, line, drafts: () => (t.hub.gmail as any).drafts() as any[] };
+  };
+
+  it("tracks hand-offs by job: a repeat customer's next job gets its own", async () => {
+    const t = twoJobs([{ id: "h1", bcc: ["office+9301@forefrontteam.com"] }]);
+    expect((await checkContractsSigned(t.hub)).map((r) => r.jobNumber)).toEqual([9302]);
+    expect([t.line(9301).status, t.line(9302).status]).toEqual(["sent", "drafted"]);
+  });
+
+  it("an unsent draft in Gmail isn't called sent", async () => {
+    const t = twoJobs([{ id: "h1", bcc: ["office+9301@forefrontteam.com"], labelIds: ["DRAFT"] }]);
+    await checkContractsSigned(t.hub);
+    expect(t.line(9301).status).toBe("drafted");
+  });
+
+  it("a hand-off that names no job isn't pinned on either: nothing is drafted until he presses the button", async () => {
+    const t = twoJobs([{ id: "h1" }]);
+    expect(await checkContractsSigned(t.hub)).toEqual([]);
+    expect(t.line(9302)).toMatchObject({ status: "ready", onRequest: true });
+    expect(t.line(9302).why).toMatch(/went to this customer Jun 1, maybe for another job/);
+    expect((await checkContractsSigned(t.hub, { draftFor: 9302 })).map((r) => r.jobNumber)).toEqual([9302]);
+  });
+
+  it("offers a deleted draft again without drafting it by itself", async () => {
+    const t = twoJobs([{ id: "h1", bcc: ["office+9301@forefrontteam.com"] }]);
+    await checkContractsSigned(t.hub);
+    await t.hub.gmail.deleteDraft!(t.drafts()[0].ref.id);
+    expect(await checkContractsSigned(t.hub)).toEqual([]);
+    expect(t.line(9302)).toMatchObject({ status: "ready", onRequest: true });
+    expect(await checkContractsSigned(t.hub, { draftFor: 9302 })).toHaveLength(1);
+  });
+
+  it("drafts nothing, and forgets nothing, when Gmail can't be searched", async () => {
+    const t = twoJobs([{ id: "h1", bcc: ["office+9301@forefrontteam.com"] }]);
+    const search = t.hub.gmail.search;
+    t.hub.gmail.search = async () => { throw new Error("429"); };
+    expect(await checkContractsSigned(t.hub)).toEqual([]);
+    expect(t.drafts()).toEqual([]);
+    t.hub.gmail.search = search;
+    await checkContractsSigned(t.hub);
+    t.hub.gmail.search = async () => { throw new Error("429"); };
+    await checkContractsSigned(t.hub);
+    expect(t.line(9301).status).toBe("sent");
+  });
+
   it("reads the confirmation, and ignores mail that isn't one", () => {
     expect(parseSigning(confirmation() as any)).toMatchObject({ to: "sam@example.com", signedBy: "Sam Example", property: "123 Main St, Denver" });
     expect(parseSigning({ ...confirmation(), from: "someone@example.com" } as any)).toBeNull();

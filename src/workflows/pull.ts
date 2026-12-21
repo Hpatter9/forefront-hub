@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { photoFileName, pickProject, projectConflicts } from "../connectors/companycam/index.js";
-import type { Contact, HbNote, JobDetail } from "../connectors/homebase/types.js";
+import { atAddress } from "../connectors/docusketch/index.js";
+import type { Contact, HbNote, JobAccess, JobDetail } from "../connectors/homebase/types.js";
 import { noteJobContacts } from "./contacts.js";
 import { lastName, type Job } from "../core/job.js";
 import type { Hub } from "../hub.js";
@@ -30,6 +31,8 @@ export function customerFor(hb: Pick<JobDetail, "contacts" | "account">): { cust
     managed: true,
   };
 }
+
+const ACCESS_KEYS: (keyof JobAccess)[] = ["lockboxCode", "gateCode", "alarm", "parking", "pets"];
 
 /** A company's name for lists: without "LLC", "Inc." and the like. */
 export function shortCompany(name: string): string {
@@ -71,7 +74,8 @@ export async function pullJob(hub: Hub, jobNumber: number, opts: { quiet?: boole
     dateOfLoss: keep(hb.dateOfLoss, prior?.dateOfLoss) ?? "",
     companycamProjectId: prior?.companycamProjectId || hb.picturesLink?.match(/companycam\.com\/projects\/(\d+)/)?.[1] || undefined,
     insurance: prior?.insurance !== "unknown" && prior?.insurance ? prior.insurance : hb.claimNumber || adjuster ? "claim" : "unknown",
-    ...(hb.access ? { access: hb.access } : {}),
+    // All five each time: a code cleared in Homebase (null) is cleared here too, so an old one never lingers.
+    ...(hb.access ? { access: Object.fromEntries(ACCESS_KEYS.map((k) => [k, hb.access![k] || null])) } : {}),
     ...(hb.contract ? { contract: { signedAt: hb.contract.signedAt ?? "", depositPaid: !!hb.contract.depositPaid, depositPaidAt: hb.contract.depositPaidAt ?? "", fields: hb.contract.fields } } : {}),
     team: { estimator: hb.people?.estimator ?? prior?.team.estimator ?? "", projectManager: hb.people?.projectManager ?? prior?.team.projectManager ?? "", owner: hb.people?.owner ?? prior?.team.owner ?? "" },
     money: { proposal: hb.proposalAmount ?? null, proposalAt: hb.proposalSubmittedAt ?? "", contract: hb.contractAmount ?? null },
@@ -110,6 +114,16 @@ export async function pullJob(hub: Hub, jobNumber: number, opts: { quiet?: boole
     }
   }
 
+  // A saved DocuSketch project is checked against the job's house number the same way, and dropped if it's elsewhere.
+  if (lookups && job.docusketchProjectId && hub.sketches.projectName) {
+    try {
+      const name = await hub.sketches.projectName(job.docusketchProjectId);
+      if (/\d/.test(name) && /^\s*\d/.test(job.address) && !atAddress(name, job.address)) {
+        hub.jobs.log(jobNumber, `DocuSketch: unlinked "${name}" (a different address than ${job.address.split(",")[0]})`);
+        job = hub.jobs.upsert(jobNumber, { docusketchProjectId: "" });
+      }
+    } catch { /* keep the link if the emails can't be read */ }
+  }
   if (lookups && !job.docusketchProjectId) {
     try {
       const d = await hub.sketches.findDelivery({ name: job.name, address: job.address });

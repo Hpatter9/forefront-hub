@@ -28,7 +28,7 @@ import { TemplateWriter, type Recipient } from "../workflows/writer.js";
 import { autoFile, dismissUnfiled, fileMessage, inboxState } from "../workflows/inbox.js";
 import { addFile } from "../workflows/uploads.js";
 import { freeSlots } from "../connectors/calendar/index.js";
-import { EventBus, WebApprover } from "./events.js";
+import { CARD_GONE, EventBus, WebApprover } from "./events.js";
 import { Studio } from "../agent/studio.js";
 import { aiName, aiOffReason, aiProvider, aiReady, claudeOnlyReady } from "../agent/llm.js";
 import { allContacts, findContacts, noteAddresses, noteMessages } from "../workflows/contacts.js";
@@ -371,7 +371,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === "/api/handoffs/check" && req.method === "POST") {
       const { checkContractsSigned, handoffReview } = await import("../workflows/contractSigned.js");
-      const made = await checkContractsSigned(hub);
+      const b = await body(req);
+      const made = await checkContractsSigned(hub, { draftFor: Number(b.job) || undefined });
       if (made.length) { hub.say(`Drafted ${made.length} hand-off email${made.length === 1 ? "" : "s"} (signed and deposit paid): they're in AI drafts.`); bus.emit({ type: "changed", what: "mail" }); }
       bus.emit({ type: "changed", what: "job" });
       return send(res, 200, { drafted: made, review: handoffReview(hub) });
@@ -1273,7 +1274,8 @@ const server = http.createServer(async (req, res) => {
     const a = p.match(/^\/api\/approvals\/([\w-]+)$/);
     if (a && req.method === "POST") {
       const b = await body(req);
-      return send(res, approver.answer(a[1], !!b.yes, typeof b.text === "string" ? b.text : undefined, typeof b.reply === "string" ? b.reply : undefined) ? 200 : 404, { ok: true });
+      if (!approver.answer(a[1], !!b.yes, typeof b.text === "string" ? b.text : undefined, typeof b.reply === "string" ? b.reply : undefined)) return send(res, 410, { error: CARD_GONE });
+      return send(res, 200, { ok: true });
     }
     send(res, 404, { error: "not found" });
   } catch (e) {

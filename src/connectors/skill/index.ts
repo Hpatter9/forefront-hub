@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -15,9 +15,19 @@ export interface ScriptResult {
 }
 
 export interface ScopeTotal {
-  title: string; // "Base Scope" or "Optional — Pantry Repairs"
+  title: string; // "Base Scope", "Optional — Pantry Repairs", or on a bid split by unit the unit ("Unit 101")
   customerTotal: number; // with markup: what the Reconstruction Estimate shows
   xactimateTotal: number; // no markup: what the Xactimate Estimate shows
+}
+
+export interface JobTotal { customerTotal: number; xactimateTotal: number; /** The no-markup total with every option in it. */ xactimateWithOptions: number }
+
+export function addUp(scopes: ScopeTotal[], units: boolean): JobTotal | undefined {
+  const sum = (list: ScopeTotal[], k: "customerTotal" | "xactimateTotal") => Math.round(list.reduce((t, s) => t + s[k], 0) * 100) / 100;
+  const base = scopes.find((s) => s.title === "Base Scope");
+  const counted = base ? [base] : units ? scopes.filter((s) => !s.title.startsWith("Optional — ")) : [];
+  if (!counted.length || !(sum(counted, "customerTotal") > 0)) return undefined;
+  return { customerTotal: sum(counted, "customerTotal"), xactimateTotal: sum(counted, "xactimateTotal"), xactimateWithOptions: sum(scopes, "xactimateTotal") };
 }
 
 export class EstimateSkill {
@@ -58,6 +68,15 @@ export class EstimateSkill {
     }
   }
 
+  /**
+   * What the job comes to: the base scope, or on one bid split by unit ("units": true) all the units together, as the
+   * skill counts them. `withOptions` adds the optional scopes. Undefined when the printout can't be added up.
+   */
+  async jobTotal(estimateJson: string): Promise<JobTotal | undefined> {
+    const scopes = await this.totals(estimateJson);
+    return addUp(scopes, !!JSON.parse(readFileSync(estimateJson, "utf8")).units);
+  }
+
   async photoReport(o: { picks: string; photosDir: string; estimateJson?: string; outDir: string; perPage?: number }): Promise<string> {
     const args = [o.picks, "--photos", o.photosDir, "--out", o.outDir];
     if (o.estimateJson && existsSync(o.estimateJson)) args.push("--estimate", o.estimateJson);
@@ -94,7 +113,7 @@ function isLink(p: string) {
 
 export function parseTotals(stdout: string): ScopeTotal[] {
   const out: ScopeTotal[] = [];
-  const re = /^(Base Scope|Optional — .+?): \$([\d,]+\.\d{2})\s+\(Xactimate-style, no markup: \$([\d,]+\.\d{2})\)/gm;
+  const re = /^(\S.*?): \$([\d,]+\.\d{2})\s+\(Xactimate-style, no markup: \$([\d,]+\.\d{2})\)/gm;
   for (const m of stdout.matchAll(re)) {
     out.push({ title: m[1], customerTotal: Number(m[2].replace(/,/g, "")), xactimateTotal: Number(m[3].replace(/,/g, "")) });
   }

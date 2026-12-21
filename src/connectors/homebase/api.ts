@@ -5,18 +5,37 @@ import type { ActivityRow, Contact, DocumentKind, FieldResult, FiledEmail, HbNot
  *
  * - Auth: the key as `Authorization: Bearer hbk_...` (the API also takes `X-Homebase-Key`), and
  *   `X-Acting-User-Email` so every write is stamped as Hunter.
- * - Writes send an `Idempotency-Key`, so a retried request never lands twice.
+ * - Writes send an `Idempotency-Key`: a new one for every change Hunter makes, so setting a value back is never mistaken
+ *   for the earlier write. Only trying the same change again right after it failed without an answer reuses its key.
  * - `PATCH /projects/:id {proposalAmount}` stamps the proposal submitted date as the day of the write; Homebase
  *   takes no date. So the proposal is logged on the day it is sent (`hub sync`).
  * - Stage moves send `fromStage`, so a job someone else moved meanwhile is refused (409) instead of overwritten.
  */
 export const NOTE_PREFIX = "🧮 Estimating hub";
+/** How long a write that got no answer counts as the same write when it's tried again. */
+const RETRY_MS = 10 * 60_000;
 
 export class ApiHomebase implements HomebaseClient {
   readonly kind = "api" as const;
   private ids = new Map<number, string>();
 
   constructor(private opts: { url: string; token: string; actingEmail?: string; fetch?: typeof fetch }) {}
+
+  /** The last proposal / stage write per job that got no clear answer from Homebase: what it was, its key, and when. */
+  private unsettled = new Map<string, { what: string; key: string; at: number }>();
+  /** `slot`: the field being written ("proposal:<id>"); `what`: the value going in. */
+  private async writeOnce<T>(slot: string, what: string, write: (key: string) => Promise<T>): Promise<T> {
+    const prior = this.unsettled.get(slot);
+    const key = prior && prior.what === what && Date.now() - prior.at < RETRY_MS ? prior.key : `hub:${slot}:${crypto.randomUUID()}`;
+    this.unsettled.delete(slot);
+    try {
+      return await write(key);
+    } catch (e) {
+      // A refusal (4xx) is an answer. No answer at all, or a server error, may still have landed: keep the key for a retry.
+      if (!(e instanceof HomebaseError) || e.status >= 500) this.unsettled.set(slot, { what, key, at: prior?.key === key ? prior.at : Date.now() });
+      throw e;
+    }
+  }
 
   private async call<T>(method: string, path: string, body?: unknown, idemKey?: string): Promise<T> {
     const headers: Record<string, string> = { Accept: "application/json" };
@@ -132,7 +151,8 @@ export class ApiHomebase implements HomebaseClient {
     if (!(p.amount > 0)) throw new Error("setProposal needs an amount");
     const id = await this.projectId(jobNumber);
     // Homebase stamps the submitted date itself (the day of this write); see the class comment.
-    const r = await this.call<any>("PATCH", `/projects/${id}`, { proposalAmount: p.amount.toFixed(2) }, `hub:proposal:${id}:${p.amount.toFixed(2)}:${p.submittedAt}`);
+    const amount = p.amount.toFixed(2);
+    const r = await this.writeOnce(`proposal:${id}`, amount, (key) => this.call<any>("PATCH", `/projects/${id}`, { proposalAmount: amount }, key));
     fieldResult(r, "proposalAmount");
   }
 
@@ -147,7 +167,7 @@ export class ApiHomebase implements HomebaseClient {
     const id = await this.projectId(jobNumber);
     const from = fromStage ?? (await this.project(id)).stage;
     const reason = stage === "Closed Lost" ? { lossReason: extra.lossReason, ...(extra.lossReason === "Other" ? { lossReasonOther: extra.lossReasonOther } : {}) } : {};
-    await this.call("PATCH", `/projects/${id}/stage`, { stage, fromStage: from, ...reason }, `hub:stage:${id}:${from}->${stage}`);
+    await this.writeOnce(`stage:${id}`, JSON.stringify([from, stage, reason]), (key) => this.call("PATCH", `/projects/${id}/stage`, { stage, fromStage: from, ...reason }, key));
   }
 
   async addNote(jobNumber: number, note: { kind: "note" | "call"; body: string; who?: string; direction?: "Inbound" | "Outbound" }) {

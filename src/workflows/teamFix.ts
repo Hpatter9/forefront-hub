@@ -2,13 +2,15 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { asLater, confirmOrReply } from "../core/approval.js";
 import type { Job } from "../core/job.js";
+import { jobLabels } from "../core/jobLabel.js";
 import type { Hub } from "../hub.js";
+import { jobsInList } from "./jobPick.js";
 
 /**
  * Every reconstruction job has Hunter as the Estimator and Shannon (HANDOFF_PM_NAME) as the PM (Hunter's rule).
  * After each sync Keystone lists the open jobs whose Homebase team says otherwise on ONE card (To review); on Yes it
- * sets both in Homebase, job by job, and says which ones Homebase refused. A list he said No to isn't offered again
- * until it changes. The Dashboard's "Set the team" button asks at once.
+ * sets both in Homebase, job by job, and says which ones Homebase refused. Jobs he
+ * skipped or said No to aren't offered again until their team changes in Homebase; a card nobody answered is. The Dashboard's "Set the team" button asks at once.
  */
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 export function teamTarget(hub: Hub) { return { estimator: hub.cfg.homebase.me, projectManager: hub.cfg.handoff.pmName }; }
@@ -35,11 +37,13 @@ let running = false;
 /** Asks once (one card) and writes the team on every job that needs it. `ask: "now"` pops the card up at once. */
 export async function fixTeams(hub: Hub, o: { now?: boolean } = {}): Promise<{ changed: number; refused: string[]; asked: boolean }> {
   if (running || !hub.homebase.updateFields) return { changed: 0, refused: [], asked: false };
-  const list = teamChanges(hub);
+  let list = teamChanges(hub);
   if (!list.length) return { changed: 0, refused: [], asked: false };
-  let state: { declined?: string } = {};
+  let state: { declined?: string; /** Jobs left as they are: number -> the team they had then. */ skipped?: Record<string, string> } = {};
   try { state = existsSync(stateFile(hub)) ? JSON.parse(readFileSync(stateFile(hub), "utf8")) : {}; } catch { /* fresh */ }
   if (!o.now && state.declined === sig(list)) return { changed: 0, refused: [], asked: false };
+  if (!o.now) list = list.filter((c) => state.skipped?.[c.jobNumber] !== sig([c]));
+  if (!list.length) return { changed: 0, refused: [], asked: false };
   running = true;
   try {
     const t = teamTarget(hub);
@@ -47,21 +51,34 @@ export async function fixTeams(hub: Hub, o: { now?: boolean } = {}): Promise<{ c
     const lines = list.slice(0, 40).map((c) => `#${c.jobNumber} ${c.name}: ${[c.changes.estimator ? `Estimator ${who(c.changes.estimator.from)} → ${t.estimator}` : "", c.changes.projectManager ? `PM ${who(c.changes.projectManager.from)} → ${t.projectManager}` : ""].filter(Boolean).join("; ")}`);
     if (list.length > 40) lines.push(`...and ${list.length - 40} more`);
     lines.push("", `To leave a job as it is, type "skip" and its name (e.g. "skip ${list[0].name}").`);
-    const ask = () => confirmOrReply(hub.approver, `Set ${t.estimator} as Estimator and ${t.projectManager} as PM on ${list.length} Homebase job${list.length === 1 ? "" : "s"}?`, lines);
-    const ans = o.now ? await ask() : await asLater(ask);
-    const skip = new Set<number>();
-    for (const m of (ans.reply ?? "").matchAll(/skip\s+([^\n,;]+)/gi)) {
-      const w = m[1].trim().toLowerCase().replace(/^#/, "");
-      for (const c of list) if (String(c.jobNumber) === w || c.name.toLowerCase() === w || c.name.toLowerCase().startsWith(w)) skip.add(c.jobNumber);
-    }
-    if (!ans.yes && !skip.size) {
+    const leave = (left: TeamChange[]) => {
+      if (!left.length) return;
       mkdirSync(path.dirname(stateFile(hub)), { recursive: true });
-      writeFileSync(stateFile(hub), JSON.stringify({ declined: sig(list) }));
-      return { changed: 0, refused: [], asked: true };
+      writeFileSync(stateFile(hub), JSON.stringify({ ...state, skipped: { ...state.skipped, ...Object.fromEntries(left.map((c) => [c.jobNumber, sig([c])])) } }));
+    };
+    const labels = jobLabels(hub.jobs.active().map((j) => ({ jobNumber: j.jobNumber, name: j.name, address: j.address, company: j.customer.company })));
+    const names = list.map((c) => ({ n: c.jobNumber, name: c.name, label: labels.get(c.jobNumber) }));
+    const skip = new Set<number>();
+    let note = "";
+    for (let tries = 0; ; tries++) {
+      const ask = () => confirmOrReply(hub.approver, `Set ${t.estimator} as Estimator and ${t.projectManager} as PM on ${list.length} Homebase job${list.length === 1 ? "" : "s"}?`, note ? [...lines, note] : lines);
+      const ans = o.now ? await ask() : await asLater(ask);
+      if (ans.expired) return { changed: 0, refused: [], asked: true };
+      if (ans.yes) break;
+      if (!ans.reply || /^(no|nope|none|no thanks?)[.!]?$/i.test(ans.reply.trim())) { leave(list); return { changed: 0, refused: [], asked: true }; }
+      const named = ans.reply.match(/^(?:yes|ok|okay|sure)?[\s,.]*(?:but\s+)?skip\s+([\s\S]+)$/i);
+      const r = named ? jobsInList(names, named[1]) : { picked: [], problems: ["your answer has to be Yes, No, or \"skip\" and the job names"] };
+      if (r.picked.length && !r.problems.length) { for (const p of r.picked) skip.add(p.n); break; }
+      // Not understood: nothing is written, and the same card comes back saying so (a couple of times at most).
+      note = `Nothing was changed: ${r.problems.join("; ") || "no job named"}.`;
+      if (tries >= 2) { hub.say(note); return { changed: 0, refused: [], asked: true }; }
     }
+    leave(list.filter((c) => skip.has(c.jobNumber)));
+    // The card can wait days: only what's still the way it showed gets written.
+    const still = new Map(teamChanges(hub).map((c) => [c.jobNumber, sig([c])]));
     let changed = 0;
     const refused: string[] = [];
-    for (const c of list.filter((x) => !skip.has(x.jobNumber))) {
+    for (const c of list.filter((x) => !skip.has(x.jobNumber) && still.get(x.jobNumber) === sig([x]))) {
       const body = Object.fromEntries(Object.entries(c.changes).map(([k, v]) => [k, v!.to]));
       try {
         const r = await hub.homebase.updateFields!(c.jobNumber, body);

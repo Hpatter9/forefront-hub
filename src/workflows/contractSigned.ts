@@ -3,7 +3,7 @@ import path from "node:path";
 import { STAGES, type Job } from "../core/job.js";
 import type { Message, ThreadSummary } from "../connectors/gmail/types.js";
 import type { Hub } from "../hub.js";
-import { createGeneratedDraft } from "./generated.js";
+import { createGeneratedDraft, generatedDrafts } from "./generated.js";
 import { allSigns, jobOfMail } from "./jobMail.js";
 
 /**
@@ -15,7 +15,11 @@ import { allSigns, jobOfMail } from "./jobMail.js";
  *  - Deposit paid: the deposit marked paid in the Homebase job (`job.contract`, read at each sync), or the job already
  *    at Job Prep or later (Homebase moves it there once both are done).
  *
- * When both are true and no hand-off has gone to (or is drafted for) the homeowner, Keystone drafts it, word for word
+ * Hand-offs are tracked by job: by the office+<job#> copy on the email, or Keystone's own record of the draft. One with
+ * neither counts by the customer's address, but only when it can't be about another of their jobs. A customer with
+ * several jobs gets one for each.
+ *
+ * When both are true and no hand-off has gone (or is drafted) for the job, Keystone drafts it, word for word
  * Hunter's own (`handoffBody`), and the brief reminds him until it's sent. It never sends. `handoffReview` is the
  * dashboard's list of every job from Proposal Submitted to Job Prep with where its hand-off stands.
  */
@@ -60,14 +64,20 @@ interface State {
   handled: Record<string, { at: string; result: string; job?: number }>;
   /** Per job: when it was signed, by whom, at which address. */
   signed: Record<string, { at: string; to: string; name: string }>;
-  /** Hand-offs found in Gmail, by the homeowner's address: sent or still a draft. Refreshed with each check. */
+  /** The older record, by address only: read until the first check fills `found`. */
   handoffs: Record<string, { state: "sent" | "draft"; at: string; threadId: string }>;
-  /** Jobs Keystone has drafted a hand-off for (never drafted twice). */
+  /** Hand-offs found in Gmail, with the jobs their office+<job#> copy names. Refreshed with each check Gmail answers. */
+  found?: Found[];
+  /** Jobs Keystone has drafted a hand-off for (never drafted twice on its own). */
   drafted: Record<string, string>;
+  /** Jobs whose draft Hunter deleted: ready again, but only drafted when he presses the button. */
+  discarded?: Record<string, string>;
   /** When the confirmations were last searched back a long way (the first run looks back a year). */
   backfilledAt: string;
   checkedAt: string;
 }
+/** One hand-off email. `v`: the thread as it was when read, so an unchanged one isn't fetched again. */
+interface Found { state: "sent" | "draft"; at: string; threadId: string; to: string[]; jobs: number[]; v?: string }
 const file = (hub: Hub) => path.join(hub.cfg.stateDir, "contract-signed.json");
 function load(hub: Hub): State {
   const empty: State = { handled: {}, signed: {}, handoffs: {}, drafted: {}, backfilledAt: "", checkedAt: "" };
@@ -107,56 +117,106 @@ export interface HandoffLine {
   to: string;
   pm: string;
   threadId?: string;
+  /** Not drafted by itself: there may be a hand-off already, or he threw the draft away. The button still drafts it. */
+  onRequest?: boolean;
+}
+
+const foundIn = (s: State): Found[] => s.found ?? Object.entries(s.handoffs).map(([to, h]) => ({ ...h, to: [to], jobs: [] }));
+/** The address a job's hand-off goes to. */
+const handoffTo = (s: State, j: Job) => s.signed[String(j.jobNumber)]?.to || j.customer.email.toLowerCase();
+const newestFirst = (a: Found, b: Found) => (a.state === b.state ? Date.parse(b.at) - Date.parse(a.at) || 0 : a.state === "sent" ? -1 : 1);
+
+/** The hand-off for this job, and one to the same customer that names no job and may have been for another. */
+function handoffFor(j: Job, s: State, jobs: Job[]): { mine?: Found; maybe?: Found } {
+  const all = foundIn(s);
+  const mine = all.filter((f) => f.jobs.includes(j.jobNumber)).sort(newestFirst)[0];
+  if (mine) return { mine };
+  const to = handoffTo(s, j);
+  if (!to) return {};
+  // Sent before this job was signed: that was an earlier job of theirs.
+  const signedAt = s.signed[String(j.jobNumber)]?.at || j.contract.signedAt;
+  const day = Date.parse(signedAt) ? new Date(signedAt).toISOString().slice(0, 10) : "";
+  const unnamed = all.filter((f) => !f.jobs.length && f.to.includes(to)).filter((f) => !day || !Date.parse(f.at) || new Date(f.at).toISOString().slice(0, 10) >= day).sort(newestFirst)[0];
+  if (!unnamed) return {};
+  const only = jobs.filter((x) => handoffTo(s, x) === to || x.customer.email.toLowerCase() === to).length < 2;
+  return only || day ? { mine: unnamed } : { maybe: unnamed };
 }
 
 /** Where one job's hand-off stands, from what Keystone already knows (no Gmail or Homebase calls). */
-export function handoffLine(hub: Hub, j: Job, s: State = load(hub)): HandoffLine {
+export function handoffLine(hub: Hub, j: Job, s: State = load(hub), jobs: Job[] = hub.jobs.list()): HandoffLine {
   const sig = s.signed[String(j.jobNumber)];
   const to = sig?.to || j.customer.email.toLowerCase();
   const pm = pmFor(hub, j);
   const day = (iso: string) => (Date.parse(iso) ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Denver" }) : "");
   const signedHow = sig ? `signed ${day(sig.at)} (confirmation email)` : j.contract.signedAt ? `signed${day(j.contract.signedAt) ? ` ${day(j.contract.signedAt)}` : ""} (Homebase)` : pastSigning(j.stage) ? `signed (Homebase has it at ${j.stage})` : "";
   const paidHow = j.contract.depositPaid ? `deposit paid${day(j.contract.depositPaidAt) ? ` ${day(j.contract.depositPaidAt)}` : ""} (Homebase)` : pastSigning(j.stage) ? `deposit paid (Homebase has it at ${j.stage})` : "";
-  const found = to ? s.handoffs[to] : undefined;
+  const { mine: found, maybe } = handoffFor(j, s, jobs);
   const base = { jobNumber: j.jobNumber, name: j.name, stage: j.stage, to, pm: pm.first };
   if (found?.state === "sent") return { ...base, status: "sent", why: `hand-off sent ${day(found.at)}`, threadId: found.threadId };
   if (found?.state === "draft" || s.drafted[String(j.jobNumber)]) return { ...base, status: "drafted", why: [signedHow, paidHow].filter(Boolean).join(" · ") || "drafted earlier", threadId: found?.threadId };
-  if (signedHow && paidHow) return { ...base, status: "ready", why: `${signedHow} · ${paidHow}` };
+  if (signedHow && paidHow) {
+    const other = maybe ? `a hand-off ${maybe.state === "sent" ? `went to this customer ${day(maybe.at)}` : "to this customer is in your drafts"}, maybe for another job` : "";
+    const thrown = s.discarded?.[String(j.jobNumber)] ? "you deleted the draft" : "";
+    return { ...base, status: "ready", why: [signedHow, paidHow, other, thrown].filter(Boolean).join(" · "), ...(other || thrown ? { onRequest: true } : {}) };
+  }
   if (signedHow) return { ...base, status: "waiting-deposit", why: `${signedHow} · deposit not paid yet` };
   return { ...base, status: "waiting-signature", why: j.stage === "Proposal Submitted" ? "proposal out, not signed yet" : "agreement not signed yet" };
 }
 
 /** Every job from Proposal Submitted to Job Prep, the ones needing Hunter first. */
 export function handoffReview(hub: Hub): HandoffLine[] {
-  const s = load(hub);
+  const s = load(hub), jobs = hub.jobs.list();
   const order: Record<HandoffStage, number> = { ready: 0, drafted: 1, "waiting-deposit": 2, "waiting-signature": 3, sent: 4 };
   return hub.jobs
     .active()
     .filter((j) => REVIEW_STAGES.includes(j.stage) || (s.signed[String(j.jobNumber)] && !pastSigning(j.stage)))
-    .map((j) => handoffLine(hub, j, s))
+    .map((j) => handoffLine(hub, j, s, jobs))
     .sort((a, b) => order[a.status] - order[b.status] || b.jobNumber - a.jobNumber);
 }
 
-/** The hand-offs already in Gmail (sent or drafted), by the homeowner's address. */
-async function findHandoffs(hub: Hub): Promise<State["handoffs"]> {
-  const out: State["handoffs"] = {};
+const isHandoff = (m: Message, me: string) => addr(m.from) === me && (/project hand-?off/i.test(m.subject) || /will be your Project Manager/i.test(m.body));
+
+/** The hand-offs already in Gmail (sent or drafted), with the jobs they're for. Throws when Gmail can't be searched. */
+async function findHandoffs(hub: Hub, known: Found[]): Promise<Found[]> {
+  const out: Found[] = [];
+  const me = hub.cfg.gmail.address.toLowerCase();
   const q = `(subject:"Project Handoff" OR subject:"Project handoff" OR "will be your Project Manager") newer_than:400d`;
   let list: ThreadSummary[] = [];
-  if (hub.gmail.kind === "google") list = await hub.gmail.search(`${q} (in:sent OR in:draft)`, 80).catch(() => []);
-  else list = (await hub.gmail.search(HANDOFF_SUBJECT, 80).catch((): ThreadSummary[] => [])).concat(((await hub.gmail.listThreads?.({ label: "DRAFT" }).catch(() => ({ threads: [] })))?.threads ?? []).filter((t) => /project hand-?off/i.test(t.subject)));
+  if (hub.gmail.kind === "google") list = await hub.gmail.search(`${q} (in:sent OR in:draft)`, 80);
+  else list = (await hub.gmail.search(HANDOFF_SUBJECT, 80)).concat(((await hub.gmail.listThreads?.({ label: "DRAFT" }))?.threads ?? []).filter((t) => /project hand-?off/i.test(t.subject)));
   for (const t of list) {
-    const draft = (t.labelIds ?? []).includes("DRAFT") && !(t.labelIds ?? []).includes("SENT");
-    for (const a of (t.to ?? "").split(/[,;]/).map(addr).filter((x) => x && !x.endsWith("@forefrontteam.com"))) {
-      const had = out[a];
-      if (!had || (had.state === "draft" && !draft)) out[a] = { state: draft ? "draft" : "sent", at: t.date, threadId: t.id };
+    const v = `${t.messageCount}:${t.date}`;
+    const same = known.filter((f) => f.threadId === t.id && f.v === v);
+    // (A draft is read again: sending it can leave the thread looking the same.)
+    if (same.length && same.every((f) => f.state === "sent")) { out.push(...same); continue; }
+    const th = await hub.gmail.getThread(t.id).catch(() => null);
+    const mails = (th?.messages ?? []).filter((m) => isHandoff(m, me));
+    for (const m of mails) {
+      const jobs = [...`${m.to.join(" ")} ${m.cc.join(" ")} ${(m.bcc ?? []).join(" ")}`.matchAll(/office\+(\d{3,6})@/gi)].map((x) => Number(x[1]));
+      out.push({ state: m.labelIds?.includes("DRAFT") ? "draft" : "sent", at: isNaN(Date.parse(m.date)) ? t.date : new Date(m.date).toISOString(), threadId: t.id, to: outside(m.to), jobs: [...new Set(jobs)], v });
     }
-  }
-  // Keystone's own unsent drafts count too (the mock mailbox and a draft Gmail hasn't indexed yet).
-  for (const d of (hub.gmail as any).drafts?.() ?? []) {
-    if (d.input?.subject !== HANDOFF_SUBJECT || d.sentAt) continue;
-    for (const a of (d.input.to ?? []).map(addr).filter(Boolean)) if (!out[a]) out[a] = { state: "draft", at: d.createdAt ?? new Date().toISOString(), threadId: d.ref?.threadId ?? "" };
+    // The email itself couldn't be read: go by what the list says.
+    if (!th) out.push({ state: (t.labelIds ?? []).includes("DRAFT") && !(t.labelIds ?? []).includes("SENT") ? "draft" : "sent", at: t.date, threadId: t.id, to: outside((t.to ?? "").split(/[,;]/)), jobs: [] });
   }
   return out;
+}
+const outside = (list: string[]) => list.map(addr).filter((a) => a && !a.endsWith("@forefrontteam.com"));
+
+/**
+ * Jobs marked as drafted with no hand-off found in Gmail: what became of the draft Keystone made. Sent counts as sent;
+ * deleted clears the mark, so the dashboard offers to draft it again instead of saying "Draft waiting" for good.
+ */
+async function checkDrafted(hub: Hub, s: State): Promise<void> {
+  const made = generatedDrafts(hub);
+  for (const [job, at] of Object.entries(s.drafted)) {
+    if (foundIn(s).some((f) => f.jobs.includes(Number(job)))) continue;
+    const g = made.filter((x) => String(x.jobNumber) === job && x.subject === HANDOFF_SUBJECT).at(-1);
+    const st = g ? await hub.gmail.draftStatus({ id: g.draftId, messageId: g.messageId, threadId: g.threadId }).catch(() => null)
+      // No record of the draft itself any more, and a day on Gmail has nothing for this job.
+      : Date.now() - Date.parse(at) > 86_400_000 ? ({ state: "gone" } as const) : null;
+    if (st?.state === "sent") s.found = [...foundIn(s), { state: "sent", at: st.sentAt ?? at, threadId: g?.threadId ?? "", to: g ? outside(g.to) : [], jobs: [Number(job)] }];
+    else if (st?.state === "gone") { delete s.drafted[job]; s.discarded = { ...s.discarded, [job]: new Date().toISOString() }; }
+  }
 }
 
 export interface HandoffResult { jobNumber: number; result: "drafted"; to: string; name: string }
@@ -165,8 +225,9 @@ let running = false;
 /**
  * Reads new signed-agreement confirmations, refreshes which hand-offs are in Gmail, and drafts the hand-off for every
  * job that's signed and paid and has none. Safe to call often (with each inbox check and after each sync).
+ * `draftFor`: the job whose "Draft it now" Hunter pressed; that one is drafted even when an earlier hand-off may exist.
  */
-export async function checkContractsSigned(hub: Hub): Promise<HandoffResult[]> {
+export async function checkContractsSigned(hub: Hub, o: { draftFor?: number } = {}): Promise<HandoffResult[]> {
   if (running || !hub.cfg.handoff.on) return [];
   running = true;
   const out: HandoffResult[] = [];
@@ -195,14 +256,22 @@ export async function checkContractsSigned(hub: Hub): Promise<HandoffResult[]> {
     }
     if (backfill) state.backfilledAt = new Date().toISOString();
 
-    // 2. Which hand-offs are already in Gmail.
-    state.handoffs = await findHandoffs(hub);
+    // 2. Which hand-offs are already in Gmail. When Gmail can't say, what was known stays and nothing is drafted.
+    try {
+      state.found = await findHandoffs(hub, state.found ?? []);
+      await checkDrafted(hub, state);
+    } catch (e) {
+      save(hub, state);
+      if (o.draftFor) hub.say(`Gmail couldn't be checked for hand-offs just now (${(e as Error).message}), so nothing was drafted. Try again in a minute.`);
+      return out;
+    }
 
     // 3. Signed and paid, nothing sent or drafted: draft it.
     // Only the stages Hunter reviews: jobs further along were handed off long ago, however that was done.
+    const jobs = hub.jobs.list();
     for (const j of hub.jobs.active().filter((x) => REVIEW_STAGES.includes(x.stage))) {
-      const line = handoffLine(hub, j, state);
-      if (line.status !== "ready" || !line.to) continue;
+      const line = handoffLine(hub, j, state, jobs);
+      if (line.status !== "ready" || !line.to || (line.onRequest && o.draftFor !== j.jobNumber)) continue;
       if (!/[^\s<@]+@[^\s>@]+\.\w+/.test(line.to)) { hub.say(`#${j.jobNumber}: the homeowner's email in Homebase ("${line.to}") isn't a real address, so the hand-off wasn't drafted. Fix it in Homebase and press Draft it now again.`); continue; }
       const pm = pmFor(hub, j);
       const sig = state.signed[String(j.jobNumber)];
@@ -217,7 +286,9 @@ export async function checkContractsSigned(hub: Hub): Promise<HandoffResult[]> {
         attachments: [],
       }, { jobNumber: j.jobNumber, source: "Signed and deposit paid" });
       state.drafted[String(j.jobNumber)] = new Date().toISOString();
-      state.handoffs[line.to] = { state: "draft", at: new Date().toISOString(), threadId: ref.threadId ?? "" };
+      delete state.discarded?.[String(j.jobNumber)];
+      state.found = [...foundIn(state), { state: "draft", at: new Date().toISOString(), threadId: ref.threadId ?? "", to: [line.to], jobs: [j.jobNumber] }];
+      save(hub, state); // each as it's made, so a problem with the next one never drafts this one twice
       hub.jobs.log(j.jobNumber, `Draft (handoff) "${HANDOFF_SUBJECT}" to ${line.to}: ${line.why}`);
       out.push({ jobNumber: j.jobNumber, result: "drafted", to: line.to, name });
     }
