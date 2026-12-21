@@ -23,7 +23,7 @@ struct ExtraForm: View {
   private var title: String { extra.kind == "stairs" ? "Stairs" : extra.kind == "railing" ? "Railing" : "Something else" }
 
   var body: some View {
-    KScreen(title: title, subtitle: "Feet in decimals: 3' 6\" is 3.5", leadingIcon: "xmark", leading: { dismiss() }) {
+    KScreen(title: title, subtitle: "Type 3' 6\" or 3.5", leadingIcon: "xmark", leading: { dismiss() }) {
       if extra.kind == "other" { KField(label: "What is it", placeholder: "e.g. half wall, built-in shelf, niche", text: $what) }
       if extra.kind == "stairs" {
         KField(label: "How many steps", placeholder: "13", text: $count)
@@ -41,18 +41,18 @@ struct ExtraForm: View {
     }
     .onAppear {
       what = extra.kind == "other" ? (extra.note ?? "") : ""
-      length = extra.lengthFt.map { String(format: "%.1f", $0) } ?? ""
-      width = extra.widthFt.map { String(format: "%.1f", $0) } ?? ""
-      height = extra.heightFt.map { String(format: "%.1f", $0) } ?? ""
+      length = extra.lengthFt.map(Fmt.decimal) ?? ""
+      width = extra.widthFt.map(Fmt.decimal) ?? ""
+      height = extra.heightFt.map(Fmt.decimal) ?? ""
       count = extra.count.map(String.init) ?? ""
       note = extra.kind == "other" ? "" : (extra.note ?? "")
     }
     .fullScreenCover(isPresented: $measuring) {
-      CameraMeasure { ft in if let ft { length = String(format: "%.1f", ft) }; measuring = false }
+      CameraMeasure { ft in if let ft { length = Fmt.decimal(ft) }; measuring = false }
     }
   }
 
-  private func num(_ s: String) -> Double? { Double(s.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)).flatMap { $0 > 0 ? $0 : nil } }
+  private func num(_ s: String) -> Double? { Measure.parseFeet(s) }
 
   private func saved() -> RoomScan.Extra {
     var x = extra

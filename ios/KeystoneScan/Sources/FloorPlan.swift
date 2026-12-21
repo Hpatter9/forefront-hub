@@ -33,7 +33,9 @@ enum FloorPlan {
   /// Draws one room in `box` and hands back where a point in the room (feet, seen from above) lands on the drawing.
   @discardableResult
   static func draw(_ room: RoomScan, in box: CGRect, _ g: CGContext) -> ((Double, Double) -> CGPoint)? {
-    let pts = room.walls.flatMap { [$0.start, $0.end] } + room.outline
+    // A big room put back together from parts has each part's floor instead of one outline.
+    let outlines = (room.partOutlines ?? [room.outline]).filter { $0.count >= 3 }
+    let pts = room.walls.flatMap { [$0.start, $0.end] } + outlines.flatMap { $0 }
     guard let minX = pts.map({ $0[0] }).min(), let maxX = pts.map({ $0[0] }).max(), let minY = pts.map({ $0[1] }).min(), let maxY = pts.map({ $0[1] }).max() else { return nil }
     // Leave room at the top for the name and sizes, and around the outside for the wall lengths.
     let area = CGRect(x: box.minX + 50, y: box.minY + 150, width: box.width - 100, height: box.height - 200)
@@ -44,8 +46,12 @@ enum FloorPlan {
 
     // The floor, with a 1-foot grid on it.
     let floor = CGMutablePath()
-    if room.outline.count >= 3 {
-      floor.move(to: p(room.outline[0])); for v in room.outline.dropFirst() { floor.addLine(to: p(v)) }; floor.closeSubpath()
+    if !outlines.isEmpty {
+      for outline in outlines {
+        // All drawn the same way round, so where two parts overlap is floor too, not a hole.
+        let ring: [[Double]] = Spaces.signedArea(outline) < 0 ? outline.reversed() : outline
+        floor.move(to: p(ring[0])); for v in ring.dropFirst() { floor.addLine(to: p(v)) }; floor.closeSubpath()
+      }
     } else {
       floor.addRect(CGRect(x: p([minX, minY]).x, y: p([minX, minY]).y, width: CGFloat(maxX - minX) * k, height: CGFloat(maxY - minY) * k))
     }
@@ -129,12 +135,14 @@ enum FloorPlan {
     }
 
     // The room's name and sizes at the top of its box.
-    let lines = [room.name,
+    var lines = [room.name,
                  "\(Int(room.floorAreaSF.rounded())) SF floor · \(Int(room.perimeterLF.rounded())) LF · ceiling \(Measure.feetInches(room.ceilingHeightFt))",
                  "Walls \(Int(room.netWallAreaSF.rounded())) SF net · baseboard \(Int(room.baseboardLF.rounded())) LF · \(room.doors.count) doors · \(room.windows.count) windows"]
+    let checks = room.check ?? []
+    if checks.contains(where: { $0.hasPrefix("Check") }) { lines.append("Check this size before using it") } else if !checks.isEmpty { lines.append("Sloped ceiling: flat area shown") }
     var ty = box.minY
     for (i, t) in lines.enumerated() {
-      let attrs: [NSAttributedString.Key: Any] = [.font: i == 0 ? UIFont.boldSystemFont(ofSize: 34) : UIFont.systemFont(ofSize: 22), .foregroundColor: i == 0 ? UIColor.black : UIColor.darkGray]
+      let attrs: [NSAttributedString.Key: Any] = [.font: i == 0 ? UIFont.boldSystemFont(ofSize: 34) : UIFont.systemFont(ofSize: 22), .foregroundColor: i == 0 ? UIColor.black : i == 3 ? UIColor.systemRed : UIColor.darkGray]
       let s = (t as NSString).size(withAttributes: attrs)
       (t as NSString).draw(at: CGPoint(x: box.midX - s.width / 2, y: ty), withAttributes: attrs)
       ty += s.height + 4

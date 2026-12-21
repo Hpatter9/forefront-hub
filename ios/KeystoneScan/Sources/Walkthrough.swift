@@ -10,7 +10,7 @@ enum Walkthrough {
   /// A room's sketch with its photo pins, and where each pin sits on the image (nil when the photo has no spot).
   static func plan(_ room: RoomScan) -> (image: UIImage, pins: [CGPoint?]) {
     let size = CGSize(width: 1000, height: 1000)
-    var pins: [CGPoint?] = []
+    var pins: [CGPoint?] = (room.photos ?? []).map { _ in nil }
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
@@ -92,6 +92,21 @@ enum Walkthrough {
     return CGRect(x: r.midX - w / 2, y: r.midY - h / 2, width: w, height: h)
   }
 
+  /// A long text in pieces of about eight lines (split between words, and at his own line breaks), so it can run
+  /// over onto the next page.
+  private static func chunks(_ s: String) -> [String] {
+    var out: [String] = []
+    for part in s.components(separatedBy: "\n") {
+      var now = ""
+      for word in part.components(separatedBy: " ") {
+        if now.count + word.count > 800 { out.append(now); now = "" }
+        now += (now.isEmpty ? "" : " ") + word
+      }
+      if !now.isEmpty { out.append(now) }
+    }
+    return out
+  }
+
   /// Whether there's anything to walk through.
   static func has(_ scan: JobScan) -> Bool { scan.rooms.contains { !($0.photos ?? []).isEmpty } }
 
@@ -124,16 +139,33 @@ enum Walkthrough {
       _ = text("Sketch, measurements and photos from the walk\(walkedOn.isEmpty ? "" : " on \(walkedOn)"). Measured with Keystone (iPhone LiDAR). Tap a room for its sketch and sizes; on a sketch, tap a numbered dot to see the photo taken there (the orange cone is the way the camera faced).", CGPoint(x: 48, y: 106), 12, color: muted)
       _ = text("Whole job: \(scan.rooms.count) room\(scan.rooms.count == 1 ? "" : "s") · floor \(Fmt.sf(scan.floorSF)) · walls \(Fmt.sf(scan.wallsNetSF)) net · ceiling \(Fmt.sf(scan.ceilingSF)) · baseboard \(Fmt.lf(scan.baseboardLF))", CGPoint(x: 48, y: 152), 14, bold: true)
       let cols: [(String, CGFloat)] = [("Room", 48), ("Floor", 270), ("Walls (net)", 350), ("Ceiling", 450), ("Perimeter", 530), ("Height", 620), ("Photos", 700)]
-      for (h, x) in cols { _ = text(h, CGPoint(x: x, y: 184), 11, bold: true, color: muted, width: 200) }
-      var y: CGFloat = 204
+      var y: CGFloat = 184
+      func heads() {
+        for (h, x) in cols { _ = text(h, CGPoint(x: x, y: y), 11, bold: true, color: muted, width: 200) }
+        y += 20
+      }
+      if let names = scan.roomsToCheck {
+        let warn = text("Check before using the totals: \(names)", CGPoint(x: 48, y: y - 8), 12, bold: true, color: red, width: 700)
+        y = warn.maxY + 8
+      }
+      heads()
       for (ri, r) in rooms {
-        let rr = text(r.name, CGPoint(x: 48, y: y), 14, color: link, width: 215)
-        ctx.setDestinationWithName("room\(ri)", for: CGRect(x: 48, y: y, width: 700, height: max(18, rr.height)))
+        let nameHeight = (r.name as NSString).boundingRect(with: CGSize(width: 215, height: 400), options: .usesLineFragmentOrigin, attributes: [.font: UIFont.systemFont(ofSize: 14)], context: nil).height
+        let rowHeight = max(22, nameHeight + 5)
+        // A big house carries on over the page.
+        if y + rowHeight > 590 {
+          ctx.beginPage()
+          _ = text("Scope walk, rooms continued", CGPoint(x: 48, y: 40), 20, bold: true)
+          y = 80
+          heads()
+        }
+        _ = text(r.name, CGPoint(x: 48, y: y), 14, color: link, width: 215)
+        ctx.setDestinationWithName("room\(ri)", for: CGRect(x: 48, y: y, width: 700, height: rowHeight - 4))
         let n = r.photos?.count ?? 0
-        let cells = [Fmt.sf(r.floorAreaSF), Fmt.sf(r.netWallAreaSF), Fmt.sf(r.ceilingAreaSF), Fmt.lf(r.perimeterLF), Fmt.len(r.ceilingHeightFt, units), n > 0 ? "\(n)" : ""]
+        let mark = (r.check ?? []).isEmpty ? "" : " *"
+        let cells = [Fmt.sf(r.floorAreaSF) + mark, Fmt.sf(r.netWallAreaSF), Fmt.sf(r.ceilingAreaSF), Fmt.lf(r.perimeterLF), Fmt.len(r.ceilingHeightFt, units), n > 0 ? "\(n)" : ""]
         for (i, c) in cells.enumerated() { _ = text(c, CGPoint(x: cols[i + 1].1, y: y), 13, width: 90) }
-        y += 22
-        if y > 580 { break }
+        y += rowHeight
       }
 
       for (idx, item) in rooms.enumerated() {
@@ -150,20 +182,32 @@ enum Walkthrough {
         ctx.setDestinationWithName("cover", for: back)
         let area = fit(planImage.size, in: CGRect(x: 30, y: 78, width: 500, height: 520))
         // The room's sizes beside its sketch.
+        // What doesn't fit there goes on a page of its own after it, so nothing (his notes above all) is left off.
         var my: CGFloat = 84
+        var over: [(text: String, bold: Bool)] = []
+        func fits(_ s: String, _ size: CGFloat, _ width: CGFloat) -> Bool {
+          let h = (s as NSString).boundingRect(with: CGSize(width: width, height: 5000), options: .usesLineFragmentOrigin, attributes: [.font: UIFont.boldSystemFont(ofSize: size)], context: nil).height
+          return over.isEmpty && my + h <= 596
+        }
         func line(_ label: String, _ value: String) {
-          guard my < 580 else { return }
+          guard fits(value, 11, 130) else { over.append((text: "\(label): \(value)", bold: false)); return }
           _ = text(label, CGPoint(x: 548, y: my), 11, color: muted, width: 90)
           my += max(16, text(value, CGPoint(x: 640, y: my), 11, bold: true, width: 130).height + 4)
         }
-        func head(_ s: String) {
-          guard my < 570 else { return }
-          my += 8; _ = text(s, CGPoint(x: 548, y: my), 12, bold: true, width: 220); my += 18
+        // A heading waits for its first line, so the two stay on the same page.
+        var heading: String?
+        func head(_ s: String) { heading = s }
+        func note(_ s: String, _ color: UIColor = ink) {
+          if let h = heading {
+            heading = nil
+            my += 26
+            if fits(s, 11, 222) { _ = text(h, CGPoint(x: 548, y: my - 18), 12, bold: true, width: 220) } else { my -= 26; over.append((text: h, bold: true)) }
+          }
+          guard fits(s, 11, 222) else { over.append((text: s, bold: false)); return }
+          my += text(s, CGPoint(x: 548, y: my), 11, color: color, width: 222).height + 4
         }
-        func note(_ s: String) {
-          guard my < 580 else { return }
-          my += text(s, CGPoint(x: 548, y: my), 11, width: 222).height + 4
-        }
+        for c in room.check ?? [] { note(c, red) }
+        if let n = room.parts, n > 1 { note(room.partsLine(n), muted) }
         line("Floor", Fmt.sf(room.floorAreaSF))
         line("Ceiling height", Fmt.len(room.ceilingHeightFt, units))
         line("Walls", "\(Fmt.sf(room.netWallAreaSF)) net, \(Fmt.sf(room.wallAreaSF)) gross")
@@ -194,6 +238,24 @@ enum Walkthrough {
         for (i, q) in pins.enumerated() {
           guard let q else { continue }
           ctx.setDestinationWithName("p\(ri)-\(i)", for: CGRect(x: area.minX + q.x * k - 14, y: area.minY + q.y * k - 14, width: 28, height: 28))
+        }
+
+        if !over.isEmpty {
+          var oy: CGFloat = 600 // starts a page for the first line
+          for item in over {
+            for bit in chunks(item.text) {
+              let h = (bit as NSString).boundingRect(with: CGSize(width: 700, height: 5000), options: .usesLineFragmentOrigin, attributes: [.font: item.bold ? UIFont.boldSystemFont(ofSize: 13) : UIFont.systemFont(ofSize: 13)], context: nil).height
+              if oy + h > 590 {
+                ctx.beginPage()
+                _ = text("\(room.name), continued", CGPoint(x: 36, y: 24), 22, bold: true, width: 560)
+                let up = text("Room sketch", CGPoint(x: 640, y: 30), 13, color: link, width: 130)
+                ctx.setDestinationWithName("room\(ri)", for: up)
+                oy = 70
+              }
+              if item.bold { oy += 8 }
+              oy += text(bit, CGPoint(x: 36, y: oy), 13, bold: item.bold, width: 700).height + 5
+            }
+          }
         }
 
         // A page for each photo.

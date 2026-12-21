@@ -84,10 +84,33 @@ struct RoomScan: Codable, Identifiable {
   var extras: [Extra]? = nil
   /// Photos taken during the scan (see Photo).
   var photos: [Photo]? = nil
+
+  // Everything below is newer; older scans don't have it.
+  /// A wall has a sloped or vaulted top, so the ceiling is bigger than the floor. `ceilingAreaSF` is the flat area until
+  /// Hunter types the real one (`ceilingTyped`).
+  var slopedCeiling: Bool? = nil
+  var ceilingTyped: Bool? = nil
+  /// How high this room's floor is in the scan's own frame (feet): tells upstairs from downstairs.
+  var floorFt: Double? = nil
+  /// The visit it was scanned on: rooms with the same one share positions, so they can be laid over each other.
+  var frame: String? = nil
+  /// The captured parts it was measured from (their ids in the visit's saved rooms).
+  var pieces: [String]? = nil
+  /// A big room the scanner split and put back together (Spaces.merge): how many parts, each part's floor outline
+  /// (`outline` is then empty), and the floor that was seen twice and is counted once.
+  var parts: Int? = nil
+  var partOutlines: [[[Double]]]? = nil
+  var overlapSF: Double? = nil
+  /// What went wrong while scanning it, and `check`: every plain-words warning to read before using its numbers
+  /// (kept up to date by JobScan.refreshChecks). `checked` = Hunter looked and the size is right.
+  var doubts: [String]? = nil
+  var check: [String]? = nil
+  var checked: Bool? = nil
 }
 
 extension RoomScan {
   private func r1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
+  private func r2(_ v: Double) -> Double { (v * 100).rounded() / 100 }
   /// Door and opening widths: where there's no baseboard.
   var doorwaysLF: Double { (doors + openings).reduce(0) { $0 + $1.widthFt } }
   /// Baseboard / shoe: the floor's edge less the doorways.
@@ -97,16 +120,34 @@ extension RoomScan {
   var openingsSF: Double { r1((doors + windows + openings).reduce(0) { $0 + $1.widthFt * $1.heightFt }) }
   /// Walls with the openings out, plus the ceiling: the drywall and paint area.
   var drywallSF: Double { r1(netWallAreaSF + ceilingAreaSF) }
-  var volumeCF: Double { (floorAreaSF * ceilingHeightFt).rounded() }
+  var hasSlope: Bool { slopedCeiling ?? walls.contains { $0.areaSF != nil } }
+  /// Under a slope the height used is the sloped walls' average, not the peak.
+  var volumeCF: Double {
+    let sloped = walls.filter { $0.areaSF != nil && $0.lengthFt > 0 }
+    let length = sloped.reduce(0.0) { $0 + $1.lengthFt }
+    let area = sloped.reduce(0.0) { $0 + ($1.areaSF ?? 0) }
+    let height = length > 0 ? area / length : ceilingHeightFt
+    return (floorAreaSF * height).rounded()
+  }
 
   /// Hunter knows better: every wall gets this height and the wall areas are worked out again.
   mutating func setCeiling(_ ft: Double) {
     guard ft > 0 else { return }
     if measuredCeilingFt == nil { measuredCeilingFt = ceilingHeightFt }
-    ceilingHeightFt = r1(ft)
-    walls = walls.map { var w = $0; w.heightFt = r1(ft); w.areaSF = nil; return w }
-    wallAreaSF = r1(walls.reduce(0) { $0 + $1.lengthFt * ft })
+    if slopedCeiling == nil && hasSlope { slopedCeiling = true }
+    // Two decimals, so a taped 8' 3" (8.25) stays 8' 3".
+    let typed = r2(ft)
+    ceilingHeightFt = typed
+    walls = walls.map { var w = $0; w.heightFt = typed; w.areaSF = nil; return w }
+    wallAreaSF = r1(walls.reduce(0) { $0 + $1.lengthFt * typed })
     netWallAreaSF = r1(max(0, wallAreaSF - openingsSF))
+  }
+
+  /// The real ceiling area of a sloped ceiling, typed by Hunter.
+  mutating func setCeilingArea(_ sf: Double) {
+    guard sf > 0 else { return }
+    ceilingAreaSF = r1(sf)
+    ceilingTyped = true
   }
 
   /// Which wall (1-based) an opening is in: the one its middle is closest to.
@@ -125,6 +166,16 @@ extension RoomScan {
 }
 
 extension JobScan {
+  /// Works out every room's warnings again (after a room is added, changed or removed).
+  mutating func refreshChecks() {
+    let lines = Spaces.checks(rooms)
+    for i in rooms.indices { rooms[i].check = lines[i].isEmpty ? nil : lines[i] }
+  }
+  /// "Living Room, Hallway" when some rooms' numbers need a look, else nil.
+  var roomsToCheck: String? {
+    let names = rooms.filter { !($0.check ?? []).isEmpty }.map(\.name)
+    return names.isEmpty ? nil : names.joined(separator: ", ")
+  }
   var floorSF: Double { rooms.reduce(0) { $0 + $1.floorAreaSF } }
   var wallsNetSF: Double { rooms.reduce(0) { $0 + $1.netWallAreaSF } }
   var ceilingSF: Double { rooms.reduce(0) { $0 + $1.ceilingAreaSF } }
@@ -138,6 +189,8 @@ extension JobScan {
       out.append(r.name)
       out.append("  Floor \(Fmt.sf(r.floorAreaSF)) · ceiling \(Fmt.len(r.ceilingHeightFt, units)) · walls \(Fmt.sf(r.netWallAreaSF)) net (\(Fmt.sf(r.wallAreaSF)) gross)")
       out.append("  Ceiling \(Fmt.sf(r.ceilingAreaSF)) · baseboard \(Fmt.lf(r.baseboardLF)) · perimeter \(Fmt.lf(r.perimeterLF))")
+      if let n = r.parts, n > 1 { out.append("  " + r.partsLine(n)) }
+      for c in r.check ?? [] { out.append("  ! " + c) }
       let ow = (r.doors + r.windows + r.openings).map { "\($0.kind) \(Fmt.len($0.widthFt, units)) × \(Fmt.len($0.heightFt, units))" }
       if !ow.isEmpty { out.append("  " + ow.joined(separator: "; ")) }
       if !r.objects.isEmpty { out.append("  Fixtures: " + r.objects.map { o in o.steps.map { "\(o.kind) (about \($0) steps)" } ?? o.kind }.joined(separator: ", ")) }
@@ -148,7 +201,15 @@ extension JobScan {
     }
     out.append("")
     out.append("Total: \(rooms.count) rooms · floor \(Fmt.sf(floorSF)) · walls \(Fmt.sf(wallsNetSF)) net · ceiling \(Fmt.sf(ceilingSF)) · baseboard \(Fmt.lf(baseboardLF))")
+    if let names = roomsToCheck { out.append("Check before using the totals: \(names)") }
     return out.joined(separator: "\n")
+  }
+}
+
+extension RoomScan {
+  func partsLine(_ n: Int) -> String {
+    let twice = overlapSF ?? 0
+    return "Scanned in \(n) parts" + (twice >= 1 ? "; the \(Fmt.sf(twice)) seen twice is counted once" : "")
   }
 }
 
@@ -167,7 +228,12 @@ extension RoomScan.Extra {
 
 /// How lengths and areas are shown: feet and inches (12' 6") or decimal feet (12.5 ft), Hunter's choice in the menu.
 enum Fmt {
-  static func len(_ ft: Double, _ units: String) -> String { units == "decimal" ? String(format: "%.1f ft", ft) : Measure.feetInches(ft) }
+  static func len(_ ft: Double, _ units: String) -> String { units == "decimal" ? decimal(ft) + " ft" : Measure.feetInches(ft) }
+  /// 12.5 -> "12.5", 8.25 -> "8.25", 8 -> "8.0": what an edit box is filled with, so saving it again changes nothing.
+  static func decimal(_ ft: Double) -> String {
+    let s = String(format: "%.2f", ft)
+    return s.hasSuffix("0") ? String(s.dropLast()) : s
+  }
   static func sf(_ v: Double) -> String { "\(Int(v.rounded()).formatted()) SF" }
   static func lf(_ v: Double) -> String { "\(Int(v.rounded()).formatted()) LF" }
 }
@@ -182,6 +248,20 @@ struct JobScan: Codable {
   var rooms: [RoomScan]
   /// The whole house stitched together (a whole-house scan), on the phone in Documents/scans/<job>/.
   var houseModel: String? = nil
+  /// Each separate whole-house visit (see HouseSet). `houseModel` is the newest one's 3D model.
+  var houses: [HouseSet]? = nil
+}
+
+/// One whole-house scan and whatever was added to it later in the same positions: its captured rooms and the phone's
+/// map are in Documents/scans/<job>/houses/<id>/, its 3D model beside the rooms' models.
+struct HouseSet: Codable {
+  var id: String
+  var startedAt: Date
+  var model: String? = nil
+  /// The model is from before the newest rooms were added (putting the house together again didn't work yet).
+  var stale: Bool? = nil
+  /// The ids of the captured parts in it (RoomScan.pieces).
+  var pieces: [String] = []
 }
 
 enum Measure {
@@ -273,8 +353,10 @@ enum Measure {
     }
     let holes = (room.doors + room.windows + room.openings).reduce(0.0) { $0 + Double($1.dimensions.x * $1.dimensions.y) }
     let floorM2 = shoelace(outlineM)
+    let bottoms = room.walls.map { Double($0.transform.columns.3.y) - Double($0.dimensions.y) / 2 }
+    let level: Double? = room.floors.first.map { Double($0.transform.columns.3.y) } ?? bottoms.min()
     let perimM = room.walls.isEmpty ? perimeter(outlineM) : room.walls.reduce(0.0) { $0 + length($1) }
-    return RoomScan(
+    var out = RoomScan(
       name: roomName,
       scannedAt: Date(),
       ceilingHeightFt: r1(ceiling * ft),
@@ -302,6 +384,9 @@ enum Measure {
       },
       outline: outlineM.map { [r2($0.x * ft), r2($0.y * ft)] }
     )
+    out.floorFt = level.map { r2($0 * ft) }
+    if out.walls.contains(where: { $0.areaSF != nil }) { out.slopedCeiling = true }
+    return out
   }
 
   /// The kind of room Apple thinks it is (iOS 17 room sections), as a name to start from.
@@ -323,5 +408,23 @@ enum Measure {
   static func feetInches(_ v: Double) -> String {
     let total = Int((v * 12).rounded())
     return "\(total / 12)' \(total % 12)\""
+  }
+
+  /// What he typed as feet: 8.25, 8,25, 8' 3", 8'3, 8 ft 3 in, 99" or 8' 3.5". nil when it isn't a length.
+  static func parseFeet(_ text: String) -> Double? {
+    var s = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+    for (a, b) in [("\u{2019}", "'"), ("\u{2032}", "'"), ("\u{201D}", "\""), ("\u{2033}", "\""), ("''", "\""), ("feet", "'"), ("foot", "'"), ("ft", "'"), ("inches", "\""), ("inch", "\""), ("in", "\""), (",", ".")] {
+      s = s.replacingOccurrences(of: a, with: b)
+    }
+    func num(_ v: String) -> Double? { Double(v.trimmingCharacters(in: .whitespaces)).flatMap { $0 >= 0 ? $0 : nil } }
+    if let mark = s.firstIndex(of: "'") {
+      guard let feet = num(String(s[..<mark])) else { return nil }
+      let rest = s[s.index(after: mark)...].replacingOccurrences(of: "\"", with: "").trimmingCharacters(in: .whitespaces)
+      if rest.isEmpty { return feet > 0 ? feet : nil }
+      guard let inches = num(rest), inches < 12, feet + inches > 0 else { return nil }
+      return feet + inches / 12
+    }
+    if s.hasSuffix("\"") { return num(String(s.dropLast())).flatMap { $0 > 0 ? $0 / 12 : nil } }
+    return num(s).flatMap { $0 > 0 ? $0 : nil }
   }
 }

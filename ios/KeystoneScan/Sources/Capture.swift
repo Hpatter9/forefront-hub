@@ -7,23 +7,34 @@ import UIKit
 /// What a scan brought back: each room (with the room type Apple guessed, and notes if any), and for a
 /// whole-house scan the house stitched together from the rooms.
 struct CapturedPiece {
+  var id = UUID()
   let room: CapturedRoom
   let notes: String
   let suggestedName: String?
-  /// Photos taken while this room was scanned; their files wait in CaptureController.photoFolder until kept.
+  /// Photos taken while this room was scanned; their files wait in the scan's own folder until kept.
   var photos: [RoomScan.Photo] = []
+  /// The scanner ended the part before itself and this one carried straight on: the same space, measured again in
+  /// places (Spaces.merge puts such parts back together).
+  var continues = false
+  /// Keystone was left (a call, another app) while this was being scanned.
+  var interrupted = false
 }
 struct CaptureResult {
   var pieces: [CapturedPiece]
   var house: CapturedStructure?
-  /// Whole house: every room of the house so far as Apple captured it (earlier visits included) and the phone's
-  /// map of the place, kept so the scan can be picked up again later in the same positions.
-  var houseRooms: [CapturedRoom] = []
+  /// Whole house: which visit the parts belong to (a new one, or the one carried on with), and the phone's map of the
+  /// place, kept so the scan can be picked up again later in the same positions.
+  var setId: String? = nil
   var worldMap: Data? = nil
+  /// The folder the parts were saved in as they finished, to clear once they're on the job, and its photos.
+  var keptIn: URL? = nil
+  var photoFolder: URL
+  var interrupted = false
 }
 
 /// A whole-house scan to carry on with: the rooms already captured and the map the phone made of the place.
 struct HouseResume {
+  let setId: String
   let rooms: [CapturedRoom]
   let worldMap: ARWorldMap
 }
@@ -43,6 +54,8 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   /// Carry on an earlier whole-house scan: the phone first finds its place in the saved map, so the new rooms land
   /// where they belong beside the old ones.
   var resume: HouseResume?
+  /// Where finished parts and photos are written as he goes (the job's "unfinished" folder).
+  var keepIn: URL?
 
   // Apple's scanner stops adding to a "room" once it is too big or has run too long (about 30 ft across, a few
   // minutes). In a whole-house scan Keystone ends the piece itself before that and carries straight on in the same
@@ -59,6 +72,13 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   private var phase = Phase.scanning
   private var pieces: [CapturedPiece] = []
   private var lastRoom: CapturedPiece?
+  private var keeper: ScanKeeper!
+  private var setId = UUID().uuidString
+  private var partNumber = 0
+  /// This part carries on from the last one in the same space; the app was left during it, or during the scan at all.
+  private var continuing = false, interrupted = false, everInterrupted = false
+  private var leftAt: Date?
+  private var endedAt = Date()
 
   // The live display.
   private let card = UIView()
@@ -76,7 +96,6 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   // Photos while scanning: only when he taps the shutter or taps to mark something important. (Automatic stills each
   // time the phone moved about 5 ft or turned about 40° are switched off by autoPhotos.) They're kept with the room.
   private static let autoPhotos = false
-  static var photoFolder: URL { FileManager.default.temporaryDirectory.appendingPathComponent("scan-photos", isDirectory: true) }
   private var photos: [RoomScan.Photo] = []
   private var lastShot: (pos: SIMD3<Float>, fwd: SIMD3<Float>, at: Date)?
   private var prevFwd: SIMD3<Float>?
@@ -115,9 +134,25 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     captureView.addGestureRecognizer(mark)
     buildDisplay()
     tap.prepare()
-    // Photos from an earlier scan that was thrown away.
-    try? FileManager.default.removeItem(at: Self.photoFolder)
-    try? FileManager.default.createDirectory(at: Self.photoFolder, withIntermediateDirectories: true)
+    keeper = ScanKeeper(in: keepIn)
+    if let resume { setId = resume.setId }
+    NotificationCenter.default.addObserver(self, selector: #selector(leftApp), name: UIApplication.didEnterBackgroundNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(cameBack), name: UIApplication.willEnterForegroundNotification, object: nil)
+  }
+
+  // A call or another app: the camera is off meanwhile. The part's clock stops, and he's told where to point; the
+  // rooms touched by it say so afterwards, because the phone may have moved while it couldn't see.
+  @objc private func leftApp() { leftAt = Date() }
+  @objc private func cameBack() {
+    guard let left = leftAt else { return }
+    leftAt = nil
+    let away = Date().timeIntervalSince(left)
+    started = started.addingTimeInterval(away)
+    findingSince = findingSince.addingTimeInterval(away)
+    if phase == .scanning || phase == .endingRoom { everInterrupted = true }
+    guard phase == .scanning else { return }
+    interrupted = true
+    showCoach("You left Keystone. Point at where you just were")
   }
 
   private func buildDisplay() {
@@ -144,7 +179,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     view.addSubview(coach)
 
     toast.font = .systemFont(ofSize: 17, weight: .semibold); toast.textColor = K.ui(0x06203c); toast.backgroundColor = K.ui(0x9be0b4, 0.95)
-    toast.layer.cornerRadius = 16; toast.clipsToBounds = true; toast.textAlignment = .center; toast.numberOfLines = 2; toast.alpha = 0
+    toast.layer.cornerRadius = 16; toast.clipsToBounds = true; toast.textAlignment = .center; toast.numberOfLines = 4; toast.alpha = 0
     toast.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(toast)
 
@@ -189,6 +224,17 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     UIApplication.shared.isIdleTimerDisabled = true // the phone doesn't dim or lock while he's scanning
+    if let mb = ScanKeeper.freeMB(), mb < 500 {
+      let a = UIAlertController(title: "Your phone is almost full", message: "Only \(mb) MB is left. A scan may not save. Free up some space first (old videos are the quickest).", preferredStyle: .alert)
+      a.addAction(UIAlertAction(title: "Stop", style: .cancel) { _ in self.throwAway() })
+      a.addAction(UIAlertAction(title: "Scan anyway", style: .default) { _ in self.begin() })
+      present(a, animated: true)
+    } else {
+      begin()
+    }
+  }
+
+  private func begin() {
     if mode == .house, resume != nil { findPlace() } else { startRoom() }
     clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
     // Automatic photos are off (Hunter: they didn't work well; he takes photos in CompanyCam after the scan).
@@ -203,7 +249,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     UIApplication.shared.isIdleTimerDisabled = false
     clock?.invalidate()
     photoTimer?.invalidate()
-    if phase == .scanning { captureView.captureSession.stop() }
+    if phase == .scanning && clock != nil { captureView.captureSession.stop() }
   }
 
   /// Carrying on a house: run the camera against the saved map and wait until the phone knows where it is.
@@ -228,10 +274,11 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
       return startRoom()
     }
     guard Date().timeIntervalSince(findingSince) > 45, presentedViewController == nil else { return }
-    let a = UIAlertController(title: "Can't find where the last scan stopped", message: "Stand in a room you scanned before, with the lights as they were, and look around slowly. Or start this part fresh: its rooms are still measured, but they won't line up with the earlier ones in the whole-house 3D model.", preferredStyle: .alert)
+    let a = UIAlertController(title: "Can't find where the last scan stopped", message: "Stand in a room you scanned before, with the lights as they were, and look around slowly. Or start this part fresh: its rooms are still measured, but they won't line up with the earlier ones, so they get a 3D model of their own. The earlier rooms and their model are kept.", preferredStyle: .alert)
     a.addAction(UIAlertAction(title: "Keep looking", style: .cancel) { _ in self.findingSince = Date() })
     a.addAction(UIAlertAction(title: "Start fresh", style: .destructive) { _ in
       self.resume = nil
+      self.setId = UUID().uuidString
       self.arSession.run(ARWorldTrackingConfiguration(), options: [.resetTracking, .removeExistingAnchors])
       self.hideCoach()
       self.startRoom()
@@ -239,11 +286,15 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     present(a, animated: true)
   }
 
-  private func startRoom() {
+  /// `sameSpace`: carrying straight on in the space of the last part. Photos of a part that came back empty stay, and
+  /// go with this one.
+  private func startRoom(sameSpace: Bool = false, keepPhotos: Bool = false) {
     liveFloorSF = 0; liveSpanFt = 0; autoSplit = false; lostTicks = 0
+    continuing = sameSpace; interrupted = false
     started = Date()
     counts = (0, 0, 0, 0)
-    photos = []
+    if !keepPhotos { photos = [] }
+    keepOpenPhotos()
     lastShot = nil
     countsLabel.attributedText = countsText()
     phase = .scanning
@@ -390,9 +441,13 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     default: orientation = .right
     }
     let image = CIImage(cvPixelBuffer: frame.capturedImage).oriented(orientation)
-    let url = Self.photoFolder.appendingPathComponent(name)
+    let url = keeper.photoFolder.appendingPathComponent(name)
     let ctx = imaging
-    photoQueue.async {
+    keepOpenPhotos()
+    photoQueue.async { [weak self] in
+      func write(_ d: Data) {
+        do { try d.write(to: url, options: .atomic) } catch { DispatchQueue.main.async { [weak self] in self?.flash("That photo didn't save. Your phone may be full") } }
+      }
       guard let space = CGColorSpace(name: CGColorSpace.sRGB),
             let data = ctx.jpegRepresentation(of: image, colorSpace: space, options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.85])
       else { return }
@@ -406,10 +461,17 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
           c.cgContext.setStrokeColor(UIColor.white.cgColor); c.cgContext.setLineWidth(r * 0.22); c.cgContext.strokeEllipse(in: box)
           c.cgContext.setStrokeColor(UIColor.systemRed.cgColor); c.cgContext.setLineWidth(r * 0.14); c.cgContext.strokeEllipse(in: box)
         }
-        if let d = ringed.jpegData(compressionQuality: 0.85) { try? d.write(to: url, options: .atomic); return }
+        if let d = ringed.jpegData(compressionQuality: 0.85) { return write(d) }
       }
-      try? data.write(to: url, options: .atomic)
+      write(data)
     }
+  }
+
+  /// The list of this part's photos, on the phone too, so they aren't loose files if the app closes now.
+  private func keepOpenPhotos() {
+    guard let k = keeper else { return }
+    let list = photos
+    photoQueue.async { k.saveOpenPhotos(list) }
   }
 
   /// Once a second while scanning: say so when the phone has lost its place (nothing is added until it finds it
@@ -433,6 +495,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   private func nextRoom() {
     guard phase == .scanning else { return }
     phase = .endingRoom
+    endedAt = Date()
     setButtons(enabled: false)
     hideCoach()
     tick()
@@ -443,14 +506,16 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     switch phase {
     case .done:
       // Single room: its summary was showing; take it back to the app.
-      if let p = lastRoom { onFinish?(CaptureResult(pieces: [p], house: nil)) }
+      if let p = lastRoom { onFinish?(CaptureResult(pieces: [p], house: nil, keptIn: keeper.folder, photoFolder: keeper.photoFolder, interrupted: everInterrupted)) }
     case .scanning:
       phase = .finishing
+      endedAt = Date()
       setButtons(enabled: false)
       doneButton.configuration?.title = "Working out the room…"
       hideCoach()
       tick()
-      captureView.captureSession.stop()
+      // A house keeps the camera session until its map of the place has been saved (finishHouse pauses it).
+      if mode == .house { captureView.captureSession.stop(pauseARSession: false) } else { captureView.captureSession.stop() }
     case .endingRoom:
       phase = .finishing // the room being worked out is the last one
       setButtons(enabled: false)
@@ -460,19 +525,42 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
 
   private func cancel() {
     if mode == .house && !pieces.isEmpty {
-      let a = UIAlertController(title: "Stop the whole-house scan?", message: "\(pieces.count) room\(pieces.count == 1 ? "" : "s") already scanned.", preferredStyle: .alert)
-      a.addAction(UIAlertAction(title: "Keep the \(pieces.count) room\(pieces.count == 1 ? "" : "s")", style: .default) { _ in self.finishHouse() })
-      a.addAction(UIAlertAction(title: "Throw it all away", style: .destructive) { _ in self.quit() })
-      a.addAction(UIAlertAction(title: "Keep scanning", style: .cancel))
+      let n = pieces.count
+      let a = UIAlertController(title: "Stop the whole-house scan?", message: "\(n) room\(n == 1 ? "" : "s") or part\(n == 1 ? "" : "s") already scanned\(phase == .scanning ? ", plus the one you're in now" : "").", preferredStyle: .alert)
+      a.addAction(UIAlertAction(title: "Keep everything and finish", style: .default) { _ in self.keepRooms() })
+      a.addAction(UIAlertAction(title: "Throw it all away", style: .destructive) { _ in self.throwAway() })
+      a.addAction(UIAlertAction(title: phase == .scanning ? "Keep scanning" : "Go back", style: .cancel))
       present(a, animated: true)
       return
     }
+    // Barely started: nothing to lose. Otherwise a slip of the thumb next to Done shouldn't cost him the room.
+    if phase == .finding || (phase == .scanning && photos.isEmpty && Date().timeIntervalSince(started) < 10) { return throwAway() }
+    let a = UIAlertController(title: "Throw this scan away?", message: "This room\(photos.isEmpty ? "" : " and its \(photos.count) photo\(photos.count == 1 ? "" : "s")") won't be kept.", preferredStyle: .alert)
+    a.addAction(UIAlertAction(title: "Throw it away", style: .destructive) { _ in self.throwAway() })
+    a.addAction(UIAlertAction(title: phase == .scanning ? "Keep scanning" : "Go back", style: .cancel))
+    present(a, animated: true)
+  }
+
+  /// "Keep everything": the room he's in is finished too, then the house. If that room has been working itself out
+  /// for a while and isn't coming, finish with the rest.
+  private func keepRooms() {
+    switch phase {
+    case .scanning, .endingRoom, .finishing:
+      if phase != .scanning && Date().timeIntervalSince(endedAt) > 20 { finishHouse() } else { done() }
+    default: break
+    }
+  }
+
+  private func throwAway() {
+    let k: ScanKeeper? = keeper
     quit()
+    photoQueue.async { k?.clear() } // after any photo still being written
   }
 
   private func quit() {
-    if phase == .scanning { captureView.captureSession.stop() }
+    if phase == .scanning && clock != nil { captureView.captureSession.stop() }
     phase = .done
+    arSession.pause()
     clock?.invalidate()
     photoTimer?.invalidate()
     onFinish?(nil)
@@ -537,10 +625,19 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   func captureView(shouldPresent roomDataForProcessing: CapturedRoomData, error: Error?) -> Bool { true }
 
   func captureView(didPresent processedResult: CapturedRoom, error: Error?) {
+    // A result that arrives after he finished or threw the scan away changes nothing.
+    guard phase == .scanning || phase == .endingRoom || phase == .finishing else { return }
+    let stoppedItself = phase == .scanning // Apple's scanner gave up; he hadn't tapped anything
     photoQueue.sync {} // the room's last photos are written before the room is handed over
-    let piece = CapturedPiece(room: processedResult, notes: "", suggestedName: Measure.roomType(processedResult), photos: photos)
+    let piece = CapturedPiece(room: processedResult, notes: "", suggestedName: Measure.roomType(processedResult), photos: photos, continues: continuing, interrupted: interrupted)
     let measured = Measure.room(processedResult, name: "")
-    success.notificationOccurred(.success)
+    let empty = processedResult.walls.isEmpty && processedResult.floors.isEmpty
+    let reason = error.map { "\(String(describing: $0)) \($0.localizedDescription)".lowercased() } ?? ""
+    let tooHot = error != nil && (reason.contains("toohot") || reason.contains("too hot") || ProcessInfo.processInfo.thermalState == .critical)
+    // On the phone at once, before anything else can go wrong.
+    var kept = true
+    if !empty { partNumber += 1; kept = keep(piece, partNumber) }
+    success.notificationOccurred(empty || error != nil || !kept ? .warning : .success)
     switch mode {
     case .room:
       lastRoom = piece
@@ -552,27 +649,74 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
       doneButton.configuration?.title = error == nil ? "Use this room" : "Use it anyway"
       doneButton.configuration?.baseBackgroundColor = K.ui(0x9be0b4)
       cancelButton.configuration?.title = "Throw away"
+      if !kept { flash("Your phone is full, so this room may not save. Free up some space before you go on") }
+      if let error, stoppedItself { showCoach(tooHot ? "The phone got too hot and stopped" : "The scanner stopped: \(error.localizedDescription)") }
     case .house:
-      // A piece that came back empty (the scanner lost its place, or stopped itself) isn't kept; the scan goes on.
-      if processedResult.walls.isEmpty && processedResult.floors.isEmpty {
-        if phase == .finishing { return finishHouse() }
-        flash("That last part didn't come out\(error.map { " (\($0.localizedDescription))" } ?? ""). Scan it again; everything before it is kept")
-        return startRoom()
-      }
-      pieces.append(piece)
+      if !empty { pieces.append(piece) }
       if phase == .finishing { return finishHouse() }
-      if autoSplit {
+      let why = error.map { " (\($0.localizedDescription))" } ?? ""
+      if tooHot {
+        phase = .endingRoom
+        setButtons(enabled: false)
+        return askTooHot(sameSpace: empty ? continuing : true, keepPhotos: empty)
+      }
+      // A part that came back empty (the scanner lost its place, or stopped itself) isn't kept; the scan goes on, and
+      // the photos taken in it go with the next part.
+      if empty {
+        flash("That last part didn't come out\(why). Scan it again; everything before it is kept\(photos.isEmpty ? "" : ", and so are its photos")")
+        return startRoom(sameSpace: continuing, keepPhotos: true)
+      }
+      if !kept {
+        flash("Your phone is full: that part isn't saved yet. Tap Finish now, then free up some space")
+      } else if stoppedItself {
+        flash("The scanner stopped itself\(why). That part is saved. Keep scanning where you are")
+      } else if autoSplit {
         flash("✓ Saved that part (\(Int(measured.floorAreaSF.rounded())) SF). Keep walking, still scanning")
       } else {
         flash("✓ Room \(pieces.count)\(piece.suggestedName.map { ": \($0)" } ?? "") · \(Int(measured.floorAreaSF.rounded())) SF\nWalk into the next room")
       }
-      startRoom()
+      startRoom(sameSpace: autoSplit || stoppedItself)
     }
+  }
+
+  /// Writes a finished part to the phone. False when it couldn't (a full phone).
+  private func keep(_ p: CapturedPiece, _ number: Int) -> Bool {
+    let part = SavedPart(id: p.id, room: p.room, suggestedName: p.suggestedName, photos: p.photos, continues: p.continues, interrupted: p.interrupted, setId: mode == .house ? setId : nil, startedAt: started)
+    do { try keeper.save(part, number: number); return true } catch { return false }
+  }
+
+  private func askTooHot(sameSpace: Bool, keepPhotos: Bool) {
+    let a = UIAlertController(title: "The phone is too hot to scan", message: "Everything scanned so far is saved. Let it cool for a few minutes, or finish with what you have.", preferredStyle: .alert)
+    a.addAction(UIAlertAction(title: "It has cooled, keep scanning", style: .default) { _ in self.startRoom(sameSpace: sameSpace, keepPhotos: keepPhotos) })
+    a.addAction(UIAlertAction(title: "Finish", style: .default) { _ in self.finishHouse() })
+    ask(a)
+  }
+
+  /// Shows a question even when another one is already up.
+  private func ask(_ a: UIAlertController) {
+    if let up = presentedViewController { up.dismiss(animated: false) { self.present(a, animated: true) } } else { present(a, animated: true) }
   }
 
   /// Whole house: stitch the rooms into one model, then hand everything back.
   private func finishHouse() {
-    guard !pieces.isEmpty else { return quit() }
+    guard phase != .building && phase != .done else { return }
+    guard !pieces.isEmpty else {
+      if photos.isEmpty { return throwAway() }
+      // Nothing was measured, but there are photos he took: his choice.
+      phase = .endingRoom
+      let a = UIAlertController(title: "Nothing was measured", message: "You took \(photos.count) photo\(photos.count == 1 ? "" : "s"). Scan the room again to keep \(photos.count == 1 ? "it" : "them").", preferredStyle: .alert)
+      a.addAction(UIAlertAction(title: "Scan it again", style: .default) { _ in
+        self.doneButton.configuration?.title = "Finish"
+        self.startRoom(keepPhotos: true)
+      })
+      a.addAction(UIAlertAction(title: "Throw away the photos", style: .destructive) { _ in self.throwAway() })
+      return ask(a)
+    }
+    // The last part came back empty: its photos go with the part before it.
+    if let last = pieces.last, !photos.isEmpty, !last.photos.contains(where: { $0.file == photos[0].file }) {
+      pieces[pieces.count - 1].photos += photos
+      _ = keep(pieces[pieces.count - 1], partNumber)
+    }
     phase = .building
     hideCoach()
     clock?.invalidate()
@@ -582,7 +726,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     tick()
     // Every room of the house, earlier visits first, so the model is the whole house and not just today's part.
     let rooms = (resume?.rooms ?? []) + pieces.map(\.room)
-    let done = pieces
+    let base = CaptureResult(pieces: pieces, house: nil, setId: setId, keptIn: keeper.folder, photoFolder: keeper.photoFolder, interrupted: everInterrupted)
     // The phone's map of the place is kept, so the scan can be carried on later in the same positions.
     arSession.getCurrentWorldMap { map, _ in
       let saved = map.flatMap { try? NSKeyedArchiver.archivedData(withRootObject: $0, requiringSecureCoding: true) }
@@ -592,8 +736,12 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
           // If the stitching fails, the rooms are still kept, just without the whole-house model.
           let house = try? await StructureBuilder(options: [.beautifyObjects]).capturedStructure(from: rooms)
           await MainActor.run {
+            guard self.phase == .building else { return }
             self.phase = .done
-            self.onFinish?(CaptureResult(pieces: done, house: house, houseRooms: rooms, worldMap: saved))
+            var all = base
+            all.worldMap = saved
+            all.house = house
+            self.onFinish?(all)
           }
         }
       }
@@ -610,11 +758,13 @@ final class PaddedLabel: UILabel {
 struct CaptureScreen: UIViewControllerRepresentable {
   var mode: CaptureMode = .room
   var resume: HouseResume? = nil
+  var keepIn: URL? = nil
   var onFinish: (CaptureResult?) -> Void
   func makeUIViewController(context: Context) -> CaptureController {
     let c = CaptureController(nibName: nil, bundle: nil)
     c.mode = mode
     c.resume = resume
+    c.keepIn = keepIn
     c.onFinish = onFinish
     return c
   }
