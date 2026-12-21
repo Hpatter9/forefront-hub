@@ -10,6 +10,9 @@ describe("phone photos go on to CompanyCam", () => {
     expect(scanPhotoInfo("field-photo-scan-3249-1765862400-Main-Bedroom-3.jpg")).toEqual({ scan: true, capturedAt: 1765862400, room: "Main Bedroom" });
     expect(scanPhotoInfo("field-photo-20261215-1.jpg")).toEqual({ scan: false });
     expect(scanPhotoInfo("field-photo-scan-3249-1765862400-Kitchen-IMPORTANT-4.jpg")).toEqual({ scan: true, capturedAt: 1765862400, room: "Kitchen", important: true });
+    // The iPhone app now ends the name with the photo's own id.
+    expect(scanPhotoInfo("field-photo-scan-3249-1765862400-Main-Bedroom-3-id1a2b3c4d.jpg")).toEqual({ scan: true, capturedAt: 1765862400, room: "Main Bedroom" });
+    expect(scanPhotoInfo("field-photo-scan-3249-1765862400-Kitchen-IMPORTANT-4-id1a2b3c4d.jpg")).toEqual({ scan: true, capturedAt: 1765862400, room: "Kitchen", important: true });
   });
 
   it("starts with what arrives after its first run, sends each once, and cleans up the relay copies", async () => {

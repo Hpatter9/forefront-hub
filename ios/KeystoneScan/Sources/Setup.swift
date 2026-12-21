@@ -14,13 +14,14 @@ struct Setup: Codable {
 }
 
 enum SetupError: LocalizedError {
-  case address, unreachable, notOffering, wrongCode, bad
+  case address, unreachable, notOffering, wrongCode, bad, notKept
   var errorDescription: String? {
     switch self {
     case .address: return "That doesn't look like the address the laptop shows (like 192.168.1.20:4320)."
     case .unreachable: return "Couldn't reach the laptop. Make sure the iPhone is on the same Wi-Fi and the Connect phone window is still open."
     case .notOffering: return "Keystone on the laptop isn't offering a connection right now. Double-click Connect phone again."
     case .wrongCode: return "That code didn't match. Check the 6 digits on the laptop."
+    case .notKept: return "The iPhone couldn't save the sign-in. Unlock the phone and try again."
     case .bad: return "What the laptop sent couldn't be read. Double-click Connect phone again."
     }
   }
@@ -43,10 +44,14 @@ enum SetupStore {
     return try? JSONDecoder().decode(Setup.self, from: Data(s.utf8))
   }
 
-  static func save(_ data: Data) {
-    forget()
-    let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: account, kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-    SecItemAdd(q as CFDictionary, nil)
+  /// Replaces the setup in the Keychain, and checks it's there. When it can't be saved, the old one stays.
+  @discardableResult
+  static func save(_ data: Data) -> Bool {
+    let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: account]
+    let new: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+    var status = SecItemUpdate(q as CFDictionary, new as CFDictionary)
+    if status == errSecItemNotFound { status = SecItemAdd(q.merging(new) { _, n in n } as CFDictionary, nil) }
+    return status == errSecSuccess && raw() == String(data: data, encoding: .utf8)
   }
 
   static func forget() {
@@ -71,7 +76,7 @@ enum SetupStore {
       plain = try AES.GCM.open(box, using: SymmetricKey(data: key))
     } catch { throw SetupError.wrongCode }
     guard let setup = try? JSONDecoder().decode(Setup.self, from: plain), !setup.homebase.token.isEmpty, let text = String(data: plain, encoding: .utf8) else { throw SetupError.bad }
-    save(plain)
+    guard save(plain) else { throw SetupError.notKept }
     return text
   }
 

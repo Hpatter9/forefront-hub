@@ -55,6 +55,27 @@ final class ScanStore: ObservableObject {
     return ok
   }
 
+  /// One photo reached Homebase. Only its own mark is changed, on the scan as it is now.
+  func markSent(_ n: Int, photo id: String) {
+    guard var s = scans[n] ?? load(n) else { return }
+    for i in s.rooms.indices {
+      guard let k = s.rooms[i].photos?.firstIndex(where: { $0.id.uuidString == id }) else { continue }
+      s.rooms[i].photos?[k].sent = true
+      save(s)
+      return
+    }
+  }
+
+  /// Every scan on the phone, on a job or not.
+  func everything() -> [JobScan] {
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+    return names.compactMap { n -> JobScan? in
+      guard n.hasSuffix(".json"), let num = Int(n.dropLast(5)) else { return nil }
+      return scans[num] ?? load(num)
+    }
+    .sorted { $0.jobNumber < $1.jobNumber }
+  }
+
   /// Scans not on a job yet, newest first.
   func drafts() -> [JobScan] {
     let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
@@ -156,6 +177,7 @@ private let roomNames = ["Kitchen", "Living Room", "Dining Room", "Family Room",
 
 struct JobScanView: View {
   @EnvironmentObject var store: ScanStore
+  @EnvironmentObject var outbox: Outbox
   @Environment(\.dismiss) private var dismiss
   @AppStorage("units") private var units = "ftin"
   @State private var job: Job
@@ -178,8 +200,8 @@ struct JobScanView: View {
   @State private var pickModel = false
   @State private var naming = false
   @State private var roomName = ""
-  @State private var sending = false
-  @State private var sent = false
+  @State private var preparing = false
+  @State private var confirmStop = false
   @State private var status: String?
   @State private var confirmClear = false
   @State private var picking = false
@@ -265,10 +287,7 @@ struct JobScanView: View {
           Text("Pick the job once it's in Homebase. Then you can send the measurements and the 3D model to it.")
             .font(.system(size: 15)).foregroundStyle(K.muted)
         } else {
-          KButton(title: sending ? "Sending…" : "Send to Homebase", icon: "paperplane.fill", kind: .primary, busy: sending) { Task { await send() } }
-            .disabled(sending)
-          Text("Sends the measurements, the floor plan, the 3D models, the photos and the photo walkthrough to this job's Documents in Homebase. Keystone on the laptop puts them in the job and the photos in CompanyCam.")
-            .font(.system(size: 15)).foregroundStyle(K.muted)
+          sendPart(scan)
         }
       }
 
@@ -304,6 +323,7 @@ struct JobScanView: View {
       if scan == nil { scan = store.scan(for: job); rebuildHouse() }
       if pending == nil && !capturing { leftovers = store.leftovers(job.jobNumber) }
     }
+    .onChange(of: capturing) { outbox.scanning = capturing }
     .fullScreenCover(item: $model) { m in ModelViewer(url: m.url, title: m.title) }
     .fullScreenCover(item: $plan) { p in FloorPlanViewer(image: p.image, title: p.title) }
     .fullScreenCover(item: $walk) { w in WalkthroughViewer(data: w.data, title: w.title) }
@@ -334,8 +354,38 @@ struct JobScanView: View {
     return [job.address, job.stage].filter { !$0.isEmpty }.joined(separator: " · ")
   }
 
+  /// The Send button and how the last send stands.
+  @ViewBuilder private func sendPart(_ scan: JobScan) -> some View {
+    let sending = outbox.sending(job.jobNumber)
+    KButton(title: sendTitle(sending), icon: "paperplane.fill", kind: .primary, busy: preparing || sending) { Task { await send() } }
+      .disabled(preparing || (sending && outbox.isCurrent(scan)))
+      .confirmationDialog("Don't send the rest of this scan? It stays on the phone.", isPresented: $confirmStop, titleVisibility: .visible) {
+        Button("Don't send the rest", role: .destructive) { outbox.stop(job.jobNumber) }
+      }
+      // A photo got its check mark while this screen was open.
+      .onReceive(store.$scans) { all in
+        if let s = all[job.jobNumber] { self.scan = s }
+      }
+    if let report = outbox.report(scan) {
+      KCard {
+        Text(report).font(.system(size: 17)).foregroundStyle(report.hasPrefix("✓") ? K.ok : K.ink)
+        if !sending && !outbox.left(job.jobNumber).isEmpty {
+          KButton(title: "Try now", icon: "arrow.clockwise", kind: .line) { outbox.tryNow() }
+          KButton(title: "Don't send the rest", kind: .plain) { confirmStop = true }
+        }
+      }
+    }
+    Text("Sends the measurements, the floor plan, the 3D models, the photos and the photo walkthrough to this job's Documents in Homebase and its Google Drive folder. Keystone on the laptop puts them in the job and the photos in CompanyCam.")
+      .font(.system(size: 15)).foregroundStyle(K.muted)
+  }
+
+  private func sendTitle(_ sending: Bool) -> String {
+    if preparing { return "Getting it ready…" }
+    return sending ? "Sending, \(outbox.progress(job.jobNumber)) done" : "Send to Homebase"
+  }
+
   private func leave() {
-    if isDraft { dismiss() } else { close(scan?.rooms.count ?? 0, sent) }
+    if isDraft { dismiss() } else { close(scan?.rooms.count ?? 0, scan.map { outbox.isSent($0) } ?? false) }
   }
 
   private var menu: some View {
@@ -448,89 +498,15 @@ struct JobScanView: View {
     if andSend { Task { await send() } }
   }
 
+  /// Hands the scan to the outbox, which keeps the files on the phone until they have all gone (Outbox.swift).
   private func send() async {
-    guard let scan, let setup = SetupStore.load() else { status = "This iPhone isn't connected to Keystone. Connect it from Settings in Keystone."; return }
-    let hb = HomebaseClient(setup: setup)
-    sending = true; status = nil
-    defer { sending = false }
-    let stamp = { let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmm"; return f.string(from: Date()) }()
-    let base = "room-scan-\(job.jobNumber)-\(stamp)"
-    // The same files also go straight into the job's Google Drive folder (sketch, photos/field), so they're there
-    // for an estimate at once, without Keystone on the PC.
-    var forDrive: [(folder: String, name: String, mime: String, data: Data)] = []
-    do {
-      let target = try await hb.resolve(job)
-      let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]; e.dateEncodingStrategy = .iso8601
-      let json = try e.encode(scan)
-      try await hb.upload(job: target, fileName: "\(base).json", mime: "application/json", data: json, title: "Room measurements (Keystone)")
-      forDrive.append(("sketch", "\(base).json", "application/json", json))
-      guard let png = FloorPlan.image(scan).pngData() else { throw NSError(domain: "Scan", code: 1, userInfo: [NSLocalizedDescriptionKey: "Couldn't draw the floor plan."]) }
-      try await hb.upload(job: target, fileName: "\(base).png", mime: "image/png", data: png, title: "Floor plan (Keystone)")
-      forDrive.append(("sketch", "\(base).png", "image/png", png))
-      // The 3D models are extra: one that Homebase won't take doesn't stop the rest.
-      var models = 0
-      for r in scan.rooms {
-        guard let u = store.modelURL(job.jobNumber, r), let d = try? Data(contentsOf: u) else { continue }
-        let safe = r.name.replacingOccurrences(of: "[^A-Za-z0-9]+", with: "-", options: .regularExpression)
-        forDrive.append(("sketch", "\(base)-\(safe).usdz", "model/vnd.usdz+zip", d))
-        if (try? await hb.upload(job: target, fileName: "\(base)-\(safe).usdz", mime: "model/vnd.usdz+zip", data: d, title: "\(r.name) in 3D (Keystone)")) != nil { models += 1 }
-      }
-      for house in store.houseModels(scan) {
-        guard let d = try? Data(contentsOf: house.url) else { continue }
-        forDrive.append(("sketch", "\(base)-\(house.file).usdz", "model/vnd.usdz+zip", d))
-        if (try? await hb.upload(job: target, fileName: "\(base)-\(house.file).usdz", mime: "model/vnd.usdz+zip", data: d, title: "\(house.title) in 3D (Keystone)")) != nil { models += 1 }
-      }
-      // Photos from the scan, each once: Homebase Documents as field photos, which Keystone on the PC files with the
-      // job's photos and sends on to CompanyCam. The name carries when it was taken and the room.
-      var photos = 0, photoFails = 0
-      var marked = scan
-      for (ri, r) in scan.rooms.enumerated() {
-        let safe = r.name.replacingOccurrences(of: "[^A-Za-z0-9]+", with: "-", options: .regularExpression)
-        for (pi, p) in (r.photos ?? []).enumerated() {
-          guard let u = store.photoURL(job.jobNumber, p), let d = try? Data(contentsOf: u) else { continue }
-          let name = "field-photo-scan-\(job.jobNumber)-\(Int(p.takenAt.timeIntervalSince1970))-\(safe)\(p.important == true ? "-IMPORTANT" : "")-\(pi + 1).jpg"
-          forDrive.append(("photos/field", name, "image/jpeg", d))
-          if p.sent == true { continue }
-          if (try? await hb.upload(job: target, fileName: name, mime: "image/jpeg", data: d, title: "\(r.name) photo (Keystone scan)", kind: "photo")) != nil {
-            photos += 1
-            marked.rooms[ri].photos?[pi].sent = true
-          } else { photoFails += 1 }
-        }
-      }
-      if photos > 0 { store.save(marked); self.scan = marked }
-      // The photo walkthrough (every room's sketch with its photos pinned where they were taken), for the office.
-      // The scope walk document: every room's sketch and measurements, with its photos pinned where they were
-      // taken. It sits in Homebase Documents for the office and mitigation.
-      let pdf = Walkthrough.pdf(scan) { store.photoURL(job.jobNumber, $0) }
-      let walkName = "scope-walk-\(job.jobNumber)-\(stamp).pdf"
-      let walked = (try? await hb.upload(job: target, fileName: walkName, mime: "application/pdf", data: pdf, title: "Scope walk: sketch, measurements and photos (Keystone)")) != nil
-      forDrive.append(("sketch", walkName, "application/pdf", pdf))
-      let drive = await toDrive(forDrive)
-      sent = true
-      status = "✓ Sent \(scan.rooms.count) room\(scan.rooms.count == 1 ? "" : "s")\(models > 0 ? ", \(models) 3D model\(models == 1 ? "" : "s")" : "")\(photos > 0 ? " and \(photos) photo\(photos == 1 ? "" : "s") (they go on to CompanyCam from Keystone)" : "")\(walked ? ", with the scope walk document," : "") to \(job.name) in Homebase. \(drive)\(photoFails > 0 ? " \(photoFails) photo\(photoFails == 1 ? "" : "s") didn't go; Send again to retry them." : "")"
-    } catch {
-      status = "Not sent: \(error.localizedDescription) The scans are kept on the phone; try again when you have signal."
-    }
-  }
-}
-
-extension JobScanView {
-  /// Adds the files to the job's Google Drive folder, skipping any already there. Says how it went in a few words.
-  func toDrive(_ files: [(folder: String, name: String, mime: String, data: Data)]) async -> String {
-    guard let drive = DriveClient() else { return "Not put in Google Drive: this phone has no Google sign-in (connect it again from the laptop)." }
-    do {
-      let jobFolder = try await drive.jobFolder(number: job.jobNumber, name: job.name)
-      var added = 0, failed = 0
-      for path in Set(files.map(\.folder)) {
-        let place = try await drive.place(path, in: jobFolder)
-        for f in files where f.folder == path && !place.names.contains(f.name) {
-          if (try? await drive.upload(name: f.name, mime: f.mime, data: f.data, to: place.id)) != nil { added += 1 } else { failed += 1 }
-        }
-      }
-      return failed > 0 ? "Google Drive took \(added) file\(added == 1 ? "" : "s"); \(failed) didn't go (Send again to retry)." : "Also in the job's Google Drive folder."
-    } catch {
-      return "Not put in Google Drive: \(error.localizedDescription)"
-    }
+    guard SetupStore.load() != nil else { status = "This iPhone isn't connected to Keystone. Connect it from Settings in Keystone."; return }
+    preparing = true; status = nil
+    defer { preparing = false }
+    try? await Task.sleep(nanoseconds: 50_000_000) // so the button says so while the documents are drawn
+    guard let scan else { return }
+    let problems = outbox.send(scan, job: job)
+    if !problems.isEmpty { status = "These couldn't be got ready to send: \(problems.joined(separator: "; ")). If the phone is full, free up some space, then Send again." }
   }
 }
 
