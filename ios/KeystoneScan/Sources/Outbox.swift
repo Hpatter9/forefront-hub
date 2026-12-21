@@ -150,17 +150,21 @@ struct OutRecord: Codable {
 
   // MARK: - A scan
 
-  /// The scan as it stands, whatever has been sent of it.
+  /// The scan as it stands, whatever has been sent of it. What the app works out or keeps for itself (the warnings, which
+  /// visit a room was scanned on) doesn't count: that can change when a scan is only opened.
   static func signature(_ scan: JobScan) -> String {
-    var s = scan
-    for i in s.rooms.indices {
-      guard var photos = s.rooms[i].photos else { continue }
-      for k in photos.indices { photos[k].sent = nil }
-      s.rooms[i].photos = photos
+    let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601
+    guard let d = try? e.encode(scan), var all = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return "" }
+    all.removeValue(forKey: "houses")
+    let rooms = all["rooms"] as? [[String: Any]] ?? []
+    all["rooms"] = rooms.map { room -> [String: Any] in
+      var kept = room
+      for k in ["check", "pieces", "frame", "floorFt"] { kept.removeValue(forKey: k) }
+      if let photos = room["photos"] as? [[String: Any]] { kept["photos"] = photos.map { p -> [String: Any] in p.filter { $0.key != "sent" } } }
+      return kept
     }
-    let e = JSONEncoder(); e.outputFormatting = [.sortedKeys]; e.dateEncodingStrategy = .iso8601
-    let d = (try? e.encode(s)) ?? Data()
-    return SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined()
+    let plain = (try? JSONSerialization.data(withJSONObject: all, options: [.sortedKeys])) ?? d
+    return SHA256.hash(data: plain).map { String(format: "%02x", $0) }.joined()
   }
 
   private static func safe(_ s: String) -> String {
@@ -221,22 +225,24 @@ struct OutRecord: Codable {
 
   /// Puts a scan's files with the ones to send (only what hasn't gone, when the scan hasn't changed) and starts
   /// sending. Hands back what couldn't be saved to send.
-  func send(_ scan: JobScan, job: Job) -> [String] {
+  func send(_ shown: JobScan, job: Job) -> [String] {
     guard let store else { return [] }
+    let scan = store.scans[job.jobNumber] ?? shown // as saved
     let n = job.jobNumber, sig = Self.signature(scan), hasDrive = DriveClient() != nil
     var rec: OutRecord
     if let r = records[n], r.signature == sig, !r.assumed {
       rec = r
     } else {
       rec = OutRecord(stamp: Self.newStamp(), signature: sig, wantsDrive: hasDrive, photos: records[n]?.photos ?? [:])
-      // An older set of measurements still waiting is replaced by this one. (Its photos still go.)
+      // An older set of measurements still waiting is replaced by this one. (Its photos still go, below.)
       drop(items.filter { $0.fromScan && $0.jobNumber == n && $0.photo == nil })
     }
     rec.wantsDrive = hasDrive
     rec.stopped = false
-    // A photo he removed that never went isn't waited for.
-    let have = Set(scan.rooms.flatMap { $0.photos ?? [] }.map { $0.id.uuidString }), waiting = Set(items.compactMap { $0.photo })
-    for id in Array(rec.photos.keys) where !have.contains(id) && !waiting.contains(id) { rec.photos[id] = nil }
+    // A photo he has removed since doesn't go, and isn't waited for.
+    let have = Set(scan.rooms.flatMap { $0.photos ?? [] }.map { $0.id.uuidString })
+    drop(items.filter { i in i.fromScan && i.jobNumber == n && i.photo.map { !have.contains($0) } ?? false })
+    for id in Array(rec.photos.keys) where !have.contains(id) { rec.photos[id] = nil }
     // Photos sent before the app kept this record have gone: under a new name they'd be added a second time.
     for p in scan.rooms.flatMap({ $0.photos ?? [] }) where p.sent == true && rec.photos[p.id.uuidString] == nil {
       rec.photos[p.id.uuidString] = OutRecord.Went(name: p.file, homebase: true, drive: true)
@@ -430,10 +436,12 @@ struct OutRecord: Codable {
       }
       if let r = records[n], gone(r) { records[n]?.sentAt = Date() }
     }
-    if item.homebase && item.drive { drop([item]) }
+    let done = item.homebase && item.drive
+    if done { drop([item]) }
     save()
     // Only the photo's own check mark is changed: the rooms may have been edited since Send was pressed.
-    if homebase, let p = item.photo { store?.markSent(n, photo: p) }
+    if homebase, item.fromScan, let p = item.photo { store?.markSent(n, photo: p) }
+    if done { changed() }
   }
 
   private func missed(_ id: String, homebase: Bool, _ error: Error) {

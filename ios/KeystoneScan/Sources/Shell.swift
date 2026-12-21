@@ -92,7 +92,7 @@ enum PhotoSource: Int, Identifiable { case camera, library; var id: Int { rawVal
   }
 
   /// Loaded: anything that went while it was loading.
-  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { put("unsent", unsent) }
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { tellUnsent() }
 
   @objc private func wentAway() { away = true }
 
@@ -109,7 +109,11 @@ enum PhotoSource: Int, Identifiable { case camera, library; var id: Int { rawVal
     let now = outbox.unsentText()
     if now == unsent { return }
     unsent = now
-    put("unsent", now)
+    tellUnsent()
+  }
+
+  private func tellUnsent() {
+    put("unsent", unsent)
     DispatchQueue.main.async { self.web.evaluateJavaScript("window.onUnsent && window.onUnsent()") }
   }
 

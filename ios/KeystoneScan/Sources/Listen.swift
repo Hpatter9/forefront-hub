@@ -67,6 +67,7 @@ final class Listener: ObservableObject {
                 self.release()
                 return self.begin()
               }
+              self.online = false // next time the phone's own gets another try
               self.problem = Self.heardNothing(error) ? "I didn't hear anything. Tap the microphone and try again." : "Couldn't turn speech into text here. Type it, or use the keyboard's microphone."
             }
             self.stop()

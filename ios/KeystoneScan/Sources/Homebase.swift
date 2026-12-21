@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// The little of Homebase this app uses: the open reconstruction jobs, and adding files to a job's Documents.
@@ -71,7 +72,8 @@ struct HomebaseClient {
   /// Puts one file in the job's Documents tab (kind "scope" for the job's measurements, "photo" for photos).
   func upload(job: Job, fileName: String, mime: String, data: Data, title: String, kind: String = "scope") async throws {
     var r = request("/projects/\(job.id)/documents", method: "POST")
-    let boundary = "keystone-\(UUID().uuidString)"
+    // The same for the same file, so a second try is the very same request under its one-time key.
+    let boundary = "keystone-" + SHA256.hash(data: Data(fileName.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     r.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
     r.setValue("scan:\(fileName)", forHTTPHeaderField: "Idempotency-Key")
     var body = Data()
