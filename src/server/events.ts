@@ -41,7 +41,7 @@ export class EventBus {
 }
 
 /** Told when an answer comes in for a card that's gone (HTTP 410). */
-export const CARD_GONE = "That question isn't open any more, so nothing was done. If it still matters, Keystone will ask again.";
+export const CARD_GONE = "That question isn't open any more, so your answer wasn't used and nothing was done. If it still needs doing, please start it again.";
 
 /** Asks in the browser: a confirm card appears in every open window; the first answer wins. */
 export class WebApprover implements Approver {

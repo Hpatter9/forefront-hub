@@ -1,5 +1,7 @@
 # Keystone: notes for Claude
 
+- **Before changing an area, read its section in `docs/how-it-works-2026-12.md`** (cards, email, state files, server
+  guard, hand-off, texts, updater, phone, scanner, iPhone sending). Where it differs from a line below, it is right.
 - TypeScript (ESM, Node 22), run with `tsx`; `npm test` (vitest) and `npm run typecheck` must pass before pushing.
 - Every outside system lives in `src/connectors/<name>` behind a small interface with a mock. Nothing outside a
   connector imports a live client directly; use `makeHub()` / the `Hub` object.
