@@ -55,7 +55,7 @@ function save(hub: Hub, list: GeneratedDraft[]) {
  * - a greeting to a company ("Hi State Farm,") becomes "Hello," (there was no person's name to use);
  * - a signature the AI typed is dropped, since Gmail adds Hunter's real one.
  */
-export function cleanDraftBody(body: string, opts: { companies?: string[] } = {}): string {
+export function cleanDraftBody(body: string, opts: { companies?: string[]; people?: string[] } = {}): string {
   let s = body.replace(/\r/g, "");
   if (/\\n/.test(s)) s = s.replace(/\\r?\\n|\\n/g, "\n").replace(/\\t/g, " ");
   s = s.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
@@ -63,7 +63,7 @@ export function cleanDraftBody(body: string, opts: { companies?: string[] } = {}
   const m = s.match(/^(hi|hello|hey|dear|good (?:morning|afternoon))[ ,]+([^\n,]{1,60}),/i);
   if (m) {
     const who = m[2].trim();
-    const company = /\b(insurance|claims?|mutual|farm|farmers|allstate|usaa|geico|travelers|nationwide|liberty|progressive|management|properties|property|group|team|department|dept|llc|inc|company|co\.|services|adjust(?:er|ing)s?|homeowner|customer|there)\b/i.test(who) || (opts.companies ?? []).some((c) => c && `${c.trim().toLowerCase()} `.startsWith(`${who.toLowerCase()} `));
+    const company = /\b(insurance|claims?|mutual|farm|farmers|allstate|usaa|geico|travelers|nationwide|liberty|progressive|management|properties|property|group|team|department|dept|llc|inc|company|co\.|services|adjust(?:er|ing)s?|homeowner|customer|there)\b/i.test(who) || !(opts.people ?? []).some((p) => `${p.trim().toLowerCase()} `.startsWith(`${who.toLowerCase()} `)) && (opts.companies ?? []).some((c) => c && `${c.trim().toLowerCase()} `.startsWith(`${who.toLowerCase()} `));
     if (company && !/^there$/i.test(who)) s = s.replace(m[0], "Hello,");
   }
   // A typed signature at the end: "-- " and what follows, or a closing followed by Hunter's name block.
@@ -105,7 +105,7 @@ export async function createGeneratedDraft(hub: Hub, d: DraftInput, meta: { jobN
   // Writing the brief is planning, not drafting: Hunter asked for far fewer AI drafts, so the brief makes none.
   if (BRIEF_SOURCES.includes(meta.source ?? where.getStore()?.source ?? "")) throw new Error("The brief doesn't draft emails. Put it on the list as something for Hunter to do instead.");
   const job = meta.jobNumber && hub.jobs.exists(meta.jobNumber) ? hub.jobs.get(meta.jobNumber) : null;
-  d = { ...d, body: cleanDraftBody(d.body, { companies: [job?.carrier ?? "", job?.customer.company ?? ""] }), subject: d.subject.replace(/\\n/g, " ").trim() };
+  d = { ...d, body: cleanDraftBody(d.body, { companies: [job?.carrier ?? "", job?.customer.company ?? ""], people: [job?.customer.attention ?? "", job?.adjuster.name ?? "", job?.occupant?.name ?? ""] }), subject: d.subject.replace(/\\n/g, " ").trim() };
   // A new email to the job's insurance follows the carrier's rule (its claims address; the subject it files by).
   const adjuster = job?.adjuster.email.trim().toLowerCase() ?? "";
   const anyRule = job ? ruleForJob(hub, job) : null;

@@ -5,6 +5,7 @@ import { emailOf, uniqueNames } from "../connectors/gmail/mime.js";
 import { intakeAddress } from "../connectors/homebase/types.js";
 import type { Message, ThreadSummary } from "../connectors/gmail/types.js";
 import type { Hub } from "../hub.js";
+import { stripQuoted } from "./conversation.js";
 import { isAutomated } from "./reminders.js";
 import { noteMessages } from "./contacts.js";
 
@@ -104,7 +105,10 @@ export async function matchJob(hub: Hub, m: Message): Promise<{ jobNumber?: numb
   // 1. A job number written in the email ("#3226", "job 3226", "3226 - Augustine").
   // (A bare number at the start of a line only counts as "3226 - Augustine": "6924 Sierra Meadows Dr" is an address.)
   // Several different ones ("estimates for #3226 and #3212"): Hunter picks.
-  const named = [...new Set([...text.matchAll(/(?:#|\bjob\s*#?\s*)(\d{4})\b|^(\d{4})\s*[-–—]\s*[A-Za-z]/gim)].map((x) => Number(x[1] ?? x[2])))].filter((n) => open.has(n));
+  // (What the sender wrote comes first: another job's number in the earlier emails quoted below it doesn't count.)
+  const numbers = (s: string) => [...new Set([...s.matchAll(/(?:#|\bjob\s*#?\s*)(\d{4})\b|^(\d{4})\s*[-–—]\s*[A-Za-z]/gim)].map((x) => Number(x[1] ?? x[2])))].filter((n) => open.has(n));
+  const fresh = numbers(`${m.subject}\n${stripQuoted(m.body)}`);
+  const named = fresh.length ? fresh : numbers(text);
   if (named.length === 1) return { jobNumber: named[0], candidates: [] };
   if (named.length > 1) return { candidates: named.map((n) => ({ jobNumber: n, name: open.get(n)!.name })) };
   // 2. A claim number on exactly one job.

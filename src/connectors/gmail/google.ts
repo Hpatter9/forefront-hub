@@ -221,12 +221,14 @@ export class GoogleGmail implements MailClient {
   }
 
   async search(q: string, max = 15): Promise<ThreadSummary[]> {
-    const { data } = await this.gmail().users.threads.list({ userId: "me", q, maxResults: max });
     // A thread is described by its newest real email: an unsent draft isn't an answer, and a copy for Homebase's log
     // isn't either. Threads with nothing but a draft are left out, unless drafts are what's being looked for.
-    const wantDrafts = /\b(in|is|label):"?drafts?\b/i.test(q);
+    const wantDrafts = /(?<![-\w])(in|is|label):"?drafts?\b/i.test(q);
+    // (A few extra are asked for, so a draft-only thread at the top doesn't crowd out the email that was wanted.)
+    const { data } = await this.gmail().users.threads.list({ userId: "me", q, maxResults: wantDrafts ? max : max + 5 });
     const out: ThreadSummary[] = [];
     for (const t of data.threads ?? []) {
+      if (out.length >= max) break;
       const th = await this.gmail().users.threads.get({ userId: "me", id: t.id!, format: "metadata", metadataHeaders: ["Subject", "From", "Date", "To", "Cc"] });
       const all = (th.data.messages ?? []).filter((m) => wantDrafts || !m.labelIds?.includes("DRAFT"));
       if (!all.length) continue;

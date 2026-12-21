@@ -65,21 +65,39 @@ async function fromMessage(hub: Hub, a: { msg: string; id: string; name: string 
   return file;
 }
 
-/** The pictures the email's HTML shows inside its text. One that can't be fetched is left out; the email still saves. */
+/** A picture already fetched for the compose box: a draft's own goes from Gmail with each save, but still has to show. */
+export function fetchedAttachment(hub: Hub, msg: string, id: string): Buffer | null {
+  const dir = path.join(uploadsDir(hub), `fw-${msg}`, createHash("sha1").update(id).digest("hex").slice(0, 10));
+  const name = existsSync(dir) ? readdirSync(dir)[0] : undefined;
+  return name ? readFileSync(path.join(dir, name)) : null;
+}
+
+/**
+ * The pictures the email's HTML shows inside its text. One from another email that can't be fetched is left out (the
+ * next save tries again). The draft's own pictures are different: saving replaces the only copy, so they're all
+ * fetched before the first save (one deleted and put back is still there), and a missing one stops the save.
+ */
 async function inlineFiles(hub: Hub, b: ComposeBody) {
   const used = cidsIn(`${b.html ?? ""} ${b.quoteHtml ?? ""}`);
   const out: { file: string; cid: string; mimeType: string }[] = [];
   for (const p of b.inline ?? []) {
-    if (!used.has(p.cid) || !INLINE_IMAGE.test(p.mimeType)) continue;
+    const own = !!p.msg && p.msg === b.draftMsgId;
+    if ((!used.has(p.cid) && !own) || !INLINE_IMAGE.test(p.mimeType)) continue;
     try {
       let file: string;
       if (p.data !== undefined) {
         file = path.join(uploadsDir(hub), "inline", createHash("sha1").update(p.data).digest("hex").slice(0, 16), safeName(p.name));
-        mkdirSync(path.dirname(file), { recursive: true });
-        writeFileSync(file, Buffer.from(p.data, "base64"));
+        if (!existsSync(file)) {
+          mkdirSync(path.dirname(file), { recursive: true });
+          writeFileSync(file, Buffer.from(p.data, "base64"));
+        }
       } else file = await fromMessage(hub, { msg: String(p.msg), id: String(p.id), name: p.name });
-      out.push({ file, cid: p.cid, mimeType: p.mimeType });
-    } catch { hub.say(`A picture inside the email (${p.name}) couldn't be fetched from Gmail, so it isn't in this draft.`); }
+      if (used.has(p.cid)) out.push({ file, cid: p.cid, mimeType: p.mimeType });
+    } catch {
+      if (!used.has(p.cid)) continue;
+      if (own) throw new Error(`Couldn't keep the picture ${p.name}. Nothing was changed.`);
+      hub.say(`A picture inside the email (${p.name}) couldn't be fetched from Gmail, so it isn't in this draft.`);
+    }
   }
   return out;
 }
@@ -102,7 +120,7 @@ async function keptFiles(hub: Hub, draftId: string, b: ComposeBody): Promise<str
   const keep = b.keep ?? [];
   if (existsSync(dir)) {
     const same = !!b.draftMsgId && existsSync(mark) && readFileSync(mark, "utf8") === b.draftMsgId;
-    if (!same) rmSync(dir, { recursive: true, force: true });
+    if (!same) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     else for (const f of readdirSync(dir)) if (f !== ".message" && !keep.some((n) => safeName(n) === f)) rmSync(path.join(dir, f), { force: true });
   }
   if (!keep.length) return [];
@@ -160,7 +178,8 @@ export async function saveCompose(hub: Hub, b: ComposeBody): Promise<ComposeSave
     if (!hub.gmail.updateDraft) throw new Error("This Gmail connection can't edit drafts.");
     const r = await hub.gmail.updateDraft(draftId, input, b.header);
     // The kept copies now belong to the version just saved.
-    if (existsSync(draftFilesDir(hub, draftId))) writeFileSync(path.join(draftFilesDir(hub, draftId), ".message"), r.messageId || b.draftMsgId || draftId);
+    // (A locked file is no reason to say the save failed: without the note they're just fetched again next time.)
+    try { if (existsSync(draftFilesDir(hub, draftId))) writeFileSync(path.join(draftFilesDir(hub, draftId), ".message"), r.messageId || b.draftMsgId || draftId); } catch { /* fetched again */ }
     return { draftId, messageId: r.messageId || b.draftMsgId || draftId, header: b.header ?? "", threadId: b.threadId };
   }
   const ref = await hub.gmail.createDraft(input);

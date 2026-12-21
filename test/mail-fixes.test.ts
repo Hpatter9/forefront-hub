@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { GoogleGmail } from "../src/connectors/gmail/google.js";
 import { addressList, buildMime, emailOf, htmlToText, splitAddresses, uniqueNames } from "../src/connectors/gmail/mime.js";
-import { composeFiles, discardCompose, draftFilesDir, saveCompose } from "../src/workflows/compose.js";
+import { composeFiles, discardCompose, draftFilesDir, fetchedAttachment, saveCompose } from "../src/workflows/compose.js";
 import { jobConversation, threadForAi } from "../src/workflows/conversation.js";
 import { templateDraft } from "../src/workflows/emailTemplates.js";
 import { createGeneratedDraft, generatedDrafts, openGeneratedDrafts } from "../src/workflows/generated.js";
@@ -78,6 +78,14 @@ describe("a search result", () => {
     expect(await g.search("photos")).toMatchObject([{ id: "a", from: "Pat <pat@example.com>", snippet: "Can you send the photos?", messageCount: 1 }]);
     // Looking for drafts still finds them (the hand-off check does).
     expect((await g.search('subject:"Photos" (in:sent OR in:draft)')).map((t) => [t.id, t.labelIds?.includes("DRAFT")])).toEqual([["a", true], ["b", true]]);
+    expect((await g.search("photos -in:drafts")).map((t) => t.id)).toEqual(["a"]);
+  });
+
+  it("a draft-only conversation at the top doesn't crowd out the email that was wanted", async () => {
+    const { g, users } = gmailWith({ d: [gmsg("1", mine, {}, ["DRAFT"])], a: [gmsg("2", from)], b: [gmsg("3", from)] });
+    const list = users.threads.list;
+    users.threads.list = async (o: any) => { const r = await list(); return { data: { threads: r.data.threads.slice(0, o.maxResults) } }; };
+    expect((await g.search("pat", 1)).map((t) => t.id)).toEqual(["a"]);
   });
 });
 
@@ -160,6 +168,27 @@ describe("a draft's attachments", () => {
     expect(existsSync(draftFilesDir(hub, "d1"))).toBe(false);
   });
 
+  it("never saves over a draft's own picture it couldn't fetch, and keeps showing one after the draft moved on", async () => {
+    const { hub } = testHub();
+    const saves: any[] = [];
+    hub.gmail.draftIdFor = async () => "d1";
+    hub.gmail.updateDraft = async (_id: string, d: any) => { saves.push(d); return { messageId: `v${saves.length + 1}` }; };
+    let up = false;
+    hub.gmail.attachment = async (msg: string) => { if (!up || msg !== `v${saves.length + 1}`) throw new Error("not found"); return Buffer.from("PIC"); };
+    const inline = [{ cid: "p1", mimeType: "image/png", name: "image.png", msg: "v1", id: "A" }];
+    const b = { to: "a@b.example", subject: "S", header: "<h@x>", threadId: "t", inline };
+    await expect(saveCompose(hub, { ...b, draftMsgId: "v1", html: '<img src="cid:p1">' })).rejects.toThrow("Couldn't keep the picture");
+    expect(saves).toHaveLength(0);
+    up = true;
+    // Taken out, saved, then put back with undo: the first version of the draft is gone from Gmail by then.
+    let r = await saveCompose(hub, { ...b, draftMsgId: "v1", html: "<p>x</p>" });
+    expect(saves[0].inline).toBeUndefined();
+    r = await saveCompose(hub, { ...b, draftId: r.draftId, draftMsgId: r.messageId, html: '<img src="cid:p1">' });
+    expect(saves[1].inline).toMatchObject([{ cid: "p1" }]);
+    expect(String(fetchedAttachment(hub, "v1", "A"))).toBe("PIC");
+    expect(fetchedAttachment(hub, "v1", "B")).toBeNull();
+  });
+
   it("two pictures with the same name stay two when forwarded, and an email's inline pictures go with its quote", async () => {
     const { hub } = testHub();
     hub.gmail.attachment = async (_m, id) => Buffer.from(`content ${id}`);
@@ -195,6 +224,9 @@ describe("filing emails to jobs", () => {
     const { hub } = setup([]);
     expect(await matchJob(hub, mail("m", "Can you send estimates for #9001 and #9002?"))).toEqual({ candidates: [{ jobNumber: 9001, name: "Alpha" }, { jobNumber: 9002, name: "Bravo" }] });
     expect((await matchJob(hub, mail("m", "#9001, I mean job 9001"))).jobNumber).toBe(9001);
+    // Another job's number only in the earlier emails quoted below doesn't make it unclear.
+    expect((await matchJob(hub, mail("m", "Photos for job 9001 attached.\n\nOn Mon, Dec 7, 2026 at 9:00 AM Kari wrote:\n> and #9002 too"))).jobNumber).toBe(9001);
+    expect((await matchJob(hub, mail("m", "See below.\n\nOn Mon, Dec 7, 2026 at 9:00 AM Kari wrote:\n> this is #9002"))).jobNumber).toBe(9002);
   });
 
   it("one email Gmail refuses doesn't stop the rest, and after three tries it's listed with the reason", async () => {
@@ -244,13 +276,13 @@ describe("filing emails to jobs", () => {
 
 describe("which emails need no answer", () => {
   const no = ["Thanks!", "Thanks so much!", "Thank you Hunter! Dana Forbes", "Sounds good, see you Thursday. Dana", "Got it, thank you. Sent from my iPhone", "👍", "OK thanks", "Perfect, have a great weekend!"];
-  const yes = ["Thanks Hunter. Please send the agreement over so we can sign.", "Great, we’d like to move forward. Send me the contract.", "Received. The total doesn't match our estimate, please revise and resend.", "OK but the hallway flooring is missing from the estimate", "OK, go ahead", "Great, approved", "Got it, too expensive", "Sounds good. Can you come Tuesday?", "Received, $4,200 is over limits", "Hi Hunter"];
+  const yes = ["Thanks Hunter. Please send the agreement over so we can sign.", "Great, we’d like to move forward. Send me the contract.", "Received. The total doesn't match our estimate, please revise and resend.", "OK but the hallway flooring is missing from the estimate", "OK, go ahead", "Great, approved", "Got it, too expensive", "Sounds good. Can you come Tuesday?", "Received, $4,200 is over limits", "OK. PRICE TOO HIGH", "Thanks. Cancel.", "Hi Hunter"];
   it("only a thank-you with nothing else in it", () => {
     for (const s of no) expect([s, justThanks(s)]).toEqual([s, true]);
     for (const s of yes) expect([s, justThanks(s)]).toEqual([s, false]);
   });
   it("the phone's copy of the rule is word for word the same", () => {
-    const grab = (f: string) => { const t = readFileSync(new URL(f, import.meta.url), "utf8").replace("(text: string): boolean", "(text)"); const a = t.indexOf("const OPENER"), b = t.indexOf("function justThanks"); return t.slice(a, t.indexOf("/^\\p{Lu}/u.test(w));", b)).replace(/^export |^ +/gm, ""); };
+    const grab = (f: string) => { const t = readFileSync(new URL(f, import.meta.url), "utf8").replace("(text: string): boolean", "(text)"); const a = t.indexOf("const OPENER"), b = t.indexOf("function justThanks"); return t.slice(a, t.indexOf("&& /^\\p{Lu}/u.test(w));", b)).replace(/^export |^ +/gm, ""); };
     const pc = grab("../src/workflows/replyCheck.ts");
     expect(pc.length).toBeGreaterThan(500);
     expect(grab("../phone/assets/app.js")).toBe(pc);
@@ -315,5 +347,7 @@ describe("AI drafts and starters", () => {
     expect(templateDraft(hub, 9001, "handoff").body).toMatch(/^Hi Dana,\n/);
     const { cleanDraftBody } = await import("../src/workflows/generated.js");
     expect(cleanDraftBody("Hi Westward,\n\nX", { companies: ["Westward 360"] })).toBe("Hello,\n\nX");
+    // A person who shares the company's first word keeps their name.
+    expect(cleanDraftBody("Hi Perry,\n\nX", { companies: ["Perry Property Management"], people: ["Perry Jones"] })).toBe("Hi Perry,\n\nX");
   });
 });

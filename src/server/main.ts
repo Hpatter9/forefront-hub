@@ -928,7 +928,7 @@ const server = http.createServer(async (req, res) => {
     const att = p.match(/^\/api\/mail\/attachment\/([\w-]+)\/([\w-]+)$/);
     if (att) {
       if (!hub.gmail.attachment) return send(res, 404, { error: "not found" });
-      const buf = await hub.gmail.attachment(att[1], att[2]);
+      const buf = (await import("../workflows/compose.js")).fetchedAttachment(hub, att[1], att[2]) ?? (await hub.gmail.attachment(att[1], att[2]));
       const name = q("name") || "attachment";
       res.writeHead(200, { "Content-Type": MIME[path.extname(name).toLowerCase()] ?? "application/octet-stream", "Content-Disposition": `inline; filename="${name.replace(/"/g, "")}"` });
       return res.end(buf);

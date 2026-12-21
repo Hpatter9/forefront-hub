@@ -624,13 +624,13 @@
     const NO_REPLY_FROM = /(no-?reply|donotreply|do-not-reply|notifications?@|mailer-daemon|calendar-notification|docusign|dropbox|quickbooks|intuit|automated)/i;
     // Plain thanks: the laptop's rule word for word (src/workflows/replyCheck.ts); change both together.
     const OPENER = /^(?:thanks?|thank you|thx|ty|sounds good|perfect|great|awesome|ok(?:ay)?|got it|will do|appreciate (?:it|you|that)|you too|have a (?:great|good|nice)|received|confirmed)\b|^👍/i;
-    const ASKS = /\b(please|pls|plz|send|resend|need|call|text|email|but|however|except|missing|revise|sign|move forward|go ahead|proceed|approved?|den(?:y|ied)|declined?|can|could|would|should|will you|let me know|let us know|lets|let's|we'd|i'd|when|what|where|why|how|who|which|change|add|remove|fix|wrong|instead|before|asap|waiting|until|not|don't|doesn't|didn't|isn't|can't|won't|never|still|also|question|schedule|start|ready|yes|no)\b/i;
+    const ASKS = /\b(please|pls|plz|send|resend|need|call|text|email|but|however|except|missing|revise|sign|move forward|go ahead|proceed|approved?|den(?:y|ied)|declined?|can|could|would|should|will you|let me know|let us know|lets|let's|we'd|i'd|when|what|where|why|how|who|which|change|add|remove|fix|wrong|instead|before|asap|waiting|until|not|don't|doesn't|didn't|isn't|can't|won't|never|still|also|question|schedule|start|ready|cancel(?:l?ed)?|stop|hold|urgent|attached|yes|no)\b/i;
     const NICETIES = /sent from my \w+|get outlook for \w+|have a (?:great|good|nice|wonderful) (?:day|one|night|evening|weekend|week|afternoon)|(?:see|talk to) you (?:then|there|soon|tomorrow|later|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|(?:thank you|thanks?)(?: (?:so|very) much| again| a lot| a bunch)?|sounds good|got it|will do|appreciate (?:it|you|that)|you too|\b(?:thx|ty|ok|okay|great|perfect|awesome|received|confirmed|regards|best|cheers|sincerely|hunter|all|for (?:the|your) (?:update|info|information|help|quick (?:reply|response)))\b/gi;
     function justThanks(text) {
       const s = String(text || "").replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ").trim();
       if (!s || s.length >= 140 || s.includes("?") || !OPENER.test(s) || ASKS.test(s)) return false;
       const left = s.replace(NICETIES, " ").match(/[\p{L}\p{N}$][\p{L}\p{N}$'.,-]*/gu) || [];
-      return left.length <= 3 && left.every((w) => /^\p{Lu}/u.test(w));
+      return left.length <= 3 && left.every((w) => !/^\p{Lu}{3}/u.test(w) && /^\p{Lu}/u.test(w));
     }
     const bareSubject = (s) => String(s || "").replace(/^((re|fwd?|fw)\s*:\s*)+/i, "").trim().toLowerCase();
     function noReply(m, cards) {
