@@ -28,14 +28,19 @@ enum Spaces {
     return a / 2
   }
 
+  /// Where the side from p to q is (its x) at height y.
+  static func crossing(_ p: [Double], _ q: [Double], _ y: Double) -> Double {
+    let part: Double = (y - p[1]) / (q[1] - p[1])
+    return p[0] + part * (q[0] - p[0])
+  }
+
   static func inside(_ x: Double, _ y: Double, _ poly: [[Double]]) -> Bool {
     var hit = false
     for i in 0..<poly.count {
       let p = poly[i]
       let q = poly[(i + 1) % poly.count]
       if (p[1] <= y) != (q[1] <= y) {
-        let cross = p[0] + (y - p[1]) / (q[1] - p[1]) * (q[0] - p[0])
-        if cross > x { hit = !hit }
+        if crossing(p, q, y) > x { hit = !hit }
       }
     }
     return hit
@@ -59,10 +64,12 @@ enum Spaces {
       for j in (i + 1)..<sides.count {
         let a = sides[i]
         let b = sides[j]
-        let d = a[2] * b[3] - a[3] * b[2]
+        let d: Double = a[2] * b[3] - a[3] * b[2]
         if abs(d) > 0.000000001 {
-          let t = ((b[0] - a[0]) * b[3] - (b[1] - a[1]) * b[2]) / d
-          let u = ((b[0] - a[0]) * a[3] - (b[1] - a[1]) * a[2]) / d
+          let dx: Double = b[0] - a[0]
+          let dy: Double = b[1] - a[1]
+          let t: Double = (dx * b[3] - dy * b[2]) / d
+          let u: Double = (dx * a[3] - dy * a[2]) / d
           if t >= 0 && t <= 1 && u >= 0 && u <= 1 { ys.append(a[1] + t * a[3]) }
         }
       }
@@ -79,7 +86,7 @@ enum Spaces {
         for k in 0..<poly.count {
           let p = poly[k]
           let q = poly[(k + 1) % poly.count]
-          if (p[1] <= y) != (q[1] <= y) { xs.append(p[0] + (y - p[1]) / (q[1] - p[1]) * (q[0] - p[0])) }
+          if (p[1] <= y) != (q[1] <= y) { xs.append(crossing(p, q, y)) }
         }
         xs.sort { $0 < $1 }
         for k in 0..<(xs.count / 2) { spans.append([xs[2 * k], xs[2 * k + 1]]) }
@@ -104,8 +111,25 @@ enum Spaces {
     return total
   }
 
+  /// The box around some shapes: [left, top, right, bottom], or nothing when they have no corners.
+  static func bounds(_ polys: [[[Double]]]) -> [Double] {
+    var out: [Double] = []
+    for poly in polys {
+      for p in poly {
+        if out.count == 0 { out = [p[0], p[1], p[0], p[1]] }
+        out = [min(out[0], p[0]), min(out[1], p[1]), max(out[2], p[0]), max(out[3], p[1])]
+      }
+    }
+    return out
+  }
+
   /// How much floor two rooms (each one or more shapes) have in common.
   static func overlap(_ a: [[[Double]]], _ b: [[[Double]]]) -> Double {
+    // Rooms nowhere near each other are most of the pairs in a house, and this runs on every change he types.
+    let m = bounds(a)
+    let n = bounds(b)
+    if m.count == 0 || n.count == 0 { return 0 }
+    if m[2] <= n[0] || n[2] <= m[0] || m[3] <= n[1] || n[3] <= m[1] { return 0 }
     var both = a
     both.append(contentsOf: b)
     return max(0, unionArea(a) + unionArea(b) - unionArea(both))
@@ -458,7 +482,8 @@ enum Spaces {
         for d in r.doubts ?? [] { lines.append("Check this size. \(d).") }
         for j in 0..<rooms.count {
           let o = rooms[j]
-          if i == j || o.checked == true || r.frame == nil || r.frame != o.frame || !sameLevel(r, o) { continue }
+          // Checking one room doesn't speak for the others: they (or one scanned later) still count the same floor.
+          if i == j || r.frame == nil || r.frame != o.frame || !sameLevel(r, o) { continue }
           let common = overlap(shapes(r), shapes(o))
           let small = min(r.floorAreaSF, o.floorAreaSF)
           if common >= 15 || (common >= 4 && common >= small / 2) {

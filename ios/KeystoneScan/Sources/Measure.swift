@@ -258,6 +258,8 @@ struct HouseSet: Codable {
   var id: String
   var startedAt: Date
   var model: String? = nil
+  /// The model is from before the newest rooms were added (putting the house together again didn't work yet).
+  var stale: Bool? = nil
   /// The ids of the captured parts in it (RoomScan.pieces).
   var pieces: [String] = []
 }

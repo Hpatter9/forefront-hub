@@ -241,10 +241,12 @@ extension ScanStore {
       if writePieces(pieces, n, visit.id) {
         visit.pieces = pieces.map(\.id)
         for p in pieces {
-          let outline = Measure.room(p.room, name: "").outline
+          let again = Measure.room(p.room, name: ""), outline = again.outline
           if let i = s.rooms.firstIndex(where: { $0.pieces == nil && !outline.isEmpty && $0.outline == outline }) {
             s.rooms[i].pieces = [p.id]
             s.rooms[i].frame = visit.id
+            // Without its level an upstairs room would look like it overlaps the one under it.
+            s.rooms[i].floorFt = again.floorFt
           }
         }
         try? files.moveItem(at: oldMapFile(n), to: mapFile(n, visit.id))
@@ -267,15 +269,18 @@ extension ScanStore {
     if writePieces(pieces, n, id) { houses[i].pieces = pieces.map(\.id) }
     // No new map this time: an earlier one of this visit still fits, the positions are the same.
     if let map = result.worldMap { try? map.write(to: mapFile(n, id), options: .atomic) }
-    // The model is of every room so far; if it wasn't built this time the old one is missing rooms, so it goes
-    // (rebuildHouses makes a new one).
+    // The model is of every room so far. If it wasn't built this time the old one stays until rebuildHouses has made
+    // a new one: a model missing the newest rooms is better than none.
     let old = houses[i].model
-    houses[i].model = nil
+    houses[i].stale = old == nil ? nil : true
     if let house = result.house {
       let file = "house-\(Int(Date().timeIntervalSince1970)).usdz"
-      if (try? house.export(to: modelFolder(n).appendingPathComponent(file))) != nil { houses[i].model = file }
+      if (try? house.export(to: modelFolder(n).appendingPathComponent(file))) != nil {
+        houses[i].model = file
+        houses[i].stale = nil
+        if let old, old != file { try? files.removeItem(at: modelFolder(n).appendingPathComponent(old)) }
+      }
     }
-    if let old, old != houses[i].model { try? files.removeItem(at: modelFolder(n).appendingPathComponent(old)) }
     s.houses = houses
     s.houseModel = houses.last(where: { $0.model != nil })?.model
   }
@@ -291,6 +296,7 @@ extension ScanStore {
     guard var s = scans[n] else { return nil }
     if s.houses == nil { migrateHouse(&s); save(s) }
     for visit in (s.houses ?? []).reversed() {
+      if visit.pieces.isEmpty { continue } // every room of that visit was removed
       guard let m = try? Data(contentsOf: mapFile(n, visit.id)) else { continue }
       guard let pieces = readPieces(n, visit.id), !pieces.isEmpty, let map = try? NSKeyedUnarchiver.unarchivedObject(ofClass: ARWorldMap.self, from: m) else { return nil }
       return HouseResume(setId: visit.id, rooms: pieces.map(\.room), worldMap: map)
@@ -307,13 +313,15 @@ extension ScanStore {
 
   /// Every whole-house 3D model of the job, newest first, with the words to tell them apart in a file name and title.
   func houseModels(_ s: JobScan) -> [(url: URL, file: String, title: String)] {
-    let names = s.houses.map { $0.compactMap(\.model) } ?? [s.houseModel].compactMap { $0 }
+    let names: [String] = s.houses.map { $0.compactMap(\.model) } ?? [s.houseModel].compactMap { $0 }
+    let old: [String] = (s.houses ?? []).filter { $0.stale == true }.compactMap(\.model)
     let urls = names.map { modelFolder(s.jobNumber).appendingPathComponent($0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
     var out: [(url: URL, file: String, title: String)] = []
     for u in urls.reversed() {
       let i = out.count
       let title = urls.count == 1 ? "Whole house" : i == 0 ? "Whole house, latest visit" : "Whole house, earlier visit \(i)"
-      out.append((url: u, file: i == 0 ? "whole-house" : "whole-house-earlier-\(i)", title: title))
+      let missing = old.contains(u.lastPathComponent) ? " (without the newest rooms)" : ""
+      out.append((url: u, file: i == 0 ? "whole-house" : "whole-house-earlier-\(i)", title: title + missing))
     }
     return out
   }
@@ -339,21 +347,24 @@ extension ScanStore {
     return s
   }
 
-  /// Builds the 3D model of any visit that has rooms but no model (a room was removed, or the scan was recovered).
+  /// Builds the 3D model of any visit that has rooms but no model, or one missing its newest rooms (a room was removed,
+  /// the scan was recovered, or the house couldn't be put together at Finish).
   /// Hands back the job's scan as it is by then, or nil when nothing changed.
   @MainActor
   func rebuildHouses(_ n: Int) async -> JobScan? {
     var changed = false
-    for visit in scans[n]?.houses ?? [] where visit.model == nil && !visit.pieces.isEmpty {
+    for visit in scans[n]?.houses ?? [] where (visit.model == nil || visit.stale == true) && !visit.pieces.isEmpty {
       guard let pieces = readPieces(n, visit.id), !pieces.isEmpty,
             let house = try? await StructureBuilder(options: [.beautifyObjects]).capturedStructure(from: pieces.map(\.room)) else { continue }
       // Only if the house is still as it was when this started.
-      guard var now = scans[n], let i = now.houses?.firstIndex(where: { $0.id == visit.id }), now.houses?[i].pieces == visit.pieces, now.houses?[i].model == nil else { continue }
+      guard var now = scans[n], let i = now.houses?.firstIndex(where: { $0.id == visit.id }), now.houses?[i].pieces == visit.pieces, now.houses?[i].model == visit.model else { continue }
       let file = "house-\(Int(Date().timeIntervalSince1970))-\(visit.id.prefix(4)).usdz"
       guard (try? house.export(to: modelFolder(n).appendingPathComponent(file))) != nil else { continue }
       now.houses?[i].model = file
+      now.houses?[i].stale = nil
       now.houseModel = now.houses?.last(where: { $0.model != nil })?.model
-      save(now)
+      let saved = save(now)
+      if saved, let old = visit.model { try? FileManager.default.removeItem(at: modelFolder(n).appendingPathComponent(old)) }
       changed = true
     }
     return changed ? scans[n] : nil

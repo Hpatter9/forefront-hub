@@ -301,7 +301,7 @@ struct JobScanView: View {
       Button("Cancel", role: .cancel) { picked = nil }
     }
     .onAppear {
-      if scan == nil { scan = store.scan(for: job) }
+      if scan == nil { scan = store.scan(for: job); rebuildHouse() }
       if pending == nil && !capturing { leftovers = store.leftovers(job.jobNumber) }
     }
     .fullScreenCover(item: $model) { m in ModelViewer(url: m.url, title: m.title) }
@@ -427,9 +427,11 @@ struct JobScanView: View {
     let r = store.add(result, to: scan ?? store.scan(for: job))
     scan = r.scan; status = r.note
     leftovers = store.leftovers(job.jobNumber)
+    if result.house == nil { rebuildHouse() }
   }
 
-  /// A room was taken out of the house, or a scan recovered: its 3D model is built again in the background.
+  /// A room was taken out of the house, a scan was recovered, or the house couldn't be put together (or Keystone was
+  /// closed before it was): its 3D model is built again in the background. Does nothing when every model is up to date.
   private func rebuildHouse() {
     let n = job.jobNumber
     Task { if let s = await store.rebuildHouses(n), job.jobNumber == n { scan = s } }

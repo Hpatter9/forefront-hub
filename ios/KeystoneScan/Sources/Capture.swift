@@ -446,7 +446,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     keepOpenPhotos()
     photoQueue.async { [weak self] in
       func write(_ d: Data) {
-        do { try d.write(to: url, options: .atomic) } catch { DispatchQueue.main.async { self?.flash("That photo didn't save. Your phone may be full") } }
+        do { try d.write(to: url, options: .atomic) } catch { DispatchQueue.main.async { [weak self] in self?.flash("That photo didn't save. Your phone may be full") } }
       }
       guard let space = CGColorSpace(name: CGColorSpace.sRGB),
             let data = ctx.jpegRepresentation(of: image, colorSpace: space, options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.85])

@@ -150,7 +150,13 @@ it("warns when two rooms were scanned over each other, and about a sloped ceilin
     ["Check this size. It overlaps Dining Room by about 100 SF, counted in both."],
     ["Check this size. It overlaps Kitchen by about 100 SF, counted in both."],
   ]);
-  expect(S.checks([a, { ...b, checked: true }])).toEqual([[], []]);
+  // Each room is checked on its own: one marked right doesn't hide that another counts the same floor.
+  expect(S.checks([a, { ...b, checked: true }])).toEqual([["Check this size. It overlaps Dining Room by about 100 SF, counted in both."], []]);
+  const again = part(rect(16, 0, 31, 20), [], { name: "Dining Room 2" }); // scanned again on a later visit
+  const later = S.checks([{ ...b, checked: true }, again]);
+  expect(later[0]).toEqual([]);
+  expect(later[1]).toHaveLength(1);
+  expect(S.checks([{ ...a, checked: true }, { ...b, checked: true }])).toEqual([[], []]);
   expect(S.checks([a, { ...b, frame: "another visit" }])).toEqual([[], []]);
   expect(S.checks([a, { ...b, floorFt: 6 }])).toEqual([[], []]);
   const vault = part(rect(0, 0, 10, 10), [], { slopedCeiling: true });
