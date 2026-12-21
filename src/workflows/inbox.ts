@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import { safeFileName } from "../core/fileName.js";
 import path from "node:path";
 import { intakeAddress } from "../connectors/homebase/types.js";
@@ -54,13 +55,11 @@ function stateFile(hub: Hub) {
 }
 
 export function inboxState(hub: Hub): State {
-  const f = stateFile(hub);
-  return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : { filed: {}, unfiled: [] };
+  return { filed: {}, unfiled: [], ...readJson(stateFile(hub), {}) };
 }
 
 function save(hub: Hub, s: State) {
-  mkdirSync(hub.cfg.stateDir, { recursive: true });
-  writeFileSync(stateFile(hub), JSON.stringify(s, null, 2));
+  writeJson(stateFile(hub), s, 2);
 }
 
 const addr = (s: string) => s.match(/[\w.+-]+@[\w.-]+/)?.[0]?.toLowerCase() ?? "";

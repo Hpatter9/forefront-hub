@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import { STAGES, type Job } from "../core/job.js";
 import type { Message, ThreadSummary } from "../connectors/gmail/types.js";
@@ -71,14 +72,12 @@ interface State {
 const file = (hub: Hub) => path.join(hub.cfg.stateDir, "contract-signed.json");
 function load(hub: Hub): State {
   const empty: State = { handled: {}, signed: {}, handoffs: {}, drafted: {}, backfilledAt: "", checkedAt: "" };
-  try { if (existsSync(file(hub))) return { ...empty, ...JSON.parse(readFileSync(file(hub), "utf8")) }; } catch { /* start fresh */ }
-  return empty;
+  return { ...empty, ...readJson(file(hub), {}) };
 }
 function save(hub: Hub, s: State) {
-  mkdirSync(hub.cfg.stateDir, { recursive: true });
   const cut = Date.now() - 400 * 86_400_000;
   for (const [k, v] of Object.entries(s.handled)) if (Date.parse(v.at) < cut) delete s.handled[k];
-  writeFileSync(file(hub), JSON.stringify(s, null, 1));
+  writeJson(file(hub), s, 1);
 }
 
 const JOB_PREP = STAGES.indexOf("Job Prep");

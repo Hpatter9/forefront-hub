@@ -13,8 +13,15 @@ import { inventory } from "./inventory.js";
  * over: it shows an address and a 6-digit code, and serves the setup locked with that code (the code itself never
  * crosses the network; the phone unlocks the setup with what Hunter types). The same little page offers the app's
  * install file. It stays up for a few minutes and only while the Connect phone window is open.
+ *
+ * Six digits can be guessed by someone with the locked setup and time, so the locked setup itself isn't given away:
+ * only to the one device Hunter says yes to at the laptop, a few times (a mistyped code asks again), and then the
+ * window closes. (Phones already installed only know how to ask and unlock; the number of rounds comes with the box.)
  */
-export const PAIR_ROUNDS = 600_000;
+export const PAIR_ROUNDS = 2_000_000;
+/** How often the approved phone may fetch the setup, and how long the window stays after the last time. */
+export const PAIR_TRIES = 5;
+export const PAIR_LINGER_MS = 3 * 60_000;
 
 export interface PhoneSetup {
   homebase: { url: string; token: string };
@@ -73,21 +80,72 @@ ${apk ? `<p style="color:#a9c3e6">1. Tap the button to download the app, then op
 <p style="color:#a9c3e6">2. Open Keystone on the phone and type the address and 6-digit code shown on the laptop.</p>` : `<p style="color:#ffb38a">The app file isn't in the Keystone folder yet. Close and reopen Keystone on the laptop to update, then try again.</p>`}
 </body>`;
 
+export interface PairOptions {
+  port?: number;
+  code?: string;
+  apkFile?: string;
+  /** Asks at the laptop whether the device asking is Hunter's phone. Without it, the first device to ask is the one. */
+  approve?: (device: string) => Promise<boolean>;
+  /** What the laptop's window shows as it happens. */
+  say?: (msg: string) => void;
+  lingerMs?: number;
+}
+
 /** Serves the install page, the app file and the locked setup on the local network until closed. */
-export function servePairing(hub: Hub, opts: { port?: number; code?: string; apkFile?: string } = {}): Promise<{ server: Server; code: string; port: number }> {
+export function servePairing(hub: Hub, opts: PairOptions = {}): Promise<{ server: Server; code: string; port: number; /** Resolves once the phone has had its setup and the window can close. */ done: Promise<void> }> {
   const code = opts.code ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
   const box = JSON.stringify(lockSetup(phoneSetup(hub), code));
   const apk = opts.apkFile ?? path.join(hub.cfg.hubRoot, "phone", "keystone.apk");
+  const say = opts.say ?? (() => {});
+  let phone = "", given = 0, asking = false;
+  const refusedOnes = new Set<string>();
+  let finished = () => {};
+  const done = new Promise<void>((r) => { finished = r; });
+  let closing: NodeJS.Timeout | undefined;
+  /** Whether this device gets the locked setup. */
+  const allowed = async (device: string): Promise<boolean> => {
+    if (phone) {
+      if (device === phone) return given < PAIR_TRIES;
+      if (!refusedOnes.has(device)) say(`Another device (${device}) also asked for your keys. It was refused.`);
+      refusedOnes.add(device);
+      return false;
+    }
+    if (refusedOnes.has(device) || asking) return false;
+    if (opts.approve) {
+      asking = true;
+      try {
+        if (!(await opts.approve(device))) {
+          refusedOnes.add(device);
+          say("Refused. If that was your phone after all, close this window and double-click Connect phone again.");
+          return false;
+        }
+      } finally { asking = false; }
+    }
+    phone = device;
+    return true;
+  };
   const server = createServer((req, res) => {
     const url = (req.url ?? "/").split("?")[0];
     if (req.method !== "GET") return void res.writeHead(405).end();
-    if (url === "/pair") return void res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(box);
+    if (url === "/pair") {
+      const device = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
+      return void allowed(device).then((yes) => {
+        if (!yes || given >= PAIR_TRIES) return void res.writeHead(403, { "Cache-Control": "no-store" }).end();
+        if (res.destroyed || req.socket.destroyed) return; // the phone stopped waiting; it's approved, so its next try is answered at once
+        given++;
+        say(`Your phone (${device}) has been given the locked keys. It opens them with the code.`);
+        res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(box);
+        clearTimeout(closing);
+        closing = setTimeout(finished, opts.lingerMs ?? PAIR_LINGER_MS);
+        closing.unref();
+      }).catch(() => res.destroy());
+    }
     if (url === "/keystone.apk" && existsSync(apk)) return void res.writeHead(200, { "Content-Type": "application/vnd.android.package-archive", "Content-Disposition": 'attachment; filename="keystone.apk"' }).end(readFileSync(apk));
     if (url === "/") return void res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page(existsSync(apk)));
     res.writeHead(404).end();
   });
   return new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(opts.port ?? 4320, "0.0.0.0", () => resolve({ server, code, port: (server.address() as { port: number }).port }));
+    server.listen(opts.port ?? 4320, "0.0.0.0", () => resolve({ server, code, port: (server.address() as { port: number }).port, done }));
   });
 }

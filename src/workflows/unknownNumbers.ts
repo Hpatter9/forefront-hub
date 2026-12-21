@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { TextMessage } from "../connectors/texts/index.js";
 import type { Hub } from "../hub.js";
@@ -35,15 +36,10 @@ interface State {
 }
 const file = (hub: Hub) => path.join(hub.cfg.stateDir, "unknown-numbers.json");
 function state(hub: Hub): State {
-  try {
-    return existsSync(file(hub)) ? { skipped: {}, ...JSON.parse(readFileSync(file(hub), "utf8")) } : { skipped: {} };
-  } catch {
-    return { skipped: {} };
-  }
+  return { skipped: {}, ...readJson(file(hub), {}) };
 }
 function saveState(hub: Hub, s: State) {
-  mkdirSync(hub.cfg.stateDir, { recursive: true });
-  writeFileSync(file(hub), JSON.stringify(s, null, 2));
+  writeJson(file(hub), s, 2);
 }
 
 const WORK = /\b(estimate|estimating|proposal|agreement|claim|adjuster|insurance|deductible|supplement|xactimate|scope|walk ?through|site visit|drywall|flooring|lvp|carpet|tile|cabinets?|vanity|baseboards?|paint(?:ing)?|texture|demo|mitigation|restoration|reconstruction|water damage|leak|mold|dry ?out|contractor|subcontractor|invoice|deposit|selections?|samples?|permit|inspection|lockbox|homeowner|tenant|property manager|hoa|work order|job ?site|forefront|punch list|change order|schedule[ds]?|crew)\b/gi;

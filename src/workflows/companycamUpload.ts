@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { Hub } from "../hub.js";
 
@@ -28,11 +29,10 @@ interface State {
 
 const file = (hub: Hub) => path.join(hub.cfg.stateDir, "companycam-uploads.json");
 function load(hub: Hub): State {
-  try { return { sent: {}, relay: [], tries: {}, noProject: {}, ...JSON.parse(readFileSync(file(hub), "utf8")) }; } catch { return { sent: {}, relay: [], tries: {}, noProject: {} }; }
+  return { sent: {}, relay: [], tries: {}, noProject: {}, ...readJson(file(hub), {}) };
 }
 function save(hub: Hub, s: State) {
-  mkdirSync(path.dirname(file(hub)), { recursive: true });
-  writeFileSync(file(hub), JSON.stringify(s, null, 2));
+  writeJson(file(hub), s, 2);
 }
 
 /** "field-photo-scan-3249-1765862400-Main-Bedroom-3.jpg" -> the time it was taken and "Main Bedroom". */

@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { Hub } from "../hub.js";
 import type { Reminder } from "./reminders.js";
@@ -82,15 +83,13 @@ const hourOf = (iso: string) => Number(new Date(iso).toLocaleString("en-US", { t
 const isWeekday = (d: string) => { const w = new Date(`${d}T12:00:00Z`).getUTCDay(); return w !== 0 && w !== 6; };
 
 function load(hub: Hub): Saved {
-  try {
-    if (existsSync(file(hub))) return JSON.parse(readFileSync(file(hub), "utf8"));
-  } catch { /* start again */ }
+  const s = readJson<Partial<Saved>>(file(hub), {});
+  if (s.startedAt) return s as Saved;
   // A new player starts with the last 30 days of real work already counted, so the board isn't empty on day one.
   return { startedAt: new Date(Date.now() - 30 * 864e5).toISOString(), counted: {}, feed: [], totals: { xp: 0, byKind: {} }, badges: {}, boss: null, bossesBeaten: 0, days: {}, active: [] };
 }
 function save(hub: Hub, s: Saved) {
-  mkdirSync(hub.cfg.stateDir, { recursive: true });
-  writeFileSync(file(hub), JSON.stringify(s));
+  writeJson(file(hub), s);
 }
 
 /** Every countable thing that has happened since the player started, from Keystone's own records. */

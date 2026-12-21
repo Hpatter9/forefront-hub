@@ -267,7 +267,13 @@ export async function connectPhone() {
   if (!hub.cfg.homebase.apiToken) return console.log("Homebase isn't connected in Keystone yet, so there's nothing to give the phone.");
   let s;
   try {
-    s = await servePairing(hub);
+    s = await servePairing(hub, {
+      say: (m) => console.log(m),
+      approve: async (device) => {
+        console.log(`\nA device on this Wi-Fi (${device}) is asking to connect.`);
+        return /^y/i.test(await ask("Is that your phone, right now? Type Y and press Enter (or N if it isn't): "));
+      },
+    });
   } catch {
     return console.log("The Connect phone window is already open somewhere. Close the other one and try again.");
   }
@@ -279,10 +285,17 @@ export async function connectPhone() {
   console.log("In the app (Settings > Connect to the laptop again, or the first screen), type these two things");
   console.log(`  Address:  ${ip}:${s.port}`);
   console.log(`  Code:     ${s.code.slice(0, 3)} ${s.code.slice(3)}\n`);
+  console.log("Then tap Connect on the phone, and answer Y here when this window asks if it's your phone.");
+  console.log("(If the phone gave up waiting, answer Y anyway and tap Connect again.)\n");
   console.log(`What the phone gets: Homebase${hub.cfg.ai.geminiKey ? ", the AI (Gemini)" : " (no AI key yet: connect Gemini first)"}${existsSync(hub.cfg.gmail.tokenFile) ? ", your Google calendar and Gmail drafts" : " (no Google yet: connect Gmail first)"}, and a copy of your contacts.`);
-  console.log("The keys are saved only on the phone. This window stops offering them in 15 minutes, or when you close it.");
-  await new Promise((r) => setTimeout(r, 15 * 60_000));
+  console.log("The keys are saved only on the phone. This window stops offering them 3 minutes after your phone has them,");
+  console.log("in 15 minutes, or when you close it.");
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([s.done, new Promise((r) => { timer = setTimeout(r, 15 * 60_000); })]);
+  clearTimeout(timer);
   s.server.close();
+  s.server.closeAllConnections();
+  process.stdin.unref?.(); // a question still open doesn't keep the window
   console.log("\nDone offering. Double-click Connect phone again if you need more time.");
 }
 

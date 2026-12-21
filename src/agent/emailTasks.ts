@@ -1,6 +1,7 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { aiReady, complete } from "./llm.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { Message } from "../connectors/gmail/types.js";
 import type { Hub } from "../hub.js";
@@ -21,10 +22,9 @@ interface State {
 }
 
 const file = (hub: Hub) => path.join(hub.cfg.stateDir, "email-tasks.json");
-const load = (hub: Hub): State => (existsSync(file(hub)) ? JSON.parse(readFileSync(file(hub), "utf8")) : { done: {}, byThread: {} });
+const load = (hub: Hub): State => ({ done: {}, byThread: {}, ...readJson(file(hub), {}) });
 function save(hub: Hub, s: State) {
-  mkdirSync(hub.cfg.stateDir, { recursive: true });
-  writeFileSync(file(hub), JSON.stringify(s, null, 2));
+  writeJson(file(hub), s, 2);
 }
 
 export function enabled(hub: Hub) {

@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import { asLater, confirmOrReply } from "../core/approval.js";
 import type { Job } from "../core/job.js";
@@ -37,8 +38,7 @@ export async function fixTeams(hub: Hub, o: { now?: boolean } = {}): Promise<{ c
   if (running || !hub.homebase.updateFields) return { changed: 0, refused: [], asked: false };
   const list = teamChanges(hub);
   if (!list.length) return { changed: 0, refused: [], asked: false };
-  let state: { declined?: string } = {};
-  try { state = existsSync(stateFile(hub)) ? JSON.parse(readFileSync(stateFile(hub), "utf8")) : {}; } catch { /* fresh */ }
+  const state = readJson<{ declined?: string }>(stateFile(hub), {});
   if (!o.now && state.declined === sig(list)) return { changed: 0, refused: [], asked: false };
   running = true;
   try {
@@ -55,8 +55,7 @@ export async function fixTeams(hub: Hub, o: { now?: boolean } = {}): Promise<{ c
       for (const c of list) if (String(c.jobNumber) === w || c.name.toLowerCase() === w || c.name.toLowerCase().startsWith(w)) skip.add(c.jobNumber);
     }
     if (!ans.yes && !skip.size) {
-      mkdirSync(path.dirname(stateFile(hub)), { recursive: true });
-      writeFileSync(stateFile(hub), JSON.stringify({ declined: sig(list) }));
+      writeJson(stateFile(hub), { declined: sig(list) });
       return { changed: 0, refused: [], asked: true };
     }
     let changed = 0;

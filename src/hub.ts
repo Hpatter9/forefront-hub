@@ -65,6 +65,7 @@ export function makeHub(cfg: Config = loadConfig(), approver: Approver = new Cli
     approver,
     say: (m) => console.log(m),
   };
+  hub.jobs.onProblem = (m) => hub.say(m);
   return hub;
 }
 

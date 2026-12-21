@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import os from "node:os";
 import path from "node:path";
 import { aiProvider, BUSY_RX, complete } from "../agent/llm.js";
@@ -80,15 +81,10 @@ const MIME: Record<string, string> = { m4a: "audio/mp4", mp4: "audio/mp4", mp3: 
 
 const stateFile = (hub: Hub) => path.join(hub.cfg.stateDir, "walks.json");
 export function walks(hub: Hub): Walk[] {
-  try {
-    return existsSync(stateFile(hub)) ? JSON.parse(readFileSync(stateFile(hub), "utf8")) : [];
-  } catch {
-    return [];
-  }
+  return readJson(stateFile(hub), []);
 }
 function save(hub: Hub, list: Walk[]) {
-  mkdirSync(hub.cfg.stateDir, { recursive: true });
-  writeFileSync(stateFile(hub), JSON.stringify(list, null, 2));
+  writeJson(stateFile(hub), list, 2);
 }
 
 export function walksStatus(hub: Hub): { on: boolean; dir: string; problem?: string } {

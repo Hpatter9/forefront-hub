@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { safeFileName } from "../core/fileName.js";
 import { copyFileSync, mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { DocumentKind, HomebaseDocument } from "../connectors/homebase/types.js";
 import type { Hub } from "../hub.js";
@@ -51,7 +52,7 @@ export async function syncFiles(hub: Hub, jobNumber: number): Promise<FileSyncRe
   const docs = await hub.homebase.documents(jobNumber);
   const dir = hub.jobs.path(jobNumber, "homebase");
   const indexFile = path.join(dir, "index.json");
-  const index: Index = existsSync(indexFile) ? JSON.parse(readFileSync(indexFile, "utf8")) : {};
+  const index = readJson<Index>(indexFile, {});
   const taken = new Set(Object.values(index).map((v) => v.file));
   const downloaded: string[] = [];
 
@@ -83,7 +84,7 @@ export async function syncFiles(hub: Hub, jobNumber: number): Promise<FileSyncRe
       if (!existsSync(path.join(field, doc.fileName))) copyFileSync(path.join(dir, name), path.join(field, doc.fileName));
     }
   }
-  writeFileSync(indexFile, JSON.stringify(index, null, 2));
+  writeJson(indexFile, index, 2);
   if (downloaded.length) hub.jobs.log(jobNumber, `From Homebase: ${downloaded.join(", ")}`);
 
   const toUpload = localOnly(hub, jobNumber, new Set(docs.map((d) => d.sha256)));

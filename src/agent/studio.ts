@@ -1,5 +1,6 @@
 import { query, type Query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { Turn } from "../connectors/gemini/index.js";
 import type { Hub } from "../hub.js";
@@ -87,17 +88,11 @@ export class Studio {
 
   load(job: number): Saved {
     const f = this.file(job);
-    if (!existsSync(f)) return { turns: [] };
-    try {
-      return JSON.parse(readFileSync(f, "utf8"));
-    } catch {
-      return { turns: [] };
-    }
+    return { turns: [], ...readJson(f, {}) };
   }
 
   private save(job: number, s: Saved) {
-    mkdirSync(path.dirname(this.file(job)), { recursive: true });
-    writeFileSync(this.file(job), JSON.stringify(s, null, 2));
+    writeJson(this.file(job), s, 2);
   }
 
   running(job: number) {

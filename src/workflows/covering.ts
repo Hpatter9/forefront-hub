@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { Job } from "../core/job.js";
 import type { Hub } from "../hub.js";
@@ -23,18 +24,12 @@ const file = (hub: Hub) => path.join(hub.cfg.stateDir, "covering.json");
 
 export function covering(hub: Hub): Covering {
   const pm = hub.cfg.handoff.pmName || "Shannon Hoag";
-  try {
-    if (existsSync(file(hub))) return { pm, since: "", ...JSON.parse(readFileSync(file(hub), "utf8")) };
-  } catch {
-    /* off */
-  }
-  return { on: false, pm, since: "" };
+  return { on: false, pm, since: "", ...readJson(file(hub), {}) };
 }
 
 export function setCovering(hub: Hub, on: boolean): Covering {
   const c: Covering = { on, pm: covering(hub).pm, since: on ? new Date().toISOString() : "" };
-  mkdirSync(path.dirname(file(hub)), { recursive: true });
-  writeFileSync(file(hub), JSON.stringify(c, null, 1));
+  writeJson(file(hub), c, 1);
   return c;
 }
 

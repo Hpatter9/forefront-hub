@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import { asLater } from "../core/approval.js";
 import type { Hub } from "../hub.js";
@@ -14,11 +15,10 @@ import type { Hub } from "../hub.js";
 const stateFile = (hub: Hub) => path.join(hub.cfg.localDir, "price-upkeep.json");
 interface State { refreshedAt?: string; imported: Record<string, string> }
 function load(hub: Hub): State {
-  try { return { imported: {}, ...JSON.parse(readFileSync(stateFile(hub), "utf8")) }; } catch { return { imported: {} }; }
+  return { imported: {}, ...readJson(stateFile(hub), {}) };
 }
 function save(hub: Hub, s: State) {
-  mkdirSync(path.dirname(stateFile(hub)), { recursive: true });
-  writeFileSync(stateFile(hub), JSON.stringify(s, null, 1));
+  writeJson(stateFile(hub), s, 1);
 }
 
 /** Runs one of the Estimator's commands in its folder; resolves with what it printed. */

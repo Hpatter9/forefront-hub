@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import { aiProvider, complete } from "../agent/llm.js";
 import { confirmOrReply } from "../core/approval.js";
@@ -137,8 +138,8 @@ export async function writeFieldHelp(hub: Hub, n: number, raw: Record<string, an
 
 interface State { [job: string]: { text: string; at: string; basedOn: string } }
 const stateFile = (hub: Hub) => path.join(hub.cfg.stateDir, "status-updates.json");
-const load = (hub: Hub): State => { try { return existsSync(stateFile(hub)) ? JSON.parse(readFileSync(stateFile(hub), "utf8")) : {}; } catch { return {}; } };
-const save = (hub: Hub, s: State) => { mkdirSync(hub.cfg.stateDir, { recursive: true }); writeFileSync(stateFile(hub), JSON.stringify(s, null, 1)); };
+const load = (hub: Hub): State => readJson(stateFile(hub), {});
+const save = (hub: Hub, s: State) => writeJson(stateFile(hub), s, 1);
 
 const SCHEMA = { type: "object", properties: { update: { type: "string" }, nothingNew: { type: "boolean" } }, required: ["update", "nothingNew"] };
 const shortDate = (d = new Date()) => d.toLocaleDateString("en-US", { timeZone: "America/Denver", month: "numeric", day: "numeric" });

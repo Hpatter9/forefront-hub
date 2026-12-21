@@ -1,5 +1,6 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { safeFileName } from "./fileName.js";
+import { isKeptCopy, setAside, writeText } from "./jsonFile.js";
 import path from "node:path";
 import { z } from "zod";
 
@@ -189,11 +190,16 @@ export class JobStore {
     return this.list().filter((j) => !retired(j, now));
   }
 
+  /** Every job that can be read. One damaged job.json leaves out that job only (and is reported once). */
   list(): Job[] {
     const out: Job[] = [];
     for (const n of this.dirs().keys()) {
-      const j = this.read(n);
-      if (j) out.push(structuredClone(j));
+      try {
+        const j = this.read(n);
+        if (j) out.push(structuredClone(j));
+      } catch {
+        // reported by read()
+      }
     }
     return out;
   }
@@ -204,6 +210,17 @@ export class JobStore {
     return structuredClone(j);
   }
 
+  /** Called once for each job.json that turns out damaged or unreadable. */
+  onProblem: (msg: string) => void = (m) => console.warn(m);
+  private bad = new Map<number, string>();
+  /** The jobs that can't be read right now, in words for Hunter. */
+  problems(): string[] { return [...this.bad.values()]; }
+  private problem(jobNumber: number, msg: string) {
+    if (this.bad.get(jobNumber) === msg) return;
+    this.bad.set(jobNumber, msg);
+    this.onProblem(msg);
+  }
+
   /** The parsed job.json, from memory when the file hasn't changed; null when there isn't one. */
   private read(jobNumber: number): Job | null {
     const hit = this.cache.get(jobNumber);
@@ -211,11 +228,73 @@ export class JobStore {
     if (hit && now - hit.checkedAt < JobStore.RECHECK_MS) return hit.job;
     const file = path.join(this.folder(jobNumber), "job.json");
     let mtimeMs: number;
-    try { mtimeMs = statSync(file).mtimeMs; } catch { this.cache.delete(jobNumber); return null; }
+    try {
+      mtimeMs = statSync(file).mtimeMs;
+    } catch (e) {
+      // Gone, or Drive can't say right now: then what was read last still stands.
+      if (hit && (e as NodeJS.ErrnoException).code !== "ENOENT") { hit.checkedAt = now; return hit.job; }
+      this.cache.delete(jobNumber);
+      return null;
+    }
     if (hit && hit.mtimeMs === mtimeMs) { hit.checkedAt = now; return hit.job; }
-    const job = JobSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+    let job: Job;
+    try {
+      job = JobSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+      this.bad.delete(jobNumber);
+    } catch {
+      const good = hit?.job ?? this.backup(file);
+      if (!good) {
+        const msg = `The job file for #${jobNumber} can't be read, so that job is left out until it's fixed. The file is ${file}`;
+        this.problem(jobNumber, msg);
+        throw new Error(msg);
+      }
+      this.problem(jobNumber, `The job file for #${jobNumber} is damaged or can't be read. Keystone is using its last good copy.`);
+      this.cache.set(jobNumber, { mtimeMs: -1, checkedAt: now, job: good }); // looked at again shortly: it may only have been locked
+      return good;
+    }
     this.cache.set(jobNumber, { mtimeMs, checkedAt: now, job });
     return job;
+  }
+
+  /** The copy kept beside job.json, when it's good. */
+  private backup(file: string): Job | null {
+    try { return JobSchema.parse(JSON.parse(readFileSync(`${file}.bak`, "utf8"))); } catch { return null; }
+  }
+
+  /** What's in job.json now, to merge a change into. A damaged one is set aside and its last good copy used. */
+  private current(jobNumber: number, file: string): unknown {
+    if (!existsSync(file)) return { jobNumber };
+    const text = readFileSync(file, "utf8"); // can't be read right now: the error says so, nothing is overwritten
+    try {
+      const v = JSON.parse(text);
+      JobSchema.parse({ ...v, jobNumber });
+      return v;
+    } catch {
+      const good = this.cache.get(jobNumber)?.job ?? this.backup(file);
+      if (!good) throw new Error(`The job file for #${jobNumber} is damaged, so nothing was saved over it. The file is ${file}`);
+      setAside(file);
+      this.bad.delete(jobNumber);
+      return structuredClone(good);
+    }
+  }
+
+  /** job.json.bak follows a few seconds behind, once for a burst of changes (the folders can be on a slow Drive). */
+  private copying = new Map<number, NodeJS.Timeout>();
+  private copySoon(jobNumber: number, file: string) {
+    if (this.copying.has(jobNumber)) return;
+    const t = setTimeout(() => { this.copying.delete(jobNumber); this.copyNow(jobNumber, file); }, 10_000);
+    t.unref?.();
+    this.copying.set(jobNumber, t);
+  }
+  private copyNow(jobNumber: number, file: string) {
+    const job = this.cache.get(jobNumber)?.job;
+    if (!job || !existsSync(file)) return;
+    try { writeFileSync(`${file}.bak`, JSON.stringify(job, null, 2) + "\n"); } catch { /* next change tries again */ }
+  }
+  /** Writes the copies still waiting (when Keystone closes). */
+  flushCopies(): void {
+    for (const [n, t] of this.copying) { clearTimeout(t); this.copyNow(n, path.join(this.folder(n), "job.json")); }
+    this.copying.clear();
   }
 
   /** Create the folder (and subfolders) if needed, merge `patch` into job.json, and return the result. */
@@ -223,15 +302,13 @@ export class JobStore {
     const dir = this.folder(jobNumber, patch.name);
     for (const sub of SUBDIRS) mkdirSync(path.join(dir, sub), { recursive: true });
     const file = path.join(dir, "job.json");
-    const current = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { jobNumber };
-    const next = JobSchema.parse(deepMerge(current, { ...patch, jobNumber }));
-    const tmp = `${file}.tmp`;
-    writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n");
-    renameSync(tmp, file);
+    const next = JobSchema.parse(deepMerge(this.current(jobNumber, file), { ...patch, jobNumber }));
+    writeText(file, JSON.stringify(next, null, 2) + "\n");
     if (!this.dirs().has(jobNumber)) this.index = null; // a new folder: list the root again next time
     let mtimeMs = 0;
     try { mtimeMs = statSync(file).mtimeMs; } catch { /* re-read next time */ }
     this.cache.set(jobNumber, { mtimeMs, checkedAt: Date.now(), job: structuredClone(next) });
+    this.copySoon(jobNumber, file);
     return next;
   }
 
@@ -249,7 +326,7 @@ export class JobStore {
     const dir = this.path(jobNumber, sub);
     if (!existsSync(dir)) return [];
     return readdirSync(dir)
-      .filter((f) => !ext || ext.test(f))
+      .filter((f) => (!ext || ext.test(f)) && !isKeptCopy(f))
       .map((f) => path.join(dir, f))
       .filter((f) => statSync(f).isFile())
       .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);

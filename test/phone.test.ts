@@ -1,7 +1,8 @@
 import { createDecipheriv, pbkdf2Sync } from "node:crypto";
+import http from "node:http";
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import { lockSetup, phoneSetup, servePairing } from "../src/workflows/phone.js";
+import { lockSetup, PAIR_TRIES, phoneSetup, servePairing } from "../src/workflows/phone.js";
 import { testHub } from "./helpers.js";
 
 const K = createRequire(import.meta.url)("../phone/assets/app.js");
@@ -27,6 +28,28 @@ describe("connecting the phone", () => {
       expect(() => unlock(box, "482914")).toThrow();
       expect(await (await fetch(`http://127.0.0.1:${s.port}/`)).text()).toContain("Keystone for your phone");
       expect((await fetch(`http://127.0.0.1:${s.port}/pair`, { method: "POST" })).status).toBe(405);
+    } finally {
+      s.server.close();
+    }
+  });
+
+  it("gives the locked keys only to the device Hunter says yes to, a few times, then closes", async () => {
+    const { hub } = testHub();
+    const asked: string[] = [], said: string[] = [];
+    const s = await servePairing(hub, { port: 0, code: "482913", lingerMs: 50, say: (m) => said.push(m), approve: async (d) => { asked.push(d); return d !== "127.0.0.9"; } });
+    const from = (localAddress: string) => new Promise<{ status: number; body: string }>((ok, bad) => {
+      http.get({ host: "127.0.0.1", port: s.port, path: "/pair", localAddress, agent: false }, (res) => { let b = ""; res.on("data", (c) => (b += c)).on("end", () => ok({ status: res.statusCode!, body: b })); }).on("error", bad);
+    });
+    try {
+      expect(await from("127.0.0.9")).toEqual({ status: 403, body: "" }); // a stranger, turned down at the laptop
+      const mine = await from("127.0.0.1");
+      expect(unlock(JSON.parse(mine.body), "482913").homebase.url).toBe(hub.cfg.homebase.url);
+      expect(await from("127.0.0.8")).toEqual({ status: 403, body: "" }); // nobody else after that
+      expect(asked).toEqual(["127.0.0.9", "127.0.0.1"]);
+      for (let i = 1; i < PAIR_TRIES; i++) expect((await from("127.0.0.1")).status).toBe(200); // a mistyped code asks again
+      expect((await from("127.0.0.1")).status).toBe(403);
+      expect(said.join("\n")).toContain("127.0.0.8");
+      await s.done;
     } finally {
       s.server.close();
     }

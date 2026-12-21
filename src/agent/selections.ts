@@ -3,6 +3,7 @@ import { safeFileName } from "../core/fileName.js";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { aiProvider, aiReady, claudeOnlyReady, complete } from "./llm.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { Message } from "../connectors/gmail/types.js";
 import type { Hub } from "../hub.js";
@@ -172,10 +173,9 @@ interface State {
   done: Record<string, number>; // messageId -> picks added
 }
 const stateFile = (hub: Hub) => path.join(hub.cfg.stateDir, "selection-emails.json");
-const loadState = (hub: Hub): State => (existsSync(stateFile(hub)) ? JSON.parse(readFileSync(stateFile(hub), "utf8")) : { done: {} });
+const loadState = (hub: Hub): State => ({ done: {}, ...readJson(stateFile(hub), {}) });
 function saveState(hub: Hub, s: State) {
-  mkdirSync(hub.cfg.stateDir, { recursive: true });
-  writeFileSync(stateFile(hub), JSON.stringify(s, null, 2));
+  writeJson(stateFile(hub), s, 2);
 }
 
 const LINK = /https?:\/\/[^\s<>"')]+/i;

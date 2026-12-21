@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { Hub } from "../hub.js";
 
@@ -55,18 +56,12 @@ export interface Selections {
 const file = (hub: Hub, n: number) => hub.jobs.path(n, "selections.json");
 
 export function loadSelections(hub: Hub, n: number): Selections {
-  try {
-    if (existsSync(file(hub, n))) return JSON.parse(readFileSync(file(hub, n), "utf8"));
-  } catch {
-    // start fresh
-  }
-  return { updatedAt: "", categories: [] };
+  return { updatedAt: "", categories: [], ...readJson(file(hub, n), {}) };
 }
 
 export function saveSelections(hub: Hub, n: number, s: Selections) {
   s.updatedAt = new Date().toISOString();
-  mkdirSync(path.dirname(file(hub, n)), { recursive: true });
-  writeFileSync(file(hub, n), JSON.stringify(s, null, 2));
+  writeJson(file(hub, n), s, 2);
 }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "item";

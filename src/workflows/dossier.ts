@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { isKeptCopy } from "../core/jsonFile.js";
 import { pickProject } from "../connectors/companycam/index.js";
 import type { Hub } from "../hub.js";
 import { jobConversation } from "./conversation.js";
@@ -55,7 +56,7 @@ export function sketchFiles(hub: Hub, n: number): string[] {
 }
 function tree(dir: string, base = "", out: { path: string; kb: number }[] = []): { path: string; kb: number }[] {
   if (!existsSync(dir) || out.length >= 600) return out;
-  for (const f of readdirSync(dir).sort()) {
+  for (const f of readdirSync(dir).filter((x) => !isKeptCopy(x)).sort()) {
     const full = path.join(dir, f), rel = base ? `${base}/${f}` : f;
     const s = statSync(full);
     if (s.isDirectory()) tree(full, rel, out);

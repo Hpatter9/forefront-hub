@@ -1,6 +1,7 @@
 import { applyCarrierRule, isToInsurance, ruleForJob } from "./carriers.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { DraftInput, DraftRef } from "../connectors/gmail/types.js";
 import type { Hub } from "../hub.js";
@@ -37,15 +38,10 @@ export function withDraftSource<T>(source: string, fn: () => Promise<T>, made?: 
 
 const file = (hub: Hub) => path.join(hub.cfg.stateDir, "generated-drafts.json");
 export function generatedDrafts(hub: Hub): GeneratedDraft[] {
-  try {
-    return existsSync(file(hub)) ? JSON.parse(readFileSync(file(hub), "utf8")) : [];
-  } catch {
-    return [];
-  }
+  return readJson(file(hub), []);
 }
 function save(hub: Hub, list: GeneratedDraft[]) {
-  mkdirSync(hub.cfg.stateDir, { recursive: true });
-  writeFileSync(file(hub), JSON.stringify(list.slice(-300), null, 2));
+  writeJson(file(hub), list.slice(-300), 2);
 }
 
 /** Makes a Gmail draft for Keystone and files it under Claude drafts. Every hub-made draft goes through here. */

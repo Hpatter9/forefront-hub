@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { TextMessage } from "../connectors/texts/index.js";
 import { safeFileName } from "../core/fileName.js";
@@ -161,11 +162,7 @@ interface TextLog {
 }
 const logFile = (hub: Hub, n: number) => hub.jobs.path(n, "notes", "texts-log.json");
 export function textLog(hub: Hub, n: number): TextLog {
-  try {
-    return existsSync(logFile(hub, n)) ? JSON.parse(readFileSync(logFile(hub, n), "utf8")) : {};
-  } catch {
-    return {};
-  }
+  return readJson(logFile(hub, n), {});
 }
 
 /** How far back a day's texts still get offered to Homebase (so turning texts on doesn't offer two months at once). */
@@ -219,8 +216,7 @@ export async function logTextDays(hub: Hub, summarize: (p: { jobNumber: number; 
         continue; // offered again next time
       }
     } else log[key] = { summary: body, declinedAt: new Date().toISOString() };
-    mkdirSync(path.dirname(logFile(hub, p.jobNumber)), { recursive: true });
-    writeFileSync(logFile(hub, p.jobNumber), JSON.stringify(log, null, 2));
+    writeJson(logFile(hub, p.jobNumber), log, 2);
   }
   if (posted) hub.say(`Added ${posted} text summar${posted === 1 ? "y" : "ies"} to Homebase.`);
   return posted;

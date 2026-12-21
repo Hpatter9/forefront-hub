@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import { backupRoots, findBackup } from "../connectors/texts/index.js";
 import type { Hub } from "../hub.js";
@@ -15,8 +16,8 @@ export const STALE_HOURS = 3;
 const RETRY_MS = 60 * 60_000;
 interface State { lastTryAt?: string; lastOkAt?: string; lastError?: string; setupFailedOn?: string }
 const file = (hub: Hub) => path.join(hub.cfg.stateDir, "iphone-backup.json");
-const load = (hub: Hub): State => { try { return JSON.parse(readFileSync(file(hub), "utf8")); } catch { return {}; } };
-const save = (hub: Hub, s: State) => { mkdirSync(hub.cfg.stateDir, { recursive: true }); writeFileSync(file(hub), JSON.stringify(s, null, 1)); };
+const load = (hub: Hub): State => readJson(file(hub), {});
+const save = (hub: Hub, s: State) => writeJson(file(hub), s, 1);
 
 /** The folder holding one backup folder per phone: where this phone's backup already is, else Apple Devices' own. */
 export function backupRootFor(hub: Hub, udid: string, env: NodeJS.ProcessEnv = process.env): string {

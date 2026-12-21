@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import { jobLabels } from "../core/jobLabel.js";
 import type { Job } from "../core/job.js";
@@ -160,12 +161,7 @@ const seenFile = (hub: Hub) => path.join(hub.cfg.stateDir, "phone-inbox.json");
 
 /** Logs each new phone file in its job's log, once. Returns how many were new. */
 export function readPhoneInbox(hub: Hub): number {
-  let seen: Record<string, string> = {};
-  try {
-    seen = existsSync(seenFile(hub)) ? JSON.parse(readFileSync(seenFile(hub), "utf8")) : {};
-  } catch {
-    seen = {};
-  }
+  const seen = readJson<Record<string, string>>(seenFile(hub), {});
   let n = 0;
   for (const j of hub.jobs.active()) {
     const dir = path.join(hub.jobs.folder(j.jobNumber), PHONE_DIR);
@@ -185,8 +181,7 @@ export function readPhoneInbox(hub: Hub): number {
     }
   }
   if (n) {
-    mkdirSync(path.dirname(seenFile(hub)), { recursive: true });
-    writeFileSync(seenFile(hub), JSON.stringify(seen, null, 1));
+    writeJson(seenFile(hub), seen, 1);
   }
   return n;
 }

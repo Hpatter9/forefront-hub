@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { Contact, HbPerson } from "../connectors/homebase/types.js";
 import type { Message } from "../connectors/gmail/types.js";
@@ -36,12 +37,7 @@ let dirty: NodeJS.Timeout | null = null;
 
 function load(hub: Hub): Store {
   if (cache?.dir === hub.cfg.stateDir) return cache.s;
-  let s: Store = { people: {} };
-  try {
-    if (existsSync(file(hub))) s = JSON.parse(readFileSync(file(hub), "utf8"));
-  } catch {
-    // start over
-  }
+  const s: Store = readJson(file(hub), { people: {} });
   cache = { dir: hub.cfg.stateDir, s };
   mergeDuplicates(s);
   return s;
@@ -113,13 +109,12 @@ export function mergeDuplicates(s: Store): number {
 function save(hub: Hub, now = false) {
   mergeDuplicates(load(hub));
   const write = () => {
-    mkdirSync(hub.cfg.stateDir, { recursive: true });
-    writeFileSync(file(hub), JSON.stringify(load(hub), null, 1));
     dirty = null;
+    writeJson(file(hub), load(hub), 1);
   };
   if (now) return write();
   if (!dirty) {
-    dirty = setTimeout(write, 1500);
+    dirty = setTimeout(() => { try { write(); } catch (e) { console.error("contacts:", e); } }, 1500);
     dirty.unref?.();
   }
 }

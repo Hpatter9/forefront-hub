@@ -1,6 +1,7 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { aiReady, complete } from "./llm.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { Hub } from "../hub.js";
 import { allSigns, jobOfMail } from "../workflows/jobMail.js";
@@ -24,19 +25,14 @@ let cacheOf = "";
 function load(hub: Hub) {
   if (cache && cacheOf === file(hub)) return cache;
   cacheOf = file(hub);
-  try {
-    cache = existsSync(file(hub)) ? JSON.parse(readFileSync(file(hub), "utf8")) : {};
-  } catch {
-    cache = {};
-  }
+  cache = readJson<Record<string, Entry>>(file(hub), {});
   return cache!;
 }
 function save(hub: Hub) {
-  mkdirSync(hub.cfg.stateDir, { recursive: true });
   const c = load(hub);
   const keys = Object.keys(c);
   if (keys.length > 3000) for (const k of keys.slice(0, keys.length - 3000)) delete c[k];
-  writeFileSync(file(hub), JSON.stringify(c));
+  writeJson(file(hub), c);
 }
 
 export const enabled = (hub: Hub) => aiReady(hub) && (process.env.HUB_MAIL_SUMMARIES ?? "on") !== "off";

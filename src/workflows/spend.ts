@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { ClaudeCost } from "../connectors/anthropicCost/index.js";
 
@@ -32,13 +33,10 @@ const file = (stateDir: string) => path.join(stateDir, "spend.json");
 export const monthKey = (d = new Date()) => d.toLocaleDateString("en-CA", { timeZone: "America/Denver" }).slice(0, 7);
 
 export function loadLedger(stateDir: string): Ledger {
-  try {
-    if (existsSync(file(stateDir))) return { months: {}, budgets: {}, geminiRates: {}, ...JSON.parse(readFileSync(file(stateDir), "utf8")) };
-  } catch { /* start fresh */ }
-  return { months: {}, budgets: {}, geminiRates: {} };
+  return { months: {}, budgets: {}, geminiRates: {}, ...readJson(file(stateDir), {}) };
 }
 function saveLedger(stateDir: string, l: Ledger) {
-  try { mkdirSync(stateDir, { recursive: true }); writeFileSync(file(stateDir), JSON.stringify(l, null, 1)); } catch { /* a tally is never worth failing a run over */ }
+  try { writeJson(file(stateDir), l, 1); } catch { /* a tally is never worth failing a run over */ }
 }
 const month = (l: Ledger, k = monthKey()) => (l.months[k] ??= { claude: 0, gemini: 0, geminiTokens: {} });
 

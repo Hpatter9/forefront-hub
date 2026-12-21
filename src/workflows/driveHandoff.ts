@@ -1,4 +1,5 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import { safeFileName } from "../core/fileName.js";
 import path from "node:path";
 import { FOLDER, type DriveFile } from "../connectors/drive/index.js";
@@ -23,8 +24,8 @@ const WATCH_DAYS = 21;
 interface Tracked { name: string; /** "local": the job folder itself is in Google Drive (synced), nothing is uploaded. */ mode?: "local"; folderId: string; forId: string; fromId: string; sentAt: string; pulled: Record<string, string>; declined?: Record<string, string>; /** Every file handed over so far (path -> fingerprint), so an addition or revision sends only what's new. */ sent?: Record<string, string> }
 interface State { jobs: Record<string, Tracked> }
 const stateFile = (hub: Hub) => path.join(hub.cfg.stateDir, "drive-handoff.json");
-const load = (hub: Hub): State => { try { return { jobs: {}, ...JSON.parse(readFileSync(stateFile(hub), "utf8")) }; } catch { return { jobs: {} }; } };
-const save = (hub: Hub, s: State) => { mkdirSync(hub.cfg.stateDir, { recursive: true }); writeFileSync(stateFile(hub), JSON.stringify(s, null, 1)); };
+const load = (hub: Hub): State => ({ jobs: {}, ...readJson(stateFile(hub), {}) });
+const save = (hub: Hub, s: State) => writeJson(stateFile(hub), s, 1);
 
 function drive(hub: Hub) {
   const d = hub.drive;

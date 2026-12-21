@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import { aiProvider, complete } from "../agent/llm.js";
 import type { Task } from "../connectors/tasks/index.js";
@@ -37,11 +38,10 @@ interface State {
 }
 const file = (hub: Hub) => path.join(hub.cfg.stateDir, "task-check.json");
 function load(hub: Hub): State {
-  try { return existsSync(file(hub)) ? { kept: {}, ...JSON.parse(readFileSync(file(hub), "utf8")) } : { kept: {} }; } catch { return { kept: {} }; }
+  return { kept: {}, ...readJson(file(hub), {}) };
 }
 function save(hub: Hub, s: State) {
-  mkdirSync(hub.cfg.stateDir, { recursive: true });
-  writeFileSync(file(hub), JSON.stringify(s, null, 1));
+  writeJson(file(hub), s, 1);
 }
 
 /** Tasks the last check said were wrong: the brief leaves them out until Hunter has answered. */

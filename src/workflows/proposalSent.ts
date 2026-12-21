@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { Message, ThreadSummary } from "../connectors/gmail/types.js";
 import { confirmOrReply } from "../core/approval.js";
@@ -31,16 +32,14 @@ interface State {
 }
 const file = (hub: Hub) => path.join(hub.cfg.stateDir, "proposals-sent.json");
 function load(hub: Hub): State {
-  try { if (existsSync(file(hub))) return { handled: {}, threads: {}, ...JSON.parse(readFileSync(file(hub), "utf8")) }; } catch { /* start fresh */ }
-  return { handled: {}, threads: {} };
+  return { handled: {}, threads: {}, ...readJson(file(hub), {}) };
 }
 function save(hub: Hub, s: State) {
-  mkdirSync(hub.cfg.stateDir, { recursive: true });
   // Sent mail is only searched two weeks back, so older entries can go.
   const cut = Date.now() - 60 * 86_400_000;
   for (const [k, v] of Object.entries(s.handled)) if (Date.parse(v.at) < cut) delete s.handled[k];
   if (Object.keys(s.threads).length > 600) s.threads = Object.fromEntries(Object.entries(s.threads).slice(-300));
-  writeFileSync(file(hub), JSON.stringify(s, null, 1));
+  writeJson(file(hub), s, 1);
 }
 
 export interface SentProposal { jobNumber: number; messageId: string; header?: string; sentAt: string; to: string[]; subject: string; files: string[] }

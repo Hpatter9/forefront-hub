@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import { agentAsk, aiProvider, complete } from "../agent/llm.js";
 import type { Task } from "../connectors/tasks/index.js";
@@ -56,13 +57,12 @@ interface State {
 const REDO_DAYS = 3;
 const file = (hub: Hub) => path.join(hub.cfg.stateDir, "autopilot.json");
 function load(hub: Hub): State {
-  try { return existsSync(file(hub)) ? { done: {}, ...JSON.parse(readFileSync(file(hub), "utf8")) } : { done: {} }; } catch { return { done: {} }; }
+  return { done: {}, ...readJson(file(hub), {}) };
 }
 function save(hub: Hub, s: State) {
   const cut = Date.now() - 30 * 864e5;
   for (const [k, v] of Object.entries(s.done)) if (Date.parse(v) < cut) delete s.done[k];
-  mkdirSync(hub.cfg.stateDir, { recursive: true });
-  writeFileSync(file(hub), JSON.stringify(s, null, 1));
+  writeJson(file(hub), s, 1);
 }
 const recently = (s: State, key: string) => !!s.done[key] && Date.now() - Date.parse(s.done[key]) < REDO_DAYS * 864e5;
 const threadOf = (t: Task) => (t.notes ?? "").match(/mail\.google\.com\/mail\/u\/\d+\/#\w+\/([A-Za-z0-9]+)/)?.[1];

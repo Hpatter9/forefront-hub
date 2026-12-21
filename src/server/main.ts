@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 import { jobLabels } from "../core/jobLabel.js";
 import { safeFileName } from "../core/fileName.js";
-import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../core/config.js";
+import { isKeptCopy, onJsonProblem, readJson, writeJson } from "../core/jsonFile.js";
+import { refused } from "./guard.js";
+import { sendFile } from "./sendFile.js";
 import { describe, makeHub, type Hub } from "../hub.js";
 import { MockGmail } from "../connectors/gmail/mock.js";
 import { intakeAddress } from "../connectors/homebase/types.js";
@@ -51,9 +54,14 @@ hub.say = (text) => {
 };
 hub.onDraft = (d) => bus.emit({ type: "draft-open", ...d });
 
-const MIME: Record<string, string> = { ".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".json": "application/json", ".txt": "text/plain; charset=utf-8", ".eml": "message/rfc822", ".html": "text/html; charset=utf-8", ".esx": "application/octet-stream" };
+// A damaged file is said on the page as well as in the activity log. One found before the page was open waits for it.
+const unsaid: string[] = [];
+let pageOpened = false;
+onJsonProblem((text) => { hub.say(text); if (pageOpened) bus.emit({ type: "notice", text }); else unsaid.push(text); });
+hub.jobs.onProblem = (text) => { hub.say(text); bus.emit({ type: "notice", text }); };
 
 function send(res: ServerResponse, status: number, body: unknown) {
+  if (res.headersSent) return void res.destroy(); // failed partway through an answer
   res.writeHead(status, { "Content-Type": "application/json" });
   res.end(JSON.stringify(body));
 }
@@ -94,6 +102,7 @@ function listTree(dir: string, base = ""): { name: string; size: number; modifie
 }
 
 async function body(req: IncomingMessage): Promise<any> {
+  req.setEncoding("utf8"); // a long email arrives in pieces, and one can end in the middle of a “ or –
   let s = "";
   for await (const c of req) s += c;
   return s ? JSON.parse(s) : {};
@@ -123,7 +132,7 @@ function task(label: string, job: number | undefined, fn: () => Promise<unknown>
 function listDir(dir: string) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
-    .filter((f) => statSync(path.join(dir, f)).isFile() && f !== "index.json")
+    .filter((f) => statSync(path.join(dir, f)).isFile() && f !== "index.json" && !isKeptCopy(f))
     .map((f) => ({ name: f, size: statSync(path.join(dir, f)).size, modified: statSync(path.join(dir, f)).mtime.toISOString() }))
     .sort((a, b) => b.modified.localeCompare(a.modified));
 }
@@ -240,13 +249,17 @@ function resolveAttachments(list: { job: number; path: string }[] = []) {
 
 // ---------------------------------------------------------------- routes
 
+const port = Number(process.env.HUB_PORT || 4317);
+const host = process.env.HUB_HOST || "127.0.0.1";
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url ?? "/", "http://localhost");
-  const p = url.pathname;
-  const q = (k: string) => url.searchParams.get(k) ?? "";
   try {
+    const no = refused(req, { host, port: (server.address() as { port: number } | null)?.port ?? port });
+    if (no) return send(res, 403, { error: no });
+    const url = new URL(`http://localhost${req.url ?? "/"}`);
+    const p = url.pathname;
+    const q = (k: string) => url.searchParams.get(k) ?? "";
     if (p === "/" || p === "/index.html") {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "SAMEORIGIN" });
       return res.end(readFileSync(path.join(HERE, "ui.html")));
     }
     if (p === "/game.js") {
@@ -258,15 +271,19 @@ const server = http.createServer(async (req, res) => {
       // Game mode's art and music (from Hunter's Little Town game; see game-art/CREDITS.md). Plain file names only.
       const f = p.slice("/game-art/".length);
       if (!/^[a-z0-9_]+\.(png|ogg|json)$/.test(f) || !existsSync(path.join(HERE, "game-art", f))) return send(res, 404, { error: "Not found" });
-      res.writeHead(200, { "Content-Type": f.endsWith(".png") ? "image/png" : f.endsWith(".ogg") ? "audio/ogg" : "application/json", "Cache-Control": "max-age=86400" });
-      return createReadStream(path.join(HERE, "game-art", f)).pipe(res);
+      return await sendFile(res, path.join(HERE, "game-art", f), f, { headers: { "Cache-Control": "max-age=86400" } });
     }
     if (p === "/api/game") {
       const { gameState } = await import("../workflows/game.js");
       const plan = readPlan();
       return send(res, 200, gameState(hub, reminders(hub, { needsUpload: new Set((lastSync?.needsUpload ?? []).map((x) => x.jobNumber)) }), "startedAt" in plan ? plan : null, q("seen")));
     }
-    if (p === "/api/events") return bus.attach(res);
+    if (p === "/api/events") {
+      bus.attach(res);
+      pageOpened = true;
+      for (const text of [...unsaid.splice(0), ...hub.jobs.problems()]) res.write(`data: ${JSON.stringify({ type: "notice", text })}\n\n`);
+      return;
+    }
     if (p === "/api/update" && req.method === "POST") {
       // Restart into the newer version: the start file sees exit code 75, updates and starts Keystone again.
       // (The update is applied here too, so it lands even if Keystone was started some other way than the start file.)
@@ -274,6 +291,7 @@ const server = http.createServer(async (req, res) => {
       setTimeout(async () => {
         const { spawnSync } = await import("node:child_process");
         try { spawnSync(process.execPath, [path.join(cfg.hubRoot, "scripts", "update.mjs")], { cwd: cfg.hubRoot, stdio: "inherit", timeout: 300_000 }); } catch { /* the start file tries again */ }
+        hub.jobs.flushCopies();
         process.exit(75);
       }, 400);
       return;
@@ -342,9 +360,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p.startsWith("/api/fixture-photo/")) {
       const f = path.join(cfg.hubRoot, "fixtures", "photos", path.basename(decodeURIComponent(p.slice(19))));
-      if (!existsSync(f)) return send(res, 404, { error: "not found" });
-      res.writeHead(200, { "Content-Type": "image/jpeg" });
-      return createReadStream(f).pipe(res);
+      return await sendFile(res, f, path.basename(f));
     }
 
     // ---- Today
@@ -578,8 +594,7 @@ const server = http.createServer(async (req, res) => {
         if (action.startsWith("file/")) {
           const file = path.join(hub.jobs.folder(n), decodeURIComponent(action.slice(5)));
           if (!inside(file, hub.jobs.folder(n)) || !existsSync(file)) return send(res, 404, { error: "not found" });
-          res.writeHead(200, { "Content-Type": MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream", "Content-Disposition": `inline; filename="${path.basename(file)}"` });
-          return createReadStream(file).pipe(res);
+          return await sendFile(res, file, path.basename(file));
         }
         const doc = action.match(/^hbdoc\/([\w-]+)$/);
         if (doc) {
@@ -588,8 +603,7 @@ const server = http.createServer(async (req, res) => {
           if (!d || !hub.homebase.downloadDocument) return send(res, 404, { error: "not found" });
           const tmp = path.join(cfg.stateDir, "hbdocs", d.id);
           if (!existsSync(tmp)) await hub.homebase.downloadDocument(d, tmp);
-          res.writeHead(200, { "Content-Type": d.mimeType || "application/octet-stream", "Content-Disposition": `inline; filename="${d.fileName.replace(/"/g, "")}"` });
-          return createReadStream(tmp).pipe(res);
+          return await sendFile(res, tmp, d.fileName || d.title || "document", { mimeType: d.mimeType });
         }
         return send(res, 404, { error: "not found" });
       }
@@ -928,8 +942,7 @@ const server = http.createServer(async (req, res) => {
       if (!hub.gmail.attachment) return send(res, 404, { error: "not found" });
       const buf = await hub.gmail.attachment(att[1], att[2]);
       const name = q("name") || "attachment";
-      res.writeHead(200, { "Content-Type": MIME[path.extname(name).toLowerCase()] ?? "application/octet-stream", "Content-Disposition": `inline; filename="${name.replace(/"/g, "")}"` });
-      return res.end(buf);
+      return await sendFile(res, buf, name);
     }
     // ---- the compose box: its draft lives in Gmail (saved as you type), files from the PC, the signature it shows
     if (p === "/api/mail/signature") return send(res, 200, { html: (await hub.gmail.signatureHtml?.().catch(() => "")) ?? "" });
@@ -1273,7 +1286,10 @@ const server = http.createServer(async (req, res) => {
     const a = p.match(/^\/api\/approvals\/([\w-]+)$/);
     if (a && req.method === "POST") {
       const b = await body(req);
-      return send(res, approver.answer(a[1], !!b.yes, typeof b.text === "string" ? b.text : undefined, typeof b.reply === "string" ? b.reply : undefined) ? 200 : 404, { ok: true });
+      const heard = approver.answer(a[1], !!b.yes, typeof b.text === "string" ? b.text : undefined, typeof b.reply === "string" ? b.reply : undefined);
+      // The card is gone: answered in another window, timed out, or left over from before Keystone restarted.
+      if (!heard) return send(res, 410, { error: "That question isn't open any more, so your answer wasn't used. If it still needs doing, please start it again." });
+      return send(res, 200, { ok: true });
     }
     send(res, 404, { error: "not found" });
   } catch (e) {
@@ -1281,6 +1297,12 @@ const server = http.createServer(async (req, res) => {
     send(res, 500, { error: (e as Error).message });
   }
 });
+
+/** For timers: a failure is logged and the next run still happens (an error in a bare timer would close Keystone). */
+const safely = (what: string, fn: () => unknown) => () => {
+  const oops = (e: unknown) => console.error(`${what}:`, e);
+  try { void Promise.resolve(fn()).catch(oops); } catch (e) { oops(e); }
+};
 
 // ---- background sync: every 15 minutes while Keystone is open (read-only toward Homebase and Gmail)
 let lastSync: SyncAllResult | null = null;
@@ -1346,8 +1368,8 @@ function runSyncAll() {
 }
 const SYNC_MINUTES = Number(process.env.HUB_SYNC_MINUTES || 15);
 if (SYNC_MINUTES > 0 && hub.homebase.kind !== "mock") {
-  setTimeout(runSyncAll, 15_000);
-  setInterval(runSyncAll, SYNC_MINUTES * 60_000);
+  setTimeout(safely("sync", runSyncAll), 15_000);
+  setInterval(safely("sync", runSyncAll), SYNC_MINUTES * 60_000);
 }
 
 // ---- filing incoming job emails: every 5 minutes (needs Gmail connected with the Mail tab's access)
@@ -1390,22 +1412,29 @@ async function runInbox() {
 }
 const INBOX_MINUTES = Number(process.env.HUB_INBOX_MINUTES || 5);
 if (INBOX_MINUTES > 0 && hub.gmail.kind === "google") {
-  setTimeout(runInbox, 30_000);
-  setInterval(runInbox, INBOX_MINUTES * 60_000);
+  setTimeout(safely("inbox", runInbox), 30_000);
+  setInterval(safely("inbox", runInbox), INBOX_MINUTES * 60_000);
 }
 
-const port = Number(process.env.HUB_PORT || 4317);
 // Data in Google Drive: say so if another PC is running Keystone on it right now, and keep this PC's stamp fresh.
 if (path.resolve(cfg.stateDir) !== path.resolve(cfg.localDir)) {
   const { otherPcUsing, stampInUse } = await import("../workflows/inUse.js");
   const other = otherPcUsing(cfg.stateDir);
   if (other) setTimeout(() => bus.emit({ type: "notice", text: `Keystone looks open on another PC too (${other.host}, ${new Date(other.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}). Both use the same Google Drive files: close it there.` }), 8000);
   stampInUse(cfg.stateDir);
-  setInterval(() => stampInUse(cfg.stateDir), 5 * 60_000);
+  setInterval(safely("in use", () => stampInUse(cfg.stateDir)), 5 * 60_000);
 }
-const host = process.env.HUB_HOST || "127.0.0.1";
+const cantStart = (e: NodeJS.ErrnoException) => {
+  console.error(e.code === "EADDRINUSE" ? `Keystone is already open on this computer (port ${port} is in use).` : e);
+  process.exit(1);
+};
+server.once("error", cantStart);
 server.listen(port, host, () => {
-  console.log(`Forefront hub running at http://${host === "0.0.0.0" ? "localhost" : host}:${port}`);
+  // Once it's up, one failed request or background step never closes Keystone and the cards waiting in it.
+  server.off("error", cantStart).on("error", (e) => console.error("server:", e));
+  process.on("uncaughtException", (e) => console.error("Something failed in the background; Keystone keeps running:", e));
+  process.on("unhandledRejection", (e) => console.error("Something failed in the background; Keystone keeps running:", e));
+  console.log(`Forefront hub running at http://${host === "0.0.0.0" ? "localhost" : host}:${(server.address() as { port: number }).port}`);
   for (const l of describe(hub)) console.log(`  ${l}`);
 });
 
@@ -1447,24 +1476,16 @@ interface Plan { state: "running" | "done" | "error"; /** Which AI and model wro
 
 /** The brief's items minus what Hunter took off the dashboard with ✕ (dismissed.json, read directly here). */
 function notDismissedSync<T extends { kind: string; jobNumber: number; title: string }>(list: T[]): T[] {
-  try {
-    const d = JSON.parse(readFileSync(path.join(cfg.stateDir, "dismissed.json"), "utf8")) as Record<string, string>;
-    return list.filter((r) => !d[`${r.kind}:${r.jobNumber}:${r.title}`]);
-  } catch {
-    return list;
-  }
+  const d = readJson<Record<string, string>>(path.join(cfg.stateDir, "dismissed.json"), {});
+  return list.filter((r) => !d[`${r.kind}:${r.jobNumber}:${r.title}`]);
 }
 
 /** Whether Hunter is covering for the PM right now, and the line the brief gets about it. */
 function coveringNow(): { on: boolean; note: string } {
-  try {
-    const c = JSON.parse(readFileSync(path.join(cfg.stateDir, "covering.json"), "utf8"));
-    if (!c.on) return { on: false, note: "" };
-    const first = String(c.pm || cfg.handoff.pmName).split(" ")[0];
-    return { on: true, note: `I'm covering for ${first} (the PM) while she's out: her jobs' production work and customer questions are mine for now, so include them.` };
-  } catch {
-    return { on: false, note: "" };
-  }
+  const c = readJson<{ on?: boolean; pm?: string }>(path.join(cfg.stateDir, "covering.json"), {});
+  if (!c.on) return { on: false, note: "" };
+  const first = String(c.pm || cfg.handoff.pmName).split(" ")[0];
+  return { on: true, note: `I'm covering for ${first} (the PM) while she's out: her jobs' production work and customer questions are mine for now, so include them.` };
 }
 
 function startPlan(trigger: "button" | "morning"): { taskId: string } | { error: string; code: number } {
@@ -1581,8 +1602,8 @@ function statusUpdatesDaily() {
   if (last === today || hub.homebase.kind === "mock" || !aiReady(hub)) return;
   runStatusUpdates();
 }
-setTimeout(statusUpdatesDaily, 3 * 60_000);
-setInterval(statusUpdatesDaily, 30 * 60_000);
+setTimeout(safely("Proposal Submitted Notes", statusUpdatesDaily), 3 * 60_000);
+setInterval(safely("Proposal Submitted Notes", statusUpdatesDaily), 30 * 60_000);
 
 // ---- Claude hand-off through Google Drive: bring in what Claude made, then run the free check on it.
 async function checkDriveResults(n?: number): Promise<number> {
@@ -1644,23 +1665,18 @@ function checkBrief() {
   if (!("error" in r)) hub.say("Making this morning's brief…");
 }
 if (BRIEF.at !== "off") {
-  setTimeout(checkBrief, 60_000);
-  setInterval(checkBrief, 60_000);
+  setTimeout(safely("morning brief", checkBrief), 60_000);
+  setInterval(safely("morning brief", checkBrief), 60_000);
 }
 const planFile = () => path.join(cfg.stateDir, "plan.json");
 function readPlan(): Plan | { state: "none" } {
-  try {
-    const p: Plan = JSON.parse(readFileSync(planFile(), "utf8"));
-    // A run that was going when Keystone closed never finished.
-    if (p.state === "running" && Date.now() - Date.parse(p.startedAt) > 20 * 60_000) return { ...p, state: "error", error: "That plan didn't finish. Try again." };
-    return p;
-  } catch {
-    return { state: "none" };
-  }
+  const p = readJson<Plan | { state: "none" }>(planFile(), { state: "none" });
+  // A run that was going when Keystone closed never finished.
+  if (p.state === "running" && Date.now() - Date.parse(p.startedAt) > 20 * 60_000) return { ...p, state: "error", error: "That plan didn't finish. Try again." };
+  return p;
 }
 function savePlan(p: Plan) {
-  mkdirSync(cfg.stateDir, { recursive: true });
-  writeFileSync(planFile(), JSON.stringify(p, null, 2));
+  writeJson(planFile(), p, 2);
 }
 
 /** Today's drive times, for Plan my day: when to leave for each appointment with an address. */

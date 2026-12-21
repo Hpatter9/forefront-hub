@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { Hub } from "../hub.js";
 
@@ -17,15 +18,10 @@ export interface HuddleItem {
 
 const file = (hub: Hub) => path.join(hub.cfg.stateDir, "huddle.json");
 export function huddleList(hub: Hub): HuddleItem[] {
-  try {
-    return existsSync(file(hub)) ? JSON.parse(readFileSync(file(hub), "utf8")) : [];
-  } catch {
-    return [];
-  }
+  return readJson(file(hub), []);
 }
 function save(hub: Hub, list: HuddleItem[]) {
-  mkdirSync(hub.cfg.stateDir, { recursive: true });
-  writeFileSync(file(hub), JSON.stringify(list, null, 2));
+  writeJson(file(hub), list, 2);
 }
 
 export function huddleAdd(hub: Hub, text: string): HuddleItem {
