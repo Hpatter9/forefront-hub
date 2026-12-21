@@ -218,6 +218,7 @@ const hush = () => { spokenDone = null; Native.quiet(); };
 
 const heardYes = (t) => /^(yes|yeah|yep|yup|do it|go ahead|confirm|correct|sure|ok|okay)\b/i.test(t.trim());
 const heardNo = (t) => /^(no|nope|cancel|don't|do not|stop|wait)\b/i.test(t.trim());
+const JUST = /^\s*(yes|yeah|yep|yup|do it|go ahead|confirm|correct|sure|ok|okay|no|nope|cancel|don't|do not|stop)([,.! ]+(please|thanks|thank you|do it|go ahead|add it|save it))?[.!\s]*$/i; // typed: nothing but yes or no ("yes but at 11" isn't a yes)
 let openCard = null; // the Yes/No card on screen, if any
 const io = {
   get: (k) => Native.get(k),
@@ -350,11 +351,16 @@ const localDay = () => K.localDate();
 const stale = (at, mins) => !at || Date.now() - Date.parse(at) > mins * 60000 || K.localDate(new Date(at)) !== localDay();
 const dayStale = () => !dayData || stale(dayData.at, dayData.note ? 1 : 5);
 let warming = null;
-/** A new reading of the day. When it couldn't read everything, the same day's fuller list stays, saying so. */
+/** A new reading of the day. A part that couldn't be read keeps the lines it had earlier the same day. */
 function takeDay(d) {
   const old = dayData;
-  dayData = d.note && old && old.today === d.today && old.items.length > d.items.length ? { ...old, items: old.items.filter((x) => !x.done), at: d.at, note: d.note, problems: d.problems } : d;
+  // (Jobs aren't kept this way: they're already filled in from the phone.)
+  const part = { email: "email", cal: "calendar", task: "tasks" }, order = ["email", "cal", "task", "job"];
+  const keep = d.note && old && old.today === d.today ? old.items.filter((x) => !x.done && d.unread.includes(part[x.kind]) && !d.items.some((y) => y.id === x.id)) : [];
+  dayData = keep.length ? { ...d, items: [...d.items, ...keep].sort((a, b) => !!a.later - !!b.later || order.indexOf(a.kind) - order.indexOf(b.kind)) } : d;
 }
+/** Something was written: Home and My day are read again, and what's there stays on screen until they are (or with no signal). */
+function readAgain() { for (const x of [dayData, glance]) if (x) x.at = new Date(0).toISOString(); }
 function warm() {
   if (!K.paired() || warming) return warming;
   const needDay = dayStale() && !dayBusy, needGlance = !glance || stale(glance.at, glance.problem ? 1 : 5);
@@ -440,11 +446,11 @@ async function send(text) {
   try {
     // Anything the phone can answer itself (numbers, lockbox codes, addresses, the calendar, booking a time, tasks) is
     // answered at once; the AI only gets what that can't handle.
-    const quick = !asked ? await Promise.race([K.quick(text).catch(() => null), stop]) : null;
+    const quick = !asked ? await Promise.race([K.quick(text, { stopped: () => me.stopped }).catch(() => null), stop]) : null;
     if (quick) {
       status.remove(); add("ai", "", linkify(quick.text)); answer = quick.text;
       history = K.remember(history, text, quick.text);
-      if (/^(Added:|It's not on your calendar yet)/.test(quick.text)) { dayData = null; glance = null; }
+      if (/^(Added:|It's not on your calendar yet)/.test(quick.text)) readAgain();
       busy = false; run = null; $("#mic").disabled = false;
       await say(answer);
       if (handsFree() && view === "talk" && !busy) listen();
@@ -452,12 +458,12 @@ async function send(text) {
     }
     const asking = K.ask(full, history, (name) => { if (me.stopped) return; status.innerHTML = `<span class="busy"></span>${esc(STEP[name] || "Working")}…`; scrollDown(); }, { reply, stopped: () => me.stopped });
     // (Cancelled after something was already written: that's still said.)
-    asking.then((x) => { if (me.stopped) add("note", x.text); }, () => {});
+    asking.then((x) => { if (me.stopped) { add("note", x.text); readAgain(); } }, () => {});
     const r = await Promise.race([stop, asking]);
     history = r.history; answer = r.text;
     status.remove();
     add("ai", "", linkify(r.text));
-    dayData = null; jobsAll = null; glance = null;
+    readAgain(); jobsAll = null;
   } catch (e) {
     status.remove();
     add("err", e.message || "Something went wrong.");
@@ -484,7 +490,7 @@ $("#mic").onclick = listen;
 $("#typebtn").onclick = () => { const f = $("#typeform"); f.hidden = !f.hidden; $("#typebtn").textContent = f.hidden ? "Type instead" : "Hide keyboard"; if (!f.hidden) $("#text").focus(); };
 $("#typeform").onsubmit = (e) => { e.preventDefault(); const t = $("#text").value;
   // A typed yes or no answers the card. Anything else stays in the box until it can be sent.
-  if (openCard && (heardYes(t) || heardNo(t))) { $("#text").value = ""; return openCard(heardYes(t)); }
+  if (openCard && JUST.test(t)) { $("#text").value = ""; return openCard(heardYes(t)); }
   if (busy) return stillWorking();
   $("#text").value = ""; send(t); };
 
@@ -647,7 +653,8 @@ function drawJobWaiting() {
 const CODES = [["lockboxCode", "Lockbox"], ["gateCode", "Gate"], ["alarm", "Alarm"], ["parking", "Parking"], ["pets", "Pets"]];
 function drawJob(fresh) {
   const el = $("#job"), j = jobOpen, top = el.scrollTop, open = fresh ? [] : [...el.querySelectorAll("details[open]")].map((d) => d.dataset.k);
-  const notes = [$("#photo-state"), $("#measure-state")].filter((x) => !fresh && x && !x.hidden).map((x) => [x.id, x.innerHTML]);
+  // (The lines themselves are kept, not copies: photos still being picked or sent write to them when they're done.)
+  const notes = [$("#photo-state"), $("#measure-state")].filter((x) => !fresh && x);
   const codes = CODES.filter(([k]) => j.access?.[k]), codeAge = codes.length && Math.abs(Date.parse(j.accessAsOf) - Date.parse(j.asOf)) > 3600e3 ? K.ageText(j.accessAsOf) : "";
   const days = j.stageSince ? Math.max(0, Math.floor((Date.now() - Date.parse(j.stageSince)) / 864e5)) : null;
   const first = j.contacts.find((c) => c.phone) || j.contacts.find((c) => c.email) || null;
@@ -671,7 +678,7 @@ function drawJob(fresh) {
     <details data-k="claim"><summary>Claim and amounts <span>${esc(j.carrier || "")}</span></summary><div><dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("") || `<dt>Nothing filled in</dt><dd></dd>`}</dl></div></details>
     <button class="btn line" type="button" data-act="talk"><svg><use href="#i-mic"/></svg>Talk about this job</button>`;
   for (const k of open) el.querySelector(`details[data-k="${k}"]`)?.setAttribute("open", "");
-  for (const [id, html] of notes) { const x = document.getElementById(id); if (x) { x.innerHTML = html; x.hidden = false; } }
+  for (const x of notes) document.getElementById(x.id)?.replaceWith(x);
   el.scrollTop = top;
   drawAge(); drawJobWaiting();
 }
@@ -772,7 +779,7 @@ function bookCard(j) {
     const what = f("what").value.trim() || "Appointment", day = f("day").value, time = f("time").value;
     if (!day || !time) return void c.say2("Pick a day and a time.");
     const b = K.booking({ title: `${what} - ${j.name}`, day, time, mins: Number(f("mins").value) || 60, location: j.address, jobNumber: j.jobNumber });
-    return K.calendarCreate(b).then((r) => { dayData = null; glance = null; return K.bookedText(b, r); });
+    return K.calendarCreate(b).then((r) => { readAgain(); return K.bookedText(b, r); });
   });
   c.s.addEventListener("click", (e) => {
     if (!e.target.closest('[data-a="mic"]')) return;
@@ -838,7 +845,7 @@ async function pickStage(j) {
     if (!st) return;
     s.remove();
     if (!confirm(`Move #${j.jobNumber} ${j.name} from ${j.stage} to ${st} in Homebase?`)) return;
-    try { await K.setStage(j.jobNumber, st); jobsAll = null; glance = null; dayData = null; openJob(j.jobNumber); } catch (err) { alert(err.message); }
+    try { await K.setStage(j.jobNumber, st); jobsAll = null; readAgain(); openJob(j.jobNumber); } catch (err) { alert(err.message); }
   };
 }
 

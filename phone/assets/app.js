@@ -42,8 +42,9 @@
 
     async function json(req) {
       let r;
-      // (`offline`: no answer came back, so a write may or may not have landed.)
-      try { r = await io.http(req); } catch (e) { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { offline: true }); }
+      // (`offline`: no answer came back, so a write may or may not have landed. The app gives up at 90 seconds; the limit
+      // here is for an answer that never comes at all, which would hold up everything waiting to send.)
+      try { r = await within(io.http(req), 100000); } catch (e) { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { offline: true }); }
       let j = {};
       try { j = r.body ? JSON.parse(r.body) : {}; } catch { j = {}; }
       return { status: r.status, ok: r.status >= 200 && r.status < 300, json: j, text: r.body || "" };
@@ -87,8 +88,8 @@
       const p = r.project || r;
       const saved = savedJob(n);
       const notes = await hb("GET", `/projects/${id}/notes`).then((x) => x.notes || []).catch(() => null);
-      const access = accessFrom(p);
       const at = new Date().toISOString();
+      const { access, accessAsOf } = mergeAccess(p, saved, at);
       const contacts = (p.contacts || []).map((c) => ({ name: c.name || "", roles: (c.roles || []).join(", ") || (c.isPrimary ? "Primary" : ""), phone: fmtPhone(c.mobile || c.phone || ""), email: c.email || "", company: c.accountName || "" }));
       for (const a of [p.brief?.adjuster1, p.brief?.adjuster2]) if (a && typeof a === "object" && a.name && !contacts.some((c) => c.name === a.name)) contacts.push({ name: a.name, roles: "Adjuster", phone: fmtPhone(a.mobile || a.phone || ""), email: a.email || "", company: "" });
       const job = {
@@ -101,9 +102,7 @@
         proposalAmount: p.money?.proposalAmount ?? null,
         contractAmount: p.money?.contractAmount ?? null,
         contacts,
-        // Lockbox, gate, alarm, parking, pets. When Homebase's answer doesn't carry them, the saved ones stay, with their own date.
-        access: access || saved?.access || {},
-        accessAsOf: access ? at : saved?.accessAsOf || "",
+        access, accessAsOf,
         asOf: at,
         recentNotes: !notes ? saved?.recentNotes || [] : notes.slice(0, 6).map((x) => ({ at: x.postedAt, author: x.author || "", body: String(x.body || "").slice(0, 500) })),
         intakeEmail: `office+${Number(n)}@forefrontteam.com`,
@@ -112,13 +111,19 @@
       return job;
     }
     const ACCESS = ["lockboxCode", "gateCode", "alarm", "parking", "pets"];
-    /** The codes on a job read, or null when the read doesn't carry them at all (blank is an answer; missing isn't). */
-    function accessFrom(p) {
+    /** Lockbox, gate, alarm, parking, pets from a job read. A read that carries a lockbox or gate field, or an access
+     *  block, is the whole answer; otherwise a code it doesn't mention keeps the saved one, with the saved date. */
+    function mergeAccess(p, saved, at) {
       const places = [p, p.brief, p.platform, p.platform?.access, p.access].filter((x) => x && typeof x === "object");
-      if (!places.some((x) => ACCESS.some((k) => k in x))) return null;
-      const out = {};
-      for (const k of ACCESS) for (const x of places) if (x[k] != null && String(x[k]).trim()) { out[k] = String(x[k]).trim(); break; }
-      return out;
+      const whole = places.some((x) => "lockboxCode" in x || "gateCode" in x) || [p.platform?.access, p.access].some((x) => x && typeof x === "object" && ACCESS.some((k) => k in x));
+      const access = {};
+      let kept = false;
+      for (const k of ACCESS) {
+        const v = places.map((x) => x[k]).find((x) => x != null && String(x).trim());
+        if (v != null) access[k] = String(v).trim();
+        else if (!whole && saved?.access?.[k] && !places.some((x) => k in x)) { access[k] = saved.access[k]; kept = true; }
+      }
+      return { access, accessAsOf: kept ? saved.accessAsOf || "" : at };
     }
 
     // ------------------------------------------------------------------ Jobs as last read, for no signal
@@ -250,12 +255,14 @@
     /** After a try whose answer was lost: is it on the job in Homebase already? */
     async function alreadyThere(x, id) {
       const flat = (s) => String(s || "").replace(/\s+/g, " ").trim();
-      const from = Date.parse(x.at) - 10 * 60e3;
+      let from = Date.parse(x.at) - 10 * 60e3;
+      const words = (n) => { const b = flat(n.body); return b.startsWith("🧮") ? b.replace(NOTE_PREFIX, "").replace(/^[^\p{L}\p{N}]+/u, "") : b; };
+      const mine = flat(x.data.body);
       let same;
       try {
-        if (x.kind === "note") same = ((await hb("GET", `/projects/${id}/notes`)).notes || []).filter((n) => flat(n.body).endsWith(flat(x.data.body)) && !(Date.parse(n.postedAt) < from));
-        // (A call only carries its day.)
-        else same = ((await hb("GET", `/projects/${id}/activity`)).activity || []).filter((a) => flat(a.subject) === flat(x.data.subject) && flat(a.who) === flat(x.data.who) && flat(a.details) === flat(x.data.details) && !(String(a.on || "").slice(0, 10) < localDate(new Date(from))));
+        if (x.kind === "note") same = ((await hb("GET", `/projects/${id}/notes`)).notes || []).filter((n) => (flat(n.body) === mine || words(n) === mine.replace(/^[^\p{L}\p{N}]+/u, "")) && !(Date.parse(n.postedAt) < from));
+        // (A call only carries its day, so the same call sent earlier that day is counted too.)
+        else { from = Date.parse(`${localDate(new Date(from))}T00:00:00${offsetOn(localDate(new Date(from)))}`); same = ((await hb("GET", `/projects/${id}/activity`)).activity || []).filter((a) => flat(a.subject) === flat(x.data.subject) && flat(a.who) === flat(x.data.who) && flat(a.details) === flat(x.data.details) && !(String(a.on || "").slice(0, 10) < localDate(new Date(from)))); }
       } catch (e) {
         if (e.offline) throw e;
         if (e.status === 404) return false; // no list to look at: the same Idempotency-Key covers it
@@ -634,7 +641,7 @@
     // The question just asked, so "the Whitlock one" (or "the second one") answers it instead of starting over.
     let pending = null;
     const askWhich = (jobs, run) => { pending = { jobs, run, at: Date.now() }; return { text: whichOne(jobs) }; };
-    async function answerWhich(t) {
+    async function answerWhich(t, o) {
       const p = pending;
       pending = null;
       if (!p || Date.now() - p.at > 3 * 60e3) return null;
@@ -648,7 +655,7 @@
       }
       if (hits.length > 1) return askWhich(hits, p.run);
       if (!hits.length) return null;
-      try { return await p.run(hits[0]); } catch (e) { return { text: e.message }; }
+      try { return await p.run(hits[0], o); } catch (e) { return { text: e.message }; }
     }
 
     /** What a question about a job is asking for. */
@@ -695,12 +702,22 @@
       const saved = savedJob(j.jobNumber);
       // The saved copy is as of the laptop's last sync: when it hasn't got the answer, or it's old, Homebase gets a few
       // seconds to answer; if it can't, the saved answer stands and says how old it is.
-      const old = !!saved && fact.label !== "Address" && Date.now() - Date.parse(saved.asOf) > OLD_CARD;
+      const codes = fact.keys.some((k) => ACCESS.includes(k)), savedAt = codes ? saved?.accessAsOf : saved?.asOf;
+      const old = !!saved && fact.label !== "Address" && Date.now() - Date.parse(savedAt) > OLD_CARD;
       let out = saved && render(jobAsRaw(saved), fact, j), asOf = "";
       if (!out || out.missing || old) {
-        try { out = render(await within(jobFacts(j.jobNumber), saved ? 4000 : 20000), fact, j); } catch (e) {
+        try {
+          let raw = await within(jobFacts(j.jobNumber), saved ? 4000 : 20000);
+          if (codes && saved) {
+            // (A code Homebase's answer doesn't carry isn't "no code": the saved one stands, with its date.)
+            const m = mergeAccess(raw, saved, ""), kept = m.accessAsOf && fact.keys.some((k) => m.access[k]);
+            raw = jobAsRaw({ ...saved, access: m.access });
+            if (kept) asOf = `\nThat's as of ${ageText(m.accessAsOf)}.`;
+          }
+          out = render(raw, fact, j);
+        } catch (e) {
           if (!saved) throw e;
-          asOf = `\nThat's as of ${ageText(saved.asOf)}. I couldn't reach Homebase to check.`;
+          asOf = `\nThat's as of ${ageText(savedAt)}. I couldn't reach Homebase to check.`;
         }
       }
       return { text: `${j.name}${j.address ? ` (${j.address.split(",")[0]})` : ""}\n${out.lines.join("\n") || "Nothing about that in Homebase."}${asOf}` };
@@ -771,19 +788,20 @@
       : r.waiting ? `It's not on your calendar yet (${r.problem}). ${b.title}, ${b.when} is saved on this phone and goes by itself when it can.`
       : `I couldn't add it: ${r.problem} It's under Waiting to send on the home screen.`;
 
-    async function quickBook(t, picked) {
+    async function quickBook(t, picked, o) {
       if (!/^\s*(?:please\s+)?(?:schedule|book|put|add|set up|make)\s+\S/i.test(t) || /\b(note|task|reminder to|to (?:my )?(?:list|tasks))\b/i.test(t) || /\b(invite|with\s+[\w.+-]+@)/i.test(t)) return null;
       // What it is and who/where it's for: the words left once the day, time and length are out.
       const { what: said, prep, who, day, time, mins } = parseBooking(t);
       if (!day || !time || !mins) return null;
       const what = said || "Appointment";
       let job = picked || null;
-      if (who && !job) { const js = await jobsMatching(who); if (js.length > 1) return askWhich(js, (j) => quickBook(t, j)); job = js[0] || null; }
+      if (who && !job) { const js = await jobsMatching(who); if (js.length > 1) return askWhich(js, (j, now) => quickBook(t, j, now)); job = js[0] || null; }
       // A name that only matched the job's street stays in the title.
       const inName = job && jobWords(who).some((w) => wordIn(w, tokens(`${job.jobNumber} ${job.name}`)));
       const extra = job && !picked && !inName && !/\d/.test(who) ? ` (${who})` : "";
       const title = `${what.charAt(0).toUpperCase()}${what.slice(1)}${job ? ` - ${job.name}${extra}` : who ? ` ${prep} ${who}` : ""}`;
       const b = booking({ title, day, time, mins, location: job?.address, jobNumber: job?.jobNumber });
+      if (o?.stopped?.()) return { text: "Okay, I stopped." };
       if (!(await io.confirm("Add this to your calendar?", [b.title, b.when, b.location, "No invites"].filter(Boolean)))) return { text: "Okay, I didn't add it." };
       return { text: bookedText(b, await calendarCreate(b)) };
     }
@@ -799,13 +817,13 @@
     }
 
     /** Tries each quick answer in turn; null means "let the AI do it". Never throws. */
-    async function quick(text) {
+    async function quick(text, o) {
       const t = String(text || "").trim().replace(/[?!.]+$/, "");
       if (!t || t.length > 160) return null;
-      const picked = await answerWhich(t);
+      const picked = await answerWhich(t, o);
       if (picked) return picked;
       for (const f of [quickBook, quickCalendar, quickTasks, quickContact, quickJobFact]) {
-        try { const r = await f(t); if (r) return r; } catch { /* the AI gets it */ }
+        try { if (o?.stopped?.()) return null; const r = await f(t, null, o); if (r) return r; } catch { /* the AI gets it */ }
       }
       return null;
     }
@@ -891,11 +909,11 @@
       for (const [e, p] of onCards) byEmail.set(e, p);
       const list = (await google("GET", `https://gmail.googleapis.com/gmail/v1/users/me/threads?${new URLSearchParams({ q: "in:inbox newer_than:7d -category:promotions -category:social", maxResults: "20" })}`)).threads || [];
       const out = [];
-      let next = 0;
+      let next = 0, missed = null;
       await Promise.all(Array.from({ length: 5 }, async () => {
         while (next < list.length) {
           const t = list[next++];
-          const th = await google("GET", `https://gmail.googleapis.com/gmail/v1/users/me/threads/${t.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=To&metadataHeaders=Message-ID&metadataHeaders=References`).catch(() => null);
+          const th = await google("GET", `https://gmail.googleapis.com/gmail/v1/users/me/threads/${t.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=To&metadataHeaders=Message-ID&metadataHeaders=References`).catch((e) => { missed = e; return null; });
           const last = th?.messages?.at(-1);
           if (!last) continue;
           const h = (n) => last.payload?.headers?.find((x) => x.name.toLowerCase() === n)?.value || "";
@@ -905,7 +923,9 @@
           out.push({ threadId: t.id, at: new Date(Number(last.internalDate) || h("date")).toISOString(), from: person.name, fromEmail: from, messageId: h("message-id"), references: h("references"), subject: h("subject") || "(no subject)", snippet: (last.snippet || "").slice(0, 160), jobNumber: person.jobs?.[0]?.jobNumber || null, job: person.jobs?.[0] ? `#${person.jobs[0].jobNumber} ${person.jobs[0].name}` : "" });
         }
       }));
-      return out.sort((a, b) => b.at.localeCompare(a.at));
+      out.sort((a, b) => b.at.localeCompare(a.at));
+      if (missed) out.missed = missed; // (one that couldn't be read may be waiting on him: said, never taken for "clear")
+      return out;
     }
 
     // ------------------------------------------------------------------ Today
@@ -927,7 +947,7 @@
     async function today(force) {
       const start = new Date(); start.setHours(0, 0, 0, 0);
       const end = new Date(start.getTime() + 2 * 864e5 - 1);
-      const part = async (fn) => { try { return { items: await fn() }; } catch (e) { return { items: [], problem: e.message, offline: !!e.offline }; } };
+      const part = async (fn) => { try { const items = await fn(); return { items, ...(items.missed ? { problem: items.missed.message, offline: !!items.missed.offline } : {}) }; } catch (e) { return { items: [], problem: e.message, offline: !!e.offline }; } };
       const [cal, tk, mail, jobs] = await Promise.all([
         // (Each event carries its own day, worked out the same way as "today", so the screen never guesses.)
         part(async () => (await calendarList(start.toISOString(), end.toISOString())).map((e) => ({ ...e, day: eventDay(e) }))),
@@ -1008,6 +1028,7 @@
       for (const t of d.tasks.items) (t.due && t.due <= d.today ? now : later).push({ id: `t:${t.id}`, kind: "task", task: t.id, list: t.list, title: t.title, sub: !t.due ? "Task" : t.due < d.today ? "Task · overdue" : t.due === d.today ? "Task · due today" : "Task · due tomorrow" });
       for (const j of d.leads.items) if (!j.walk && !walkKnown(j, cardOf(j.jobNumber), d.calendar.items) && !gone(j.jobNumber, "walk")) now.push({ id: `l:${j.jobNumber}`, kind: "job", jobNumber: j.jobNumber, title: `Book a walk with ${j.name}`, sub: `${j.stage}${j.days != null ? ` · ${plural(j.days, "day")}` : ""}` });
       for (const j of d.proposals.items) if (!gone(j.jobNumber, "followup")) (j.days != null && j.days >= 3 ? now : later).push({ id: `p:${j.jobNumber}`, kind: "job", jobNumber: j.jobNumber, title: `Follow up with ${j.name}`, sub: `Proposal out${j.days != null ? ` ${plural(j.days, "day")}` : ""}` });
+      for (const x of later) x.later = true;
       const ticked = new Set(doneToday(d.today)), hidden = removed();
       const items = [...now, ...later].filter((x) => !ticked.has(x.id) && !hidden[hideKey(x)]);
       const problems = [...new Set([d.email, d.calendar, d.tasks, d.leads].map((x) => x.problem).filter(Boolean))];
@@ -1015,7 +1036,7 @@
       const bad = [["email", d.email], ["calendar", d.calendar], ["tasks", d.tasks], ["jobs", d.leads]].filter(([, x]) => x.problem);
       const names = bad.map(([n]) => n);
       const note = !bad.length ? "" : bad.every(([, x]) => x.offline) ? "No signal" : `Couldn't read your ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]}`;
-      return { at: d.at, today: d.today, items, waiting: items.filter((x) => x.warn).length, problems, note };
+      return { at: d.at, today: d.today, items, waiting: items.filter((x) => x.warn).length, problems, note, unread: names };
     }
 
     /**
@@ -1099,10 +1120,11 @@
         if (!(await io.confirm(`Log this call on #${a.jobNumber} in Homebase?`, [`${a.direction === "Inbound" ? "Call from" : "Call to"} ${a.who}`, a.subject, a.details || ""].filter(Boolean)))) return { done: false, reason: "Hunter said no." };
         return wrote(await logCall(a.jobNumber, a));
       }),
-      T("set_stage", "Move a job to another stage in Homebase (for example Scope Walk Scheduled, Estimating, Proposal Submitted). Use Homebase's exact stage name; if unsure, call it anyway and the error lists the stages. Hunter is asked to confirm first.", { jobNumber: N, stage: S }, ["jobNumber", "stage"], async (a) => {
+      T("set_stage", "Move a job to another stage in Homebase (for example Scope Walk Scheduled, Estimating, Proposal Submitted). Use Homebase's exact stage name; if unsure, call it anyway and the error lists the stages. Hunter is asked to confirm first.", { jobNumber: N, stage: S }, ["jobNumber", "stage"], async (a, o) => {
         const all = await stages();
         const want = all.find((x) => x.toLowerCase() === String(a.stage).trim().toLowerCase());
         if (!want) return { done: false, error: `"${a.stage}" isn't a Homebase stage. The stages are: ${all.join(", ")}.` };
+        if (o?.stopped?.()) return { done: false, reason: "Hunter pressed Cancel." };
         if (!(await io.confirm(`Move #${a.jobNumber} to ${want} in Homebase?`, [`New stage: ${want}`]))) return { done: false, reason: "Hunter said no." };
         return { done: true, ...(await setStage(a.jobNumber, want)) };
       }),
@@ -1121,7 +1143,7 @@
       }),
       T("gmail_draft", "Save an email as a DRAFT in Hunter's Gmail (never sends). Give jobNumber to copy the job's Homebase address. Plain text; no signature (Gmail adds his).", { to: { type: "array", items: S }, cc: { type: "array", items: S }, subject: S, body: S, jobNumber: N }, ["to", "subject", "body"], async (a) => {
         // A reply started from an email line goes in that conversation (kept until its draft is made, but only for that person).
-        const reply = replying && (replying.fresh || (a.to || []).some((x) => emailOf(x) === emailOf(replying.to))) ? replying : null;
+        const reply = replying && ((a.to || []).some((x) => emailOf(x) === emailOf(replying.to)) || (replying.fresh && !otherPerson(a.to))) ? replying : null;
         if (reply) a = { ...a, reply, to: [reply.to], cc: (a.cc || []).filter((x) => emailOf(x) !== emailOf(reply.to)) };
         if (!(await io.confirm(reply ? "Save this reply as a draft in Gmail?" : "Save this email as a draft in Gmail?", [`To: ${(a.to || []).join(", ")}`, ...(a.cc?.length ? [`Cc: ${a.cc.join(", ")}`] : []), `Subject: ${reply?.subject ? `Re: ${reply.subject.replace(/^((re|fwd?|fw)\s*:\s*)+/i, "")}` : a.subject}`, a.body]))) return { done: false, reason: "Hunter said no." };
         await gmailDraft(a);
@@ -1189,6 +1211,11 @@ How to answer:
     /** The conversation with a question the phone answered itself added, so the AI knows what was just said. */
     const remember = (history, q, a) => trim([...(history || []), { role: "user", parts: [{ text: q }] }, { role: "model", parts: [{ text: a }] }]);
 
+    /** Addressed to someone he knows who isn't the one being answered ("...and email Bob too"), not a mistyped address. */
+    const otherPerson = (to) => {
+      const known = [...(setup()?.contacts || []).flatMap((p) => p.emails || []), ...(savedCards()?.jobs || []).flatMap((c) => (c.people || []).map((p) => p.email))].map(emailOf);
+      return (to || []).some((x) => emailOf(x) && (known.includes(emailOf(x)) || /@forefrontteam\.com$/.test(emailOf(x))));
+    };
     // The email being answered ("Draft a reply"), until its draft is made.
     let replying = null;
     /**
@@ -1201,7 +1228,7 @@ How to answer:
       // What was written so far. If the AI then fails, he's told what was saved, not just the error (or he'd say it again).
       const did = [];
       const finish = (say) => { contents.push({ role: "model", parts: [{ text: say }] }); return { text: say, history: trim(contents) }; };
-      const halt = (e) => { if (!did.length) throw e; return finish(did.join(" ")); };
+      const halt = (e) => { if (!did.length) throw e; return finish(`${did.join(" ")} The AI stopped after that, so ask again for anything else you wanted.`); };
       for (let step = 0; step < 8; step++) {
         let r;
         try { r = await gemini(contents); } catch (e) { return halt(e); }
@@ -1215,7 +1242,7 @@ How to answer:
           if (o.stopped?.()) out = { done: false, reason: "Hunter pressed Cancel." };
           else {
             onStep?.(c.name, c.args || {});
-            try { out = t ? await t.run(c.args || {}) : { error: `No tool named ${c.name}` }; } catch (e) { out = { error: e.message }; }
+            try { out = t ? await t.run(c.args || {}, o) : { error: `No tool named ${c.name}` }; } catch (e) { out = { error: e.message }; }
           }
           if (out?.done === true && DID[c.name]) did.push(DID[c.name](c.args || {}, out));
           answers.push({ functionResponse: { name: c.name, ...(c.id ? { id: c.id } : {}), response: { result: out } } });

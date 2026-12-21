@@ -20,8 +20,8 @@ function native(saved: Record<string, string>) {
   const store: Record<string, string> = { readAloud: "off", ...JSON.parse(sessionStorage.getItem("kv") || "null") ?? saved };
   const keep = () => sessionStorage.setItem("kv", JSON.stringify(store));
   const T = (w.T = {
-    store, sent: [] as any[], opened: [] as string[], spoken: [] as string[], hears: [] as string[], listens: 0, scans: [] as any[], notes: [] as any[], events: [] as any[], ai: [] as any[], aiDelay: 0,
-    offline: false, googleBad: false, delay: {} as Record<string, number>, calendar: [] as any[], tasks: [] as any[], threads: {} as Record<string, any>,
+    store, sent: [] as any[], opened: [] as string[], spoken: [] as string[], hears: [] as string[], listens: 0, photosDone: () => {}, scans: [] as any[], notes: [] as any[], events: [] as any[], ai: [] as any[], aiDelay: 0,
+    offline: false, googleBad: false, mailBad: false, delay: {} as Record<string, number>, calendar: [] as any[], tasks: [] as any[], threads: {} as Record<string, any>,
     jobs: [["p1", 6001, "Forbes", "412 Maple St, Denver, CO", "Lead"], ["p2", 6002, "Whitlock", "5925 E Evans Ave, Denver, CO", "Estimating"], ["p3", 6003, "McCandless", "19 Foxtail Ln, Boulder, CO", "Proposal Submitted"]] as any[][],
   });
   const brief = (j: any[]) => ({ id: j[0], jobNumber: j[1], name: j[2], address: j[3], stage: j[4] });
@@ -31,7 +31,7 @@ function native(saved: Record<string, string>) {
     if (/oauth2/.test(r.url)) return T.googleBad ? { __status: 400 } : { access_token: "at", expires_in: 3600 };
     if (/\/calendar\//.test(r.url)) { if (r.method === "POST") { T.events.push(body); return {}; } const a = Date.parse(u.searchParams.get("timeMin")!), b = Date.parse(u.searchParams.get("timeMax")!); return { items: T.calendar.filter((e) => Date.parse(e.end.dateTime) > a && Date.parse(e.start.dateTime) < b) }; }
     if (/tasks\.googleapis/.test(r.url)) return /@me\/lists/.test(r.url) ? { items: [{ id: "L" }] } : r.method === "PATCH" ? {} : { items: T.tasks };
-    if (/\/threads\?/.test(r.url)) return { threads: Object.keys(T.threads).map((id) => ({ id })) };
+    if (/\/threads\?/.test(r.url)) return T.mailBad ? { __status: 500 } : { threads: Object.keys(T.threads).map((id) => ({ id })) };
     if (/\/threads\//.test(r.url)) return T.threads[u.pathname.split("/").pop()!];
     if (/\/drive\//.test(r.url)) return { files: [] };
     if (/\/projects\?/.test(r.url)) { const q = (u.searchParams.get("q") || "").toLowerCase(); return { projects: T.jobs.filter((j) => !q || j.join(" ").toLowerCase().includes(q)).map(brief) }; }
@@ -54,7 +54,7 @@ function native(saved: Record<string, string>) {
       back(id, { status: a?.__status ?? 200, body: JSON.stringify(a ?? {}) }, d);
     },
     listen: (id: string) => { T.listens++; const t = T.hears.shift(); if (t !== undefined) back(id, { text: t }); },
-    speak: (t: string) => { T.spoken.push(t); setTimeout(() => w.onSpoken(), 0); }, quiet: () => {}, open: (u: string) => T.opened.push(u), addPhotos: () => {}, pair: () => {},
+    addPhotos: (id: string) => { T.photosDone = () => back(id, { uploaded: 2, failed: 0 }); }, speak: (t: string) => { T.spoken.push(t); setTimeout(() => w.onSpoken(), 0); }, quiet: () => {}, open: (u: string) => T.opened.push(u), pair: () => {},
     scan: (id: string, j: any) => { T.scans.push(j); back(id, { rooms: 0, sent: false }); },
   };
 }
@@ -164,6 +164,33 @@ describe.skipIf(!exe)("the phone's screens", () => {
     await shot("job-offline");
   });
 
+  it("photos picked while the job is being read again still say how it went", async () => {
+    await open(); await job();
+    await page.click('[data-act="photos"]'); await settle();
+    await page.evaluate("void refreshJob(6001)"); await settle();
+    expect(await text("#photo-state")).toContain("Pick or take the photos");
+    await T((t) => t.photosDone()); await settle();
+    expect(await text("#photo-state")).toContain("2 photos added to #6001 Forbes");
+  });
+
+  it("a booking or a part that can't be read doesn't empty Home", async () => {
+    await open(SMALL, { before: busyDay });
+    await T((t) => { t.offline = true; });
+    await page.evaluate("readAgain(); show('home')"); await settle();
+    expect(await text("#h-glance")).toContain("Scope walk - Hendricks");
+    expect(await text("#h-glance")).toContain("order tile");
+    expect(await text("#h-day")).toContain("No signal");
+    // Email fails but a new task arrives: the new one shows too.
+    await T((t) => { t.offline = false; t.tasks.push({ id: "t2", title: "Whitlock - call back", due: "2026-12-21T00:00:00Z" }); t.delay = {}; });
+    await page.evaluate("dayData.items.unshift({ id: 'e:old', kind: 'email', warn: true, title: 'Reply to Dana', sub: '' })");
+    await T((t) => { t.mailBad = true; });
+    await page.evaluate("readAgain(); show('day')"); await settle();
+    const day = await text("#day");
+    expect(day).toContain("Whitlock - call back");
+    expect(day).toContain("Reply to Dana");
+    expect(await text("#d-sub")).toContain("Couldn't read your email");
+  });
+
   it("a slow job never replaces the one he opened after it", async () => {
     await open();
     await T((t) => { t.delay["/projects/p2"] = 3000; });
@@ -189,7 +216,7 @@ describe.skipIf(!exe)("the phone's screens", () => {
     expect(await text("#job-wait")).toContain("Homeowner picked the gray grout.");
     await shot("job-waiting");
     await T((t) => { t.offline = false; });
-    await page.reload(); await settle(); // the app was closed; it goes when opened again
+    await page.reload(); await settle(); await settle(); // (it looks in Homebase first, so a few requests one after another) the app was closed; it goes when opened again
     expect(await T((t) => t.notes)).toEqual([expect.objectContaining({ body: "Homeowner picked the gray grout." })]);
     expect(await T((t) => t.sent.some((r: any) => /generativelanguage/.test(r.url)))).toBe(false);
     expect(await page.locator('[data-n="wait"]').count()).toBe(0);
@@ -240,6 +267,8 @@ describe.skipIf(!exe)("the phone's screens", () => {
     await type("schedule a scope walk with Forbes Thursday at 10");
     await type("make it 11");
     expect(await page.inputValue("#text")).toBe("make it 11");
+    await type("yes but make it 11");
+    expect(await T((t) => t.events.length)).toBe(0);
     await type("no");
     expect(await text("#talk")).toContain("Okay, I didn't add it.");
     expect(await T((t) => t.events.length)).toBe(0);

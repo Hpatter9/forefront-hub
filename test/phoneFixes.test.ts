@@ -167,6 +167,17 @@ describe("job pages from the phone", () => {
     expect(await p.k.getJob(6001)).toMatchObject({ access: { lockboxCode: "1111" }, accessAsOf: "2026-12-20T14:40:00Z", asOf: NOW.toISOString() });
   });
 
+  it("asked for a code Homebase's answer doesn't carry, the saved one is given with its date, not 'no code'", async () => {
+    const old = { store: cards([card(6001, { access: { lockboxCode: "1111" }, syncedAt: "2026-12-12T17:00:00Z" })]) };
+    expect((await phone({ ...old, access: {} }).k.quick("lockbox for Forbes")).text).toBe("Forbes (412 Maple St)\n1111\nThat's as of Dec 12.");
+    // Homebase says it's blank: that's an answer.
+    expect((await phone({ ...old, access: { lockboxCode: null } }).k.quick("lockbox for Forbes")).text).toContain("No lockbox in Homebase");
+    // A job opened today whose codes are old is still said to be old.
+    const p = phone({ ...old, access: {} });
+    await p.k.getJob(6001);
+    expect((await p.k.quick("lockbox for Forbes")).text).toContain("as of Dec 12");
+  });
+
   it("lists the jobs from the saved copies before Homebase is read", () => {
     const p = phone({ store: cards([card(6001), card(6002, { team: { estimator: "Pat Example" } })]) });
     expect(p.k.savedJobs().map((j: any) => [j.jobNumber, j.mine])).toEqual([[6002, false], [6001, true]]);
@@ -230,6 +241,30 @@ describe("notes, calls and bookings that wait for signal", () => {
     expect(k.outbox()).toEqual([]);
   });
 
+  it("the same words already on the job from before don't swallow a new note or call", async () => {
+    const p = phone();
+    p.notes.push({ body: "Walk done", postedAt: NOW.toISOString() });
+    expect((await p.k.logCall(6001, { who: "Dana", subject: "Left a voicemail" })).sent).toBe(true);
+    vi.setSystemTime(NOW.getTime() + 3 * 3600e3);
+    p.net.rule = (r) => (r.method === "POST" && /notes|activity/.test(r.url) ? "off" : undefined);
+    await p.k.logCall(6001, { who: "Dana", subject: "Left a voicemail" });
+    await p.k.addNote(6001, "done");
+    p.net.rule = () => undefined;
+    await p.k.flush();
+    expect(p.activity).toHaveLength(2);
+    expect(p.notes.map((n) => n.body)).toEqual(["Walk done", "done"]);
+  });
+
+  it("a note Homebase shows with Keystone's mark in front is recognised", async () => {
+    const p = phone();
+    p.net.rule = (r) => (r.method === "POST" && /notes/.test(r.url) ? "lost" : undefined);
+    await p.k.addNote(6001, "Gray grout.");
+    p.notes[0].body = "🧮 Estimating hub\nGray grout.";
+    p.net.rule = () => undefined;
+    await p.k.flush();
+    expect(p.notes).toHaveLength(1);
+  });
+
   it("one Homebase refuses waits for him, and doesn't hold up the others", async () => {
     const p = phone();
     p.net.rule = (r) => (r.method === "POST" && r.url.includes("/p1/notes") ? 422 : undefined);
@@ -280,7 +315,7 @@ describe("the AI's answers", () => {
     let n = 0;
     p.net.rule = (r) => (r.url.includes("generativelanguage") && n++ > 0 ? 429 : undefined);
     const r = await p.k.ask("note", []);
-    expect(r.text).toBe("Saved the note on #6001 Forbes.");
+    expect(r.text).toBe("Saved the note on #6001 Forbes. The AI stopped after that, so ask again for anything else you wanted.");
     expect(r.history.at(-1)).toEqual({ role: "model", parts: [{ text: r.text }] });
     expect(p.notes).toHaveLength(1);
   });
@@ -289,6 +324,17 @@ describe("the AI's answers", () => {
     const p = phone({ ai: [calls("add_note", { jobNumber: 6001, body: "Oak." })] });
     await expect(p.k.ask("note", [], undefined, { stopped: () => true })).rejects.toThrow("Nothing was saved");
     expect(p.notes).toHaveLength(0);
+  });
+});
+
+describe("cancelled while the phone is still looking the job up", () => {
+  it("shows no card afterwards", async () => {
+    const p = phone();
+    let stopped = false;
+    p.net.rule = () => { stopped = true; return undefined; };
+    await p.k.quick("schedule a scope walk with Forbes Thursday at 10", { stopped: () => stopped });
+    expect(p.asked).toEqual([]);
+    expect(p.events.size).toBe(0);
   });
 });
 
@@ -315,6 +361,15 @@ describe("email", () => {
   });
 });
 
+describe("a reply that also asks for an email to someone else", () => {
+  it("doesn't send the other person's words to the one being answered", async () => {
+    const p = phone({ ai: [calls("gmail_draft", { to: ["old@example.com"], subject: "Heads up", body: "For the other one" }), calls("gmail_draft", { to: ["nancy@new.example"], subject: "Tile", body: "Monday." }), text("Drafted both.")] });
+    await p.k.ask("reply, and tell the other one too", [], undefined, { reply: { threadId: "t1", messageId: "<m1@example.com>", references: "", subject: "Tile", to: "nancy@new.example" } });
+    expect(p.asked.map((a) => a.lines[0])).toEqual(["To: old@example.com", "To: nancy@new.example"]);
+    expect(p.sent.filter((r) => r.url.endsWith("/drafts")).map((r) => JSON.parse(r.body!).message.threadId)).toEqual([undefined, "t1"]);
+  });
+});
+
 describe("the day and the job list", () => {
   it("an event already under way is today's, and never hides the next appointment", async () => {
     const events = [{ summary: "Office trip", start: { date: "2026-12-20" }, end: { date: "2026-12-24" } }, { summary: "Night shift", start: { dateTime: hour("2026-12-20", 22) }, end: { dateTime: hour("2026-12-21", 2) } }, { summary: "Scope walk", start: { dateTime: hour("2026-12-21", 14) }, end: { dateTime: hour("2026-12-21", 15) }, location: "412 Maple St" }, { summary: "Day off", start: { date: "2026-12-22" }, end: { date: "2026-12-23" } }];
@@ -337,6 +392,13 @@ describe("the day and the job list", () => {
     expect(d.items.map((x: any) => x.title)).toContain("Book a walk with Forbes");
     p.net.rule = (r) => (r.url.includes("oauth2") ? 400 : undefined);
     expect((await p.again().dayList(false)).note).toBe("Couldn't read your email, calendar and tasks");
+  });
+
+  it("one email that couldn't be read is said, not taken for a clear day", async () => {
+    const p = phone({ threads: { t1: {}, t2: {} } });
+    p.net.rule = (r) => (/threads\/t2/.test(r.url) ? 500 : undefined);
+    const d = await p.k.dayList(false);
+    expect([d.note, d.unread]).toEqual(["Couldn't read your email", ["email"]]);
   });
 
   it("a stage moved on the phone shows in the saved lists too", async () => {
