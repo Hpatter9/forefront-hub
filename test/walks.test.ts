@@ -348,18 +348,18 @@ describe("recordings keep to themselves", () => {
     const { rmSync } = await import("node:fs");
     const t = setup(), at = night();
     const f = path.join(t.dir, "Voice 052.m4a");
-    spawnSync(ff, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:r=8000:d=600", "-c:a", "aac", f]);
+    spawnSync(ff, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:r=8000:d=240", "-c:a", "aac", f]);
     utimesSync(f, at, at);
-    const [w] = await scanWalks(t.hub, { transcriber: async () => ({ ...pine(), cuts: [[60, 240]] }) });
+    const [w] = await scanWalks(t.hub, { transcriber: async () => ({ ...pine(), cuts: [[30, 150]] }) });
     let ticks = 0;
     const timer = setInterval(() => ticks++, 5);
     const first = trimWalkAudio(t.hub, w.id);
     expect(await trimWalkAudio(t.hub, w.id)).toMatch(/already being trimmed/);
-    expect(await first).toMatch(/from 10 to 7 min/);
+    expect(await first).toMatch(/from 4 to 2 min/);
     clearInterval(timer);
     expect(ticks).toBeGreaterThan(3); // the rest of Keystone kept running
-    expect(await trimWalkAudio(t.hub, w.id)).toMatch(/from 10 to 7 min/);
+    expect(await trimWalkAudio(t.hub, w.id)).toMatch(/from 4 to 2 min/);
     rmSync(f); // the original is cleared out: only the cut copy is left
-    expect(await trimWalkAudio(t.hub, w.id)).toMatch(/from 7 to 7 min \(long silences cut\)/);
+    expect(await trimWalkAudio(t.hub, w.id)).toMatch(/from 2 to 2 min \(long silences cut\)/);
   });
 });

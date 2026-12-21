@@ -1596,9 +1596,9 @@ async function checkDriveResults(n?: number): Promise<number> {
   };
   return (await pullFromDrive(hub, n, { onIn })).length;
 }
-setInterval(() => {
+setInterval(async () => {
   // Job folders in Google Drive need no Drive permission: Claude's results arrive in the synced folder.
-  const local = hub.cfg.mode === "live" && /[\\/](My Drive|Shared drives)([\\/]|$)/i.test(cfg.jobsRoot);
+  const local = hub.cfg.mode === "live" && (await import("../workflows/driveHandoff.js")).jobsInDrive(hub);
   if (!local && (!hub.drive?.connected() || hub.drive.kind === "mock")) return;
   // (pullFromDrive itself never works on one job twice at a time, so an open card holds up only its own job.)
   asLater(() => checkDriveResults()).catch(() => {});
