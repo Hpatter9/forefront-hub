@@ -1628,7 +1628,7 @@ function runHomebaseChores(list: { kind: string; jobNumber: number }[]) {
     const { uploadToHomebase } = await import("../workflows/files.js");
     for (const c of list) {
       try {
-        if (c.kind === "log") await sync(hub, c.jobNumber);
+        if (c.kind === "log") await sync(hub, c.jobNumber, { auto: true });
         else await uploadToHomebase(hub, c.jobNumber);
       } catch (e) {
         hub.say(`#${c.jobNumber}: ${(e as Error).message}`);

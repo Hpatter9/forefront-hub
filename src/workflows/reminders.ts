@@ -1,4 +1,5 @@
 import { handoffReview } from "./contractSigned.js";
+import { unlogged } from "./sync.js";
 import { intakeAddress } from "../connectors/homebase/types.js";
 import type { Job } from "../core/job.js";
 import type { Hub } from "../hub.js";
@@ -103,8 +104,8 @@ export function reminders(hub: Hub, extras: { needsUpload?: Set<number> } = {}):
     if (textWaiting) out.push({ ...base, kind: "reply", title: `Text: ${textWaiting.text}`, detail: `text from ${textWaiting.from} (answer on your phone)`, days: days(textWaiting.at), why: `${textWaiting.from} texted you ${when(textWaiting.at)} and you haven't answered.` });
     const waitingOnMe = !!(emailWaiting || textWaiting);
 
-    const sent = j.sendoff.drafts.filter((d) => d.sentAt);
-    if (sent.length && !j.sendoff.homebaseLoggedAt) out.push({ ...base, kind: "log", title: "Send-off went out", detail: sent.map((d) => d.kind).join(" + "), days: days(sent[0].sentAt!) });
+    const sent = unlogged(j.sendoff);
+    if (sent.length) out.push({ ...base, kind: "log", title: "Send-off went out", detail: sent.map((d) => d.kind).join(" + "), days: days(sent[0].sentAt!) });
     const unsent = j.sendoff.drafts.filter((d) => !d.sentAt);
     if (unsent.length) out.push({ ...base, kind: "draft", title: unsent.map((d) => d.subject).join("; "), detail: `to ${unsent.flatMap((d) => d.to).join(", ")}`, days: days(unsent[0].createdAt) });
 

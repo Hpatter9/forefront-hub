@@ -124,7 +124,7 @@ export async function sendoff(hub: Hub, jobNumber: number, o: SendoffOptions): P
   const latest = hub.jobs.get(jobNumber);
   hub.jobs.upsert(jobNumber, {
     estimate: { ...latest.estimate, total: total ?? latest.estimate.total },
-    sendoff: { drafts: [...latest.sendoff.drafts, ...drafts], proposalAmount: o.to.includes("homeowner") || latest.sendoff.proposalAmount === undefined ? total : latest.sendoff.proposalAmount, homebaseLoggedAt: null },
+    sendoff: { drafts: [...latest.sendoff.drafts.map((d) => (latest.sendoff.homebaseLoggedAt ? { ...d, logged: true } : d)), ...drafts], proposalAmount: o.to.includes("homeowner") || latest.sendoff.proposalAmount === undefined ? total : latest.sendoff.proposalAmount, homebaseLoggedAt: null },
   });
   hub.jobs.log(jobNumber, `Send-off drafted: ${drafts.map((d) => d.kind).join(" + ")}`);
   hub.say("Review the drafts and send them. Within a minute or so of sending, a card asks to put the proposal in Homebase.");

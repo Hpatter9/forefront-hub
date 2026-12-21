@@ -67,7 +67,9 @@ export function jobsInList<T extends Pickable>(jobs: T[], list: string): { picke
       continue;
     }
     const part = rest.split(/[,;&\n]|\s+and\s+/i)[0];
-    const found = jobsNamed(jobs, part);
+    // "all but Alpha" means the opposite of "Alpha", so it names nobody (unless that's in the job's own name).
+    const others = /\b(?:all|every(?:one|body|thing)?|but|except|others?)\b/i.test(part);
+    const found = jobsNamed(jobs, part).filter((j) => !others || keys(j).some((k) => k.includes(norm(part))));
     if (found.length === 1) take(found[0]);
     else problems.push(found.length ? whichOne(part, found) : `"${part.trim()}" isn't one of the jobs on this card`);
     rest = rest.slice(Math.max(1, part.length));

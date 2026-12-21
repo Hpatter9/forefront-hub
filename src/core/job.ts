@@ -33,6 +33,8 @@ const Draft = z.object({
   attachments: z.array(z.string()).default([]),
   createdAt: z.string(),
   sentAt: z.string().optional(),
+  /** From an earlier send-off that's already in Homebase: a newer one was drafted after it. */
+  logged: z.boolean().optional(),
 });
 
 export const JobSchema = z.object({

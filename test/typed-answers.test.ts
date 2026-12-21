@@ -27,6 +27,17 @@ describe("typed changes on the Proposal Submitted Notes card", () => {
   });
 });
 
+describe("answers that mean the opposite, or just yes or no", () => {
+  it("never reads 'all but' as the one job named", () => {
+    expect(jobsInList(TWO, "all but Walker")).toMatchObject({ picked: [], problems: [expect.stringMatching(/all but Walker/)] });
+    expect(jobsInList([{ n: 8, name: "All Seasons HOA" }, ...TWO], "All Seasons, Mason").picked.map((j) => j.n)).toEqual([8, 4]);
+  });
+  it("keeps '; not ready yet' in the note", () => {
+    expect(texts(applyReply(TWO, "Walker: approved; not ready until Friday"))).toEqual({ 3: "approved; not ready until Friday", 4: "b" });
+    expect(texts(applyReply(TWO, "Walker: approved; not Mason"))).toEqual({ 3: "approved" });
+  });
+});
+
 describe("typed answers on the team card", () => {
   const setup = (...answers: { yes: boolean; reply?: string; expired?: boolean }[]) => {
     const t = testHub(), writes: number[] = [], cards: string[][] = [];

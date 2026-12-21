@@ -182,7 +182,8 @@ export function applyReply<T extends { n: number; name: string; label?: string; 
   const problems: string[] = [];
   let matched = 0;
   const SKIP = /^(?:skip|leave out|don'?t update|not)\s+(.+)$/i;
-  const starts = (x: string) => SKIP.test(x) || (() => { const a = jobAtStart(out, x); return a.jobs.length > 0 && /^\s*:/.test(a.rest); })();
+  // ("...approved; not ready until Friday" is part of the note, "...approved; not Beta" isn't.)
+  const starts = (x: string) => (SKIP.test(x) && (!/^not\b/i.test(x) || jobsInList(out, x.match(SKIP)![1]).picked.length > 0)) || (() => { const a = jobAtStart(out, x); return a.jobs.length > 0 && /^\s*:/.test(a.rest); })();
   const lines: string[] = [];
   for (const l of reply.split(/\n/)) {
     let first = true;
@@ -259,8 +260,9 @@ export async function updateProposalJobs(hub: Hub, o: { force?: boolean } = {}):
   let note = "";
   for (let tries = 0; ; tries++) {
     const answer = await confirmOrReply(hub.approver, card ? `Add a Proposal Submitted Note on ${plan.length} Homebase job${plan.length === 1 ? "" : "s"}?` : `Replace the Proposal Submitted Notes on ${plan.length} Homebase job${plan.length === 1 ? "" : "s"} with the current status?`, note ? [...lines, "", note] : lines);
-    if (!answer.reply && !answer.yes) return { written: 0, skipped: skipped + plan.length };
-    if (!answer.reply) break;
+    const word = answer.reply?.trim() ?? "";
+    if ((!word && !answer.yes) || /^(?:no|nope|none|no thanks?)[.!]?$/i.test(word)) return { written: 0, skipped: skipped + plan.length };
+    if (!answer.reply || /^(?:yes|yep|yeah|ok|okay|sure)[.!]?$/i.test(word)) break;
     const r = applyReply(plan, answer.reply);
     if (r.matched && !r.problem) { plan.splice(0, plan.length, ...r.plan); break; }
     // Not understood: nothing goes in, and the same card comes back saying so (a couple of times at most).

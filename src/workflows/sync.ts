@@ -14,6 +14,9 @@ export interface SyncResult {
 
 const PROPOSAL_SUBMITTED = "Proposal Submitted";
 
+/** The send-off emails that went out and aren't in Homebase yet: not those of an earlier send-off, logged before this one was drafted. */
+export const unlogged = (s: Job["sendoff"]) => (s.homebaseLoggedAt ? [] : s.drafts.filter((d) => d.sentAt && !d.logged && !(s.sentAt && d.sentAt <= s.sentAt)));
+
 /**
  * For every job with send-off drafts: check Gmail for which ones went out. Once one has, ask, then set the proposal
  * amount AND submitted date (the real send date) in Homebase and move the job to Proposal Submitted if it's earlier
@@ -45,8 +48,8 @@ export async function sync(hub: Hub, only?: number, opts: { checkOnly?: boolean;
 
     const res: SyncResult = { jobNumber: job.jobNumber, sent, logged: !!job.sendoff.homebaseLoggedAt };
     results.push(res);
-    const sentDrafts = job.sendoff.drafts.filter((d) => d.sentAt);
-    if (job.sendoff.homebaseLoggedAt || !sentDrafts.length) continue;
+    const sentDrafts = unlogged(job.sendoff);
+    if (!sentDrafts.length) continue;
     if (opts.checkOnly) {
       res.note = "sent; ready to log in Homebase";
       continue;
@@ -65,7 +68,9 @@ export async function sync(hub: Hub, only?: number, opts: { checkOnly?: boolean;
     // The proposal date is when the homeowner got it (or the first email that went, if no homeowner email).
     const proposalDraft = sentDrafts.find((d) => d.kind === "homeowner") ?? sentDrafts.sort((a, b) => a.sentAt!.localeCompare(b.sentAt!))[0];
     // Each job's card on its own: one left unanswered doesn't hold up the rest.
-    cards.push(logSendoff(hub, job, proposalDraft.sentAt!, proposalDraft.attachments[0] ?? "", res).then(() => { if (res.outcome === "skipped") declineSendoff(hub, job.jobNumber, gone); }).finally(release));
+    const card = logSendoff(hub, job, proposalDraft.sentAt!, proposalDraft.attachments[0] ?? "", res).then(() => { if (res.outcome === "skipped") declineSendoff(hub, job.jobNumber, gone); }).finally(release);
+    card.catch(() => {}); // passed on below; one failing while the next job is still being read mustn't stop Keystone
+    cards.push(card);
   }
   // Every card is seen through before a failure on one of them is passed on.
   const failed = (await Promise.allSettled(cards)).find((r): r is PromiseRejectedResult => r.status === "rejected");
@@ -106,6 +111,8 @@ async function logSendoff(hub: Hub, job: Job, sentAt: string, file: string, res:
     if (pastProposal(now.stage) || !sameAmount(now.proposalAmount, hb.proposalAmount)) { moved = CHANGED; continue; }
     const amount = ans.amount ?? offered, stageToo = now.stage !== PROPOSAL_SUBMITTED;
     if (needProposal || ans.typed) await hub.homebase.setProposal(n, { amount, submittedAt: date });
+    // Kept right away: if the stage move fails, the next card offers the amount he chose.
+    if (amount !== offered) hub.jobs.upsert(n, { sendoff: { ...hub.jobs.get(n).sendoff, proposalAmount: amount } });
     if (stageToo) await hub.homebase.setStage(n, PROPOSAL_SUBMITTED, now.stage);
     const latest = hub.jobs.get(n);
     hub.jobs.upsert(n, {

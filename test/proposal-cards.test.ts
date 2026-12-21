@@ -8,6 +8,7 @@ import { EventBus, WebApprover } from "../src/server/events.js";
 import { refreshProposal, refreshProposals } from "../src/workflows/proposalRefresh.js";
 import { checkProposalsSent, readPdfTotal, typedAmount } from "../src/workflows/proposalSent.js";
 import { pullJob } from "../src/workflows/pull.js";
+import { reminders } from "../src/workflows/reminders.js";
 import { sendoff } from "../src/workflows/sendoff.js";
 import { sync } from "../src/workflows/sync.js";
 import { TemplateWriter } from "../src/workflows/writer.js";
@@ -55,7 +56,7 @@ const reply = (id: string) => ({ ...sent(id), from: "sam@example.com", to: ["hun
 describe("an answer typed on a proposal card", () => {
   it("is an amount only when it reads like one", () => {
     for (const [said, n] of [["$7,188.14", 7188.14], ["yes, 7188.14", 7188.14], ["12.5k", 12500], ["it's $950", 950], ["the total is 7,188", 7188], ["no, it's $8,100", 8100], ["Wrong: sent 2 estimates, the total is $7,188.14", 7188.14]] as const) expect(typedAmount(said), said).toBe(n);
-    for (const said of ["No, hold off until Friday the 19th", "no that's option 2 only", "no 3212 was a review copy for Kari", "hold until 12.19", "sent it 12.19 to Kari", "7,18", "not $9,246.00", "wait for the $500 deposit", "between $5,000 and $6,000", ""]) expect(typedAmount(said), said).toBeUndefined();
+    for (const said of ["No, hold off until Friday the 19th", "no that's option 2 only", "no 3212 was a review copy for Kari", "hold until 12.19", "sent it 12.19 to Kari", "7,18", "not $9,246.00", "wait for the $500 deposit", "between $5,000 and $6,000", "take $1,500 off", "$500 more than that", "add $2,000 for paint", "$7,188.14 was the old one", ""]) expect(typedAmount(said), said).toBeUndefined();
   });
 
   it("asks again instead of writing when it can't be read, and says so", async () => {
@@ -77,6 +78,31 @@ describe("an answer typed on a proposal card", () => {
     const [r] = await checkProposalsSent(t.hub);
     expect(r.result).toBe("updated");
     expect(r.amount).toBeGreaterThan(500);
+  });
+});
+
+describe("an amount that looks like something else", () => {
+  it("asks twice about the job's own number, or a tiny amount when there's no estimate to go by", async () => {
+    for (const said of ["No, 9001", "2"]) {
+      const t = setup((_a, _d, i) => (i === 0 ? { yes: false, reply: said } : { yes: false }));
+      await pullJob(t.hub, 9001);
+      googleMail(t.hub, [{ id: "t1", historyId: "1", messages: [sent("m1")] }]);
+      if (said === "2") t.hub.gmail.saveAttachments = async () => [];
+      await checkProposalsSent(t.hub);
+      expect(t.cards[1].action, said).toMatch(/^Save /);
+      expect(t.homebase.writes).toEqual([]);
+    }
+  });
+
+  it("keeps the amount he typed when only the stage move fails", async () => {
+    const t = setup(() => ({ yes: false, reply: "$900" }));
+    await pullJob(t.hub, 9001);
+    t.homebase.setStage = async () => { throw new Error("409"); };
+    googleMail(t.hub, [{ id: "t1", historyId: "1", messages: [sent("m1")] }]);
+    expect((await checkProposalsSent(t.hub))[0]).toMatchObject({ result: "updated", amount: 900 });
+    expect(t.said.join("\n")).toMatch(/\$900\.00, but the stage didn't change \(409\)/);
+    expect(t.hub.jobs.get(9001).stage).not.toBe("Proposal Submitted");
+    expect(await checkProposalsSent(t.hub)).toEqual([]); // no card offering the PDF's amount over his
   });
 });
 
@@ -258,6 +284,38 @@ describe("a send-off that has gone out", () => {
     expect((await sync(t.hub, 9001))[0]).toMatchObject({ logged: true, outcome: "past" });
     expect(t.cards).toEqual([]);
     expect(t.homebase.writes).toEqual([]);
+  });
+
+  it("doesn't log a revised send-off until that one goes out, and then with its own date", async () => {
+    const t = setup(() => ({ yes: true }));
+    const v1 = await drafted(t);
+    t.gmail.markSent(v1.drafts[0].id, "2026-12-01T16:00:00Z");
+    await sync(t.hub, 9001);
+    await t.homebase.setProposal(9001, { amount: 5, submittedAt: "2026-12-01" });
+    const v2 = await sendoff(t.hub, 9001, { to: ["homeowner"], writer: new TemplateWriter(), yes: true });
+    t.homebase.writes.length = 0; t.cards.length = 0;
+    expect(reminders(t.hub).filter((r) => r.kind === "log")).toEqual([]);
+    await sync(t.hub, 9001);
+    expect([t.cards, t.homebase.writes]).toEqual([[], []]);
+    t.gmail.markSent(v2.drafts[0].id, "2026-12-18T16:00:00Z");
+    await sync(t.hub, 9001);
+    expect(t.homebase.writes[0].args).toEqual({ amount: v2.proposalAmount, submittedAt: "2026-12-18" });
+  }, 30_000);
+
+  it("a failure on one job while another is still being checked doesn't take Keystone down", async () => {
+    const t = setup(() => ({ yes: true })), loose: unknown[] = [];
+    const onLoose = (e: unknown) => void loose.push(e);
+    process.on("unhandledRejection", onLoose);
+    try {
+      for (const n of [9001, 9002]) {
+        await pullJob(t.hub, n);
+        t.hub.jobs.upsert(n, { sendoff: { proposalAmount: 900, drafts: [{ id: `d${n}`, kind: "homeowner", to: [], subject: "", messageId: "", attachments: [], createdAt: "2026-12-18T15:00:00Z" }] } });
+      }
+      t.hub.gmail.draftStatus = async () => { await new Promise((r) => setTimeout(r, 60)); return { state: "sent", sentAt: "2026-12-18T16:00:00.000Z" }; };
+      t.homebase.getJob = async () => { throw new Error("Homebase is down"); };
+      await expect(sync(t.hub)).rejects.toThrow("Homebase is down");
+      expect(loose).toEqual([]);
+    } finally { process.off("unhandledRejection", onLoose); }
   });
 
   it("doesn't take silence for a No", async () => {

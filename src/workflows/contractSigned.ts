@@ -138,8 +138,17 @@ function handoffFor(j: Job, s: State, jobs: Job[]): { mine?: Found; maybe?: Foun
   const day = Date.parse(signedAt) ? new Date(signedAt).toISOString().slice(0, 10) : "";
   const unnamed = all.filter((f) => !f.jobs.length && f.to.includes(to)).filter((f) => !day || !Date.parse(f.at) || new Date(f.at).toISOString().slice(0, 10) >= day).sort(newestFirst)[0];
   if (!unnamed) return {};
-  const only = jobs.filter((x) => handoffTo(s, x) === to || x.customer.email.toLowerCase() === to).length < 2;
-  return only || day ? { mine: unnamed } : { maybe: unnamed };
+  // Another job of theirs it could be about: once a signing date tells them apart, one that was signed by then, is at
+  // the hand-off point and has no hand-off of its own.
+  const sentOn = Date.parse(unnamed.at) ? new Date(unnamed.at).toISOString().slice(0, 10) : "";
+  const other = jobs.some((x) => {
+    if (x.jobNumber === j.jobNumber || (handoffTo(s, x) !== to && x.customer.email.toLowerCase() !== to)) return false;
+    if (!day) return true;
+    if (!REVIEW_STAGES.includes(x.stage) || all.some((f) => f.jobs.includes(x.jobNumber))) return false;
+    const signed = s.signed[String(x.jobNumber)]?.at || x.contract.signedAt;
+    return Date.parse(signed) ? !sentOn || new Date(signed).toISOString().slice(0, 10) <= sentOn : pastSigning(x.stage);
+  });
+  return other ? { maybe: unnamed } : { mine: unnamed };
 }
 
 /** Where one job's hand-off stands, from what Keystone already knows (no Gmail or Homebase calls). */
@@ -190,10 +199,18 @@ async function findHandoffs(hub: Hub, known: Found[]): Promise<Found[]> {
     // (A draft is read again: sending it can leave the thread looking the same.)
     if (same.length && same.every((f) => f.state === "sent")) { out.push(...same); continue; }
     const th = await hub.gmail.getThread(t.id).catch(() => null);
+    // Can't be read just now: what was known about it stands.
+    if (!th && known.some((f) => f.threadId === t.id)) { out.push(...known.filter((f) => f.threadId === t.id)); continue; }
     const mails = (th?.messages ?? []).filter((m) => isHandoff(m, me));
+    // Hunter's later replies in the conversation are about the same job, and the hand-off is as old as its first email.
+    const jobsOf = (m: Message) => [...`${m.to.join(" ")} ${m.cc.join(" ")} ${(m.bcc ?? []).join(" ")}`.matchAll(/office\+(\d{3,6})@/gi)].map((x) => Number(x[1]));
+    const named = [...new Set(mails.flatMap(jobsOf))];
+    let first = "";
     for (const m of mails) {
-      const jobs = [...`${m.to.join(" ")} ${m.cc.join(" ")} ${(m.bcc ?? []).join(" ")}`.matchAll(/office\+(\d{3,6})@/gi)].map((x) => Number(x[1]));
-      out.push({ state: m.labelIds?.includes("DRAFT") ? "draft" : "sent", at: isNaN(Date.parse(m.date)) ? t.date : new Date(m.date).toISOString(), threadId: t.id, to: outside(m.to), jobs: [...new Set(jobs)], v });
+      const own = [...new Set(jobsOf(m))], draft = !!m.labelIds?.includes("DRAFT");
+      const at = isNaN(Date.parse(m.date)) ? t.date : new Date(m.date).toISOString();
+      if (!draft && !first) first = at;
+      out.push({ state: draft ? "draft" : "sent", at: draft ? at : first, threadId: t.id, to: outside(m.to), jobs: own.length ? own : named, v });
     }
     // The email itself couldn't be read: go by what the list says.
     if (!th) out.push({ state: (t.labelIds ?? []).includes("DRAFT") && !(t.labelIds ?? []).includes("SENT") ? "draft" : "sent", at: t.date, threadId: t.id, to: outside((t.to ?? "").split(/[,;]/)), jobs: [] });
@@ -228,6 +245,8 @@ let running = false;
  * `draftFor`: the job whose "Draft it now" Hunter pressed; that one is drafted even when an earlier hand-off may exist.
  */
 export async function checkContractsSigned(hub: Hub, o: { draftFor?: number } = {}): Promise<HandoffResult[]> {
+  // "Draft it now" pressed during a background check: his turn comes when that one is done.
+  for (let i = 0; o.draftFor && running && i < 120; i++) await new Promise((r) => setTimeout(r, 500));
   if (running || !hub.cfg.handoff.on) return [];
   running = true;
   const out: HandoffResult[] = [];
@@ -235,8 +254,8 @@ export async function checkContractsSigned(hub: Hub, o: { draftFor?: number } = 
     const state = load(hub);
     // 1. Signed-agreement confirmations: the first time back a year, then the last two weeks.
     const backfill = !state.backfilledAt;
-    let list: ThreadSummary[];
-    if (hub.gmail.kind === "google") list = await hub.gmail.search(`from:office@forefrontteam.com subject:"Your signed" newer_than:${backfill ? "365d" : "14d"}`, backfill ? 100 : 30).catch(() => []);
+    let list: ThreadSummary[], unread = false;
+    if (hub.gmail.kind === "google") list = await hub.gmail.search(`from:office@forefrontteam.com subject:"Your signed" newer_than:${backfill ? "365d" : "14d"}`, backfill ? 100 : 30).catch(() => { unread = true; return []; });
     else list = ((await hub.gmail.listThreads?.({ q: "signed" }).catch(() => ({ threads: [] })))?.threads ?? []);
     const all = allSigns(hub);
     for (const t of list) {
@@ -254,7 +273,7 @@ export async function checkContractsSigned(hub: Hub, o: { draftFor?: number } = 
         }
       }
     }
-    if (backfill) state.backfilledAt = new Date().toISOString();
+    if (backfill && !unread) state.backfilledAt = new Date().toISOString();
 
     // 2. Which hand-offs are already in Gmail. When Gmail can't say, what was known stays and nothing is drafted.
     try {

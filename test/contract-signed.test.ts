@@ -101,6 +101,21 @@ describe("project hand-off once it's signed and the deposit is paid", () => {
     expect((await checkContractsSigned(t.hub, { draftFor: 9302 })).map((r) => r.jobNumber)).toEqual([9302]);
   });
 
+  it("an unnamed hand-off isn't claimed by two signed jobs, and a reply in a named one stays with its job", async () => {
+    const signed = (t: ReturnType<typeof twoJobs>, n: number, at: string) => t.hub.jobs.upsert(n, { contract: { signedAt: at, depositPaid: true, depositPaidAt: at, fields: [] } });
+    const t = twoJobs([{ id: "h1", date: "2026-10-12T16:00:00Z" }]);
+    signed(t, 9301, "2026-09-01"); signed(t, 9302, "2026-10-10");
+    expect(await checkContractsSigned(t.hub)).toEqual([]);
+    expect([t.line(9301).status, t.line(9302).status]).toEqual(["ready", "ready"]);
+
+    const r = twoJobs([{ id: "h1", bcc: ["office+9301@forefrontteam.com"] }]);
+    signed(r, 9301, "2026-05-01"); signed(r, 9302, "2026-10-10");
+    const get = r.hub.gmail.getThread;
+    r.hub.gmail.getThread = async (id: string) => { const th = await get(id); return id === "h1" ? { ...th, messages: [...th.messages, { ...th.messages[0], id: "h1b", bcc: [], date: "2026-11-01T16:00:00Z", subject: "Re: Project Handoff" }] } : th; };
+    expect((await checkContractsSigned(r.hub)).map((x) => x.jobNumber)).toEqual([9302]);
+    expect([r.line(9301).status, r.line(9302).status]).toEqual(["sent", "drafted"]);
+  });
+
   it("offers a deleted draft again without drafting it by itself", async () => {
     const t = twoJobs([{ id: "h1", bcc: ["office+9301@forefrontteam.com"] }]);
     await checkContractsSigned(t.hub);

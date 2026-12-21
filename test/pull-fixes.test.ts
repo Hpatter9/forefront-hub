@@ -23,6 +23,11 @@ describe("pulling a job from Homebase", () => {
     const oak = { id: "5600002", name: "BSmith - 88 Oak St - Denver - Recon" }, vine = { id: "5600003", name: "ASmith - 1420 Vine Street - Denver - Recon" };
     expect(await new DocuSketch(mailbox([oak]), "").findDelivery({ name: "Smith", address: "1420 Vine St, Denver, CO" })).toBeNull();
     expect((await new DocuSketch(mailbox([oak, vine]), "").findDelivery({ name: "Smith", address: "1420 Vine Ct, Denver, CO" }))?.projectId).toBe("5600003");
+    // An email whose project name can't be read counts when the whole street address found it, not a last name.
+    const bare = (hit: string) => ({ search: async (q: string) => (q.includes(hit) ? [{ id: "x", subject: "Sketch request for the project 5600009 delivered", date: "2026-11-01" }] : []), getThread: async () => ({ id: "x", messages: [{ body: "Delivered." }] }) }) as any;
+    const smith = { name: "Smith", address: "1420 Vine St, Denver, CO" };
+    expect((await new DocuSketch(bare('"1420 Vine St"'), "").findDelivery(smith))?.projectId).toBe("5600009");
+    expect(await new DocuSketch(bare("Smith"), "").findDelivery(smith)).toBeNull();
     const { hub } = testHub();
     await pullJob(hub, 9001);
     hub.jobs.upsert(9001, { docusketchProjectId: "5600002" });

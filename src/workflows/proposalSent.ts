@@ -69,7 +69,8 @@ export function typedAmount(reply: string | undefined): number | undefined {
   const value = (m: RegExpMatchArray) => { const n = Number(m[2].replace(/,/g, "")) * (m[3] ? 1000 : 1); return n > 0 ? Math.round(n * 100) / 100 : undefined; };
   const alone = said.match(new RegExp(`^(?:${LEAD_IN}\\b[\\s,:-]*)*${FIGURE}\\s*(?:dollars)?[\\s.!]*$`, "i"));
   if (alone) return value(alone);
-  if (said !== text || /\b(?:not|don'?t|do not|hold|wait|skip|never|later|until|cancel|stop|leave)\b/i.test(text)) return undefined;
+  // "Hold off", or a change to the price rather than the price ("take $1,500 off", "$500 more than that").
+  if (said !== text || /\b(?:not|don'?t|do not|hold|wait|skip|never|later|until|cancel|stop|leave|off|more|less|add|plus|minus|extra|deduct|subtract|discount|reduce|deposit|old|previous|earlier)\b/i.test(text)) return undefined;
   const money = [...text.matchAll(new RegExp(`(?<![\\d.,])${FIGURE}`, "gi"))].filter((m) => m[1] || (/\.\d{2}$/.test(m[2]) && Number(m[2].replace(/,/g, "")) >= 100));
   return money.length === 1 ? value(money[0]) : undefined;
 }
@@ -102,9 +103,9 @@ export async function askAmount(hub: Hub, action: string, details: string[], off
     if (/^(?:yes|yep|yeah|ok|okay|sure)[.!]?$/i.test(ans.reply.trim())) return { answer: "yes", amount: offered };
     const typed = typedAmount(ans.reply);
     if (typed === undefined) { note = `Keystone couldn't read "${ans.reply.slice(0, 80)}" as an amount, so nothing was changed. Press Yes or No, or type just the amount (for example 7188.14).`; continue; }
-    // Far off the estimate: most likely a typo or another number.
-    if (offered && (typed < offered * 0.2 || typed > offered * 5)) {
-      const sure = await confirmOrReply(hub.approver, `Save ${usd(typed)} as the proposal amount?`, [`You typed "${ans.reply.slice(0, 80)}". The estimate is ${usd(offered)}.`, action]);
+    // Far off the estimate (or tiny, with no estimate to go by), or the job's own number: most likely a typo or another number.
+    if ((offered ? typed < offered * 0.2 || typed > offered * 5 : typed < 100) || action.includes(`#${typed} `)) {
+      const sure = await confirmOrReply(hub.approver, `Save ${usd(typed)} as the proposal amount?`, [`You typed "${ans.reply.slice(0, 80)}".${offered ? ` The estimate is ${usd(offered)}.` : ""}`, action]);
       if (sure.expired) return { answer: "waiting" };
       if (!sure.yes) { note = `${usd(typed)} wasn't saved. Press Yes or No, or type the right amount.`; continue; }
     }
@@ -254,8 +255,9 @@ async function settle(hub: Hub, p: SentProposal): Promise<ProposalResult> {
   const out = (result: ProposalResult["result"], extra: Partial<ProposalResult> = {}): ProposalResult => ({ jobNumber: n, messageId: p.messageId, result, ...extra });
   const job = hub.jobs.get(n);
   // A send-off Keystone drafted itself is logged by `sync`, with the amount it was drafted for: right away, from here.
-  if (p.header && job.sendoff.drafts.some((d) => d.messageId === p.header)) {
-    if (job.sendoff.homebaseLoggedAt) return out("already");
+  const draft = p.header ? job.sendoff.drafts.find((d) => d.messageId === p.header) : undefined;
+  if (draft) {
+    if (job.sendoff.homebaseLoggedAt || draft.logged) return out("already");
     if (job.sendoff.proposalAmount) {
       const r = (await sync(hub, n, { auto: true, claimed: true }))[0];
       return out(r?.outcome ?? "waiting", { amount: r?.amount });
@@ -298,15 +300,23 @@ async function settle(hub: Hub, p: SentProposal): Promise<ProposalResult> {
     if (pastProposal(now.stage) || !sameAmount(now.proposalAmount, hb.proposalAmount)) { moved = CHANGED; continue; }
     const stageToo = now.stage !== PROPOSAL_SUBMITTED;
     if (needProposal || ans.typed) await hub.homebase.setProposal(n, { amount, submittedAt: date });
-    if (stageToo) await hub.homebase.setStage(n, PROPOSAL_SUBMITTED, now.stage);
+    let stuck = "";
+    if (stageToo) {
+      try { await hub.homebase.setStage(n, PROPOSAL_SUBMITTED, now.stage); }
+      catch (e) {
+        // His own amount is in already: asking again would offer the PDF's amount over it.
+        if (!ans.typed) throw e;
+        stuck = `the stage didn't change (${(e as Error).message}). Move the job to ${PROPOSAL_SUBMITTED} on its page`;
+      }
+    }
     const latest = hub.jobs.get(n);
     hub.jobs.upsert(n, {
-      stage: PROPOSAL_SUBMITTED,
+      ...(stuck ? {} : { stage: PROPOSAL_SUBMITTED }),
       estimate: { ...latest.estimate, status: "sent" },
       sendoff: { ...latest.sendoff, proposalAmount: amount, sentAt: p.sentAt, homebaseLoggedAt: new Date().toISOString() },
     });
-    hub.jobs.log(n, `Homebase: proposal ${usd(amount)} on ${date}${stageToo ? `, stage -> ${PROPOSAL_SUBMITTED}` : ""}`);
-    hub.say(`#${n} ${job.name}: Homebase now shows the proposal at ${usd(amount)}${stageToo ? ` and the job is at ${PROPOSAL_SUBMITTED}` : ""}.`);
+    hub.jobs.log(n, `Homebase: proposal ${usd(amount)} on ${date}${stageToo && !stuck ? `, stage -> ${PROPOSAL_SUBMITTED}` : ""}`);
+    hub.say(`#${n} ${job.name}: Homebase now shows the proposal at ${usd(amount)}${stuck ? `, but ${stuck}` : stageToo ? ` and the job is at ${PROPOSAL_SUBMITTED}` : ""}.`);
     return out("updated", { amount });
   }
   return out("waiting");

@@ -64,7 +64,7 @@ export async function fixTeams(hub: Hub, o: { now?: boolean } = {}): Promise<{ c
       const ask = () => confirmOrReply(hub.approver, `Set ${t.estimator} as Estimator and ${t.projectManager} as PM on ${list.length} Homebase job${list.length === 1 ? "" : "s"}?`, note ? [...lines, note] : lines);
       const ans = o.now ? await ask() : await asLater(ask);
       if (ans.expired) return { changed: 0, refused: [], asked: true };
-      if (ans.yes) break;
+      if (ans.yes || /^(?:yes|yep|yeah|ok|okay|sure)[.!]?$/i.test(ans.reply?.trim() ?? "")) break;
       if (!ans.reply || /^(no|nope|none|no thanks?)[.!]?$/i.test(ans.reply.trim())) { leave(list); return { changed: 0, refused: [], asked: true }; }
       const named = ans.reply.match(/^(?:yes|ok|okay|sure)?[\s,.]*(?:but\s+)?skip\s+([\s\S]+)$/i);
       const r = named ? jobsInList(names, named[1]) : { picked: [], problems: ["your answer has to be Yes, No, or \"skip\" and the job names"] };

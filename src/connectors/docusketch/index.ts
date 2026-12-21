@@ -53,8 +53,9 @@ export class DocuSketch implements SketchSource {
         if (!projectId || looked.has(hit.id)) continue;
         looked.add(hit.id);
         const projectName = nameIn((await this.mail.getThread(hit.id)).messages[0]?.body ?? "");
-        // Two customers can share a last name: only a project at this job's house number is this job's.
-        if (!atAddress(projectName, job.address)) continue;
+        // Two customers can share a last name: only a project at this job's house number is this job's. (An email whose
+        // project name can't be read still counts when it was found by the whole street address.)
+        if (!atAddress(projectName, job.address) && !(!projectName && t !== job.name && /^\d+\s/.test(street))) continue;
         return { projectId, projectName, deliveredAt: hit.date, threadId: hit.id, portalUrl: "https://app.docusketch.com/portal-cc/projects" };
       }
     }
