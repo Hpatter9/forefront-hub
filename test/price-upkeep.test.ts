@@ -70,4 +70,16 @@ describe("a rate sheet that's a problem", () => {
     expect(await offerRateSheets(hub)).toBe(0);
     expect(newRateSheets(hub)).toHaveLength(1);
   });
+
+  it("a typed answer that isn't yes or no doesn't load it or turn it down for good", async () => {
+    const { hub, put } = downloads();
+    put("PRICELIST_DENVER_DEC26.pdf");
+    hub.approver = { confirm: async () => false, confirmOrReply: async () => ({ yes: false, reply: "is this the new one?" }) };
+    const shown: string[] = [];
+    hub.notice = (m) => shown.push(m);
+    expect(await offerRateSheets(hub)).toBe(0);
+    expect(shown.join()).toMatch(/only takes yes or no/);
+    expect(newRateSheets(hub)).toEqual([]);
+    expect(newRateSheets(hub, Date.now() + 25 * 3600e3)).toHaveLength(1);
+  });
 });

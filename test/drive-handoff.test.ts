@@ -281,4 +281,18 @@ describe("a hand-off when the job folders are in Google Drive", () => {
       expect(read(9002, "estimate/estimate.json")).toBe('{"old":1}');
     });
   });
+
+  it("takes a plain typed yes, and says on screen when a typed answer wasn't used", async () => {
+    await inDrive(async ({ hub, put }) => {
+      put(9001, "estimate/estimate.json", '{"v":1}');
+      put(9001, "from-claude/estimate.json", '{"v":2}');
+      const shown: string[] = [];
+      hub.notice = (m) => shown.push(m);
+      (hub.approver as FixedApprover).reply = "yes but change the tile";
+      expect(await pullFromDrive(hub, 9001)).toEqual([]);
+      expect(shown.join()).toMatch(/yes but change the tile.*wasn't a yes/);
+      (hub.approver as FixedApprover).reply = "Yes please, bring it in.";
+      expect(await pullFromDrive(hub, 9001)).toHaveLength(1);
+    });
+  });
 });

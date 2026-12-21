@@ -37,12 +37,14 @@ function currentPdfs(hub: Hub, n: number): string[] {
   const found = kinds.filter((f): f is string => !!f);
   return found.length ? found : all.filter((f) => ESTIMATE_PDF.test(f)).slice(0, 2);
 }
-/** The Xactimate PDFs to convert: the ones named like it in files/ and email/, else whatever PDFs are in files/. */
+/** The Xactimate PDFs to convert: the ones named like it in files/ and email/ (Xactimate's own exports are "SMITH-DENVER-RC.pdf"), else whatever PDFs are in files/. */
 function xactimatePdfs(hub: Hub, n: number): string[] {
   const files = hub.jobs.files(n, "files", /\.pdf$/i);
-  const named = [...files, ...hub.jobs.files(n, "email", /\.pdf$/i)].filter((f) => /xactimate|estimate|esx|carrier|insur/i.test(path.basename(f)) && !/ - (Reconstruction|Itemized) [^/\\]*$/i.test(f)); // (not our own documents)
+  const named = [...files, ...hub.jobs.files(n, "email", /\.pdf$/i)].filter((f) => /xactimate|estimate|esx|carrier|insur|[-_ ]RC\b/i.test(path.basename(f)) && !/ - (Reconstruction|Itemized) [^/\\]*$/i.test(f)); // (not our own documents)
   return (named.length ? named : files).slice(0, 3);
 }
+/** Whether the job has what an action works on (the page asks before sending without it). */
+export const handoffHas = (hub: Hub, n: number) => ({ estimate: hub.jobs.files(n, "estimate", /^estimate\.json$/i).length > 0 || currentPdfs(hub, n).length > 0, xactimate: xactimatePdfs(hub, n).length > 0 });
 
 export function handoffPrompt(hub: Hub, n: number, action: HandoffAction, note = "", /** The files just put together for this very request (handoffPackage), when they were. */ justPacked?: string[]): { prompt: string; attach: string[] } {
   const j = hub.jobs.exists(n) ? hub.jobs.get(n) : null;

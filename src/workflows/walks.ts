@@ -290,11 +290,18 @@ export async function matchWalk(hub: Hub, at: Date, notes: Pick<WalkNotes, "addr
 const retries = new Map<string, number>();
 /** Recordings waiting for Gemini's free limit to reset (id -> when to try again). */
 const heldUntil = new Map<string, number>();
-/** The free limit is used up (not just busy): how long to wait, or 0. The daily one resets at midnight Pacific. */
-function limitWait(msg: string, now: Date): number {
+/** Recordings he pressed Transcribe on that had to wait: done after the wait even if they're from before set-up. */
+const askedFor = new Set<string>();
+/**
+ * The free limit is used up (not just busy): how long to wait, or 0. The daily one resets at midnight Pacific; when
+ * one of Keystone's Gemini models is free sooner (it was only busy), that's soon enough.
+ */
+function limitWait(hub: Hub, msg: string, now: Date): number {
   if (/per-minute/i.test(msg)) return 0;
-  if (/daily|per ?day/i.test(msg)) return restFor("daily quota", now);
-  return /quota|resting right now/i.test(msg) ? 3600e3 : 0;
+  const wait = /daily|per ?day/i.test(msg) ? restFor("daily quota", now) : /quota|resting right now/i.test(msg) ? 3600e3 : 0;
+  if (!wait) return 0;
+  const free = ((hub.gemini as { status?: () => { resting: { until: string }[] } } | undefined)?.status?.().resting ?? []).map((x) => Date.parse(x.until) - now.getTime()).filter((x) => x > 0);
+  return Math.max(60_000, Math.min(wait, ...free));
 }
 
 const holding = (hub: Hub) => path.join(hub.cfg.stateDir, "walks");
@@ -334,6 +341,14 @@ function freeBase(dir: string, base: string): string {
     if (!files.some((f) => f.startsWith(`${b.toLowerCase()}.`))) return b;
   }
 }
+/**
+ * Notes this same recording already has in the folder that no recording in the list claims (its record was dropped or
+ * became an error when it was done over): replaced, not left beside a second copy.
+ */
+function orphanedNotes(hub: Hub, dir: string, base: string, w: Walk): string | undefined {
+  const claimed = new Set(walks(hub).filter((x) => x.id !== w.id && x.jobNumber === w.jobNumber).map((x) => x.notesFile));
+  return readdirSync(dir).filter((f) => f.endsWith(".md") && (f === `${base}.md` || f.startsWith(`${base} (`)) && !claimed.has(`notes/walks/${f}`)).find((f) => readFileSync(path.join(dir, f), "utf8").includes(`\nSource: ${w.name} (recorded`));
+}
 /** Two recordings filed under one name by an older version: neither may take the other's files with it. */
 const sharesFiles = (list: Walk[], w: Walk) => !!w.notesFile && list.some((x) => x.id !== w.id && x.jobNumber === w.jobNumber && x.notesFile === w.notesFile);
 /** The copies of a recording's audio beside its notes ("<base>.m4a", "<base>.mp3"). */
@@ -354,7 +369,9 @@ function fileToJob(hub: Hub, w: Walk, md: string, own?: string): Walk {
   const n = w.jobNumber!;
   const dir = hub.jobs.path(n, "notes", "walks");
   mkdirSync(dir, { recursive: true });
-  const base = own?.startsWith("notes/walks/") ? path.basename(own, ".md") : freeBase(dir, `${stamp(new Date(w.recordedAt))} walk`);
+  const named = `${stamp(new Date(w.recordedAt))} walk`;
+  const mine = own?.startsWith("notes/walks/") ? own : orphanedNotes(hub, dir, named, w);
+  const base = mine ? path.basename(mine, ".md") : freeBase(dir, named);
   writeFileSync(path.join(dir, `${base}.md`), md);
   const whole = existsSync(w.file);
   if (whole) copyFileSync(w.file, path.join(dir, `${base}${path.extname(w.file).toLowerCase()}`));
@@ -379,7 +396,7 @@ export async function scanWalks(hub: Hub, opts: { now?: Date; transcriber?: (fil
     const id = `${path.basename(file)}:${s.size}`;
     if (opts.only && path.basename(file) !== opts.only) continue;
     const old = opts.only && opts.redo ? list.find((x) => x.id === id) : undefined;
-    if ((seen.has(id) && !old) || skipReason(hub, s, now, !!opts.only)) continue;
+    if ((seen.has(id) && !old) || skipReason(hub, s, now, !!opts.only || askedFor.has(id))) continue;
     if (!opts.only && (heldUntil.get(id) ?? 0) > now.getTime()) continue; // the free limit hasn't reset yet
     const at = recordedAt(path.basename(file), s.mtime);
     let w: Walk = { id, file, name: path.basename(file), recordedAt: at.toISOString(), status: "error", processedAt: now.toISOString() };
@@ -410,11 +427,20 @@ export async function scanWalks(hub: Hub, opts: { now?: Date; transcriber?: (fil
     } catch (e) {
       const msg = (e as Error).message;
       // Gemini busy or the connection dropped: leave it for the next sync (up to 6 tries) instead of giving up.
-      const wait = limitWait(msg, now);
-      if (wait) {
+      const wait = limitWait(hub, msg, now);
+      // Doing one over didn't work: the notes it already has stay on the job, and so does its place in the list.
+      const kept = old && walks(hub).find((x) => x.id === id);
+      if (kept && kept.status !== "error") {
+        const said = `Couldn't transcribe ${w.name} again: ${wait ? "Gemini's free limit is used up" : msg}. The notes it already had are kept; press Transcribe again later.`;
+        hub.say(said);
+        hub.notice?.(said);
+        continue;
+      }
+      if (wait && !old) {
+        if (opts.only) askedFor.add(id);
         // The free limit is used up: that's not this recording's fault, so it never counts toward giving up.
         heldUntil.set(id, now.getTime() + wait);
-        hub.say(`Walk recording ${w.name}: Gemini's free limit is used up. Keystone will try it again ${wait > 2 * 3600e3 ? "after it resets at midnight Pacific" : "in about an hour"}.`);
+        hub.say(`Walk recording ${w.name}: Gemini's free limit is used up. Keystone will try it again ${wait > 2 * 3600e3 ? "after it resets at midnight Pacific" : "within a couple of hours"}.`);
         continue;
       }
       const tries = (retries.get(id) ?? 0) + 1;
@@ -427,6 +453,7 @@ export async function scanWalks(hub: Hub, opts: { now?: Date; transcriber?: (fil
       hub.say(`Walk recording ${w.name}: ${msg}`);
     }
     heldUntil.delete(id);
+    askedFor.delete(id);
     fresh.push(w);
     putWalk(hub, w);
     // The job's copy of the audio, cut down to the walk (silences and what Gemini marked as not the walk).
@@ -458,7 +485,7 @@ export function walkFolder(hub: Hub, now = new Date()): { name: string; at: stri
     .map((file) => {
       const s = statSync(file);
       const walk = list.find((w) => w.id === `${path.basename(file)}:${s.size}`);
-      return { name: path.basename(file), at: (walk ? new Date(walk.recordedAt) : recordedAt(path.basename(file), s.mtime)).toISOString(), sizeMb: Math.round(s.size / 104857.6) / 10, walk, waiting: walk ? undefined : (heldUntil.get(`${path.basename(file)}:${s.size}`) ?? 0) > now.getTime() ? "Gemini's free limit is used up: it's tried again when that resets (midnight Pacific), or press Transcribe." : skipReason(hub, s, now) || "Waiting for the next sync." };
+      return { name: path.basename(file), at: (walk ? new Date(walk.recordedAt) : recordedAt(path.basename(file), s.mtime)).toISOString(), sizeMb: Math.round(s.size / 104857.6) / 10, walk, waiting: walk ? undefined : (heldUntil.get(`${path.basename(file)}:${s.size}`) ?? 0) > now.getTime() ? "Gemini's free limit is used up: it's tried again when that resets (midnight Pacific at the latest), or press Transcribe." : skipReason(hub, s, now) || "Waiting for the next sync." };
     })
     .sort((a, b) => b.at.localeCompare(a.at))
     .slice(0, 200);
@@ -568,6 +595,7 @@ export async function trimWalkAudio(hub: Hub, id: string): Promise<string> {
   const copy = [path.extname(w.file).toLowerCase(), ".m4a"].map((e) => base + e).find((f) => existsSync(f));
   if (!original && !copy) return "";
   trimming.add(id);
+  let moved = false;
   // (Worked on in the temp folder: the job's own files stay free to be moved or removed meanwhile.)
   const work = mkdtempSync(path.join(os.tmpdir(), "keystone-trim-"));
   try {
@@ -583,7 +611,7 @@ export async function trimWalkAudio(hub: Hub, id: string): Promise<string> {
     if (before && after < Math.min(30, before * 0.1)) return "The audio copy was left whole: trimming would have left almost nothing.";
     // Moved to another job, done over or removed while this ran: leave what's there now alone.
     const now = walks(hub).find((x) => x.id === id);
-    if (!now || now.jobNumber !== w.jobNumber || now.notesFile !== w.notesFile || now.processedAt !== w.processedAt) return "";
+    if (!now || now.jobNumber !== w.jobNumber || now.notesFile !== w.notesFile || now.processedAt !== w.processedAt) { moved = true; return ""; }
     copyFileSync(tmp, out);
     const wholeCopy = base + path.extname(w.file).toLowerCase();
     if (wholeCopy !== out && existsSync(wholeCopy)) rmSync(wholeCopy);
@@ -594,6 +622,8 @@ export async function trimWalkAudio(hub: Hub, id: string): Promise<string> {
   } finally {
     trimming.delete(id);
     rmSync(work, { recursive: true, force: true });
+    // Its copy in the job it's in now still needs trimming (that was turned away while this ran).
+    if (moved) trimWalkAudio(hub, id).then((said) => { if (said) hub.say(`${w.name}: ${said}`); }).catch((e) => hub.say(`${w.name}: the audio copy couldn't be trimmed (${(e as Error).message})`));
   }
 }
 

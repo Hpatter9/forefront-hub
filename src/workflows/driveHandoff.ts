@@ -252,7 +252,9 @@ async function askAndBringIn(hub: Hub, job: number, fresh: Found[]): Promise<{ j
   if (answer === "expired") return null; // nobody answered: it's asked again later
   if (answer === "no") {
     updateJob(hub, job, (t) => { t.declined = { ...(t.declined ?? {}), ...Object.fromEntries(fresh.map((f) => [f.id, f.modifiedTime])) }; });
-    hub.say(`Left Claude's files for #${job} in Google Drive${typed ? ` (your typed answer, "${typed.slice(0, 80)}", wasn't a yes; tell your AI chat what to change)` : ""}. Press "Get what the AI made" on the job when you want them.`);
+    const said = `Left Claude's files for #${job} in Google Drive${typed ? ` (your typed answer, "${typed.slice(0, 80)}", wasn't a yes; tell your AI chat what to change)` : ""}. Press "Get what the AI made" on the job when you want them.`;
+    hub.say(said);
+    if (typed) hub.notice?.(said);
     return null;
   }
   // The folder as it is now: files the AI saved (or saved over) while the card waited come in with this yes.

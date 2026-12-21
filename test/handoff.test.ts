@@ -128,4 +128,16 @@ describe("what goes in the hand-off folder", () => {
     expect(r.brief).not.toContain("The hall floor is cupping");
     void hub;
   });
+
+  it("Convert knows Xactimate's own file names, and counts one that came by email", async () => {
+    const { handoffHas } = await import("../src/workflows/claudeHandoff.js");
+    const { hub, put, send } = await job();
+    const n = 6100;
+    expect(handoffHas(hub, n)).toEqual({ estimate: false, xactimate: false });
+    put("email/Carrier Xactimate.pdf", "%PDF c");
+    expect(handoffHas(hub, n).xactimate).toBe(true);
+    put("files/Roofer estimate.pdf", "%PDF r");
+    put("files/SAMPLE-DENVER-RC.pdf", "%PDF s");
+    expect((await send("convert")).files).toEqual(expect.arrayContaining(["SAMPLE-DENVER-RC.pdf", "Carrier Xactimate.pdf"]));
+  });
 });

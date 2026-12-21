@@ -101,13 +101,20 @@ export async function offerRateSheets(hub: Hub): Promise<number> {
   for (const sheet of newRateSheets(hub)) {
     if (offering.has(sheet.key)) continue; // its card is still waiting
     offering.add(sheet.key);
-    const { answer } = await asLater(() => askCard(hub, "Load this Xactimate price list into the estimator?", [
+    const { answer, typed } = await asLater(() => askCard(hub, "Load this Xactimate price list into the estimator?", [
       `Found in Downloads: ${path.basename(sheet.items)}`,
       sheet.components ? `With its components: ${path.basename(sheet.components)}` : "No components PDF beside it",
       sheet.trade ? `With its trade summary: ${path.basename(sheet.trade)}` : "No trade summary beside it",
       "The estimator prices from it from now on; the same market's older month is removed.",
     ])).finally(() => offering.delete(sheet.key));
     if (answer === "expired") continue; // nobody answered: offered again
+    if (typed) { // not a yes or a no: nothing is loaded, and it's asked again tomorrow
+      const s = load(hub);
+      s.failed = { ...(s.failed ?? {}), [sheet.key]: new Date().toISOString() };
+      save(hub, s);
+      hub.notice?.(`The price list wasn't loaded: that card only takes yes or no. Keystone asks again tomorrow.`);
+      continue;
+    }
     if (answer === "no") {
       const s = load(hub);
       s.imported[sheet.key] = "skipped";

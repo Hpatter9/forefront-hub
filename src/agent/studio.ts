@@ -8,6 +8,7 @@ import { SERVER } from "./tools.js";
 import { claudeOverBudget, recordClaude } from "../workflows/spend.js";
 import { sketchFiles } from "../workflows/dossier.js";
 import { jobWalks } from "../workflows/walks.js";
+import { handoffHas } from "../workflows/claudeHandoff.js";
 
 /**
  * The Estimator tab: a running conversation with Claude about one job, the way Hunter works with the
@@ -125,6 +126,7 @@ export class Studio {
       docs,
       otherPdfs: [...est, ...this.hub.jobs.files(job, "files", /\.pdf$/i)].map(info).filter((x) => !known.has(x.path)).slice(0, 12),
       estimateJson: json ? info(json) : null,
+      has: handoffHas(this.hub, job),
       revisions: existsSync(revDir) ? readdirSync(revDir).filter((d) => /^v\d+$/.test(d)).length : 0,
       inputs: {
         // DocuSketch's floor plans (its PDFs), and how many other DocuSketch images there are. Its .ESX isn't used.
