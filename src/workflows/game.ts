@@ -153,7 +153,10 @@ export function gameState(hub: Hub, reminders: Reminder[], brief?: { startedAt?:
   const today = dayOf(new Date());
   const fresh: GameEvent[] = [];
   const perDay = new Map<string, number>();
-  for (const id of Object.keys(s.counted)) { const [, , at, kind] = id.split(":"); if (at && kind) { const k = `${kind}:${dayOf(at)}`; perDay.set(k, (perDay.get(k) ?? 0) + 1); } }
+  for (const id of Object.keys(s.counted)) {
+    const m = id.match(/^log:\d+:(.+):([^:]+)$/); // the time in the middle has colons of its own
+    if (m && !Number.isNaN(Date.parse(m[1]))) { const k = `${m[2]}:${dayOf(m[1])}`; perDay.set(k, (perDay.get(k) ?? 0) + 1); }
+  }
   const award = (e: GameEvent) => {
     if (s.counted[e.id] !== undefined) return;
     const rule = RULES.find((r) => r.kind === e.kind);

@@ -1,7 +1,9 @@
 import { handoffReview } from "./contractSigned.js";
+import { readdirSync, statSync } from "node:fs";
+import path from "node:path";
 import { unlogged } from "./sync.js";
-import { intakeAddress } from "../connectors/homebase/types.js";
-import type { Job } from "../core/job.js";
+import { noteAuthor } from "../connectors/homebase/types.js";
+import { AT_OR_PAST_PROPOSAL, type Job, type JobStore } from "../core/job.js";
 import type { Hub } from "../hub.js";
 import { STANDARD_FILES } from "./files.js";
 import { allSigns, jobMailQuery, summaryBelongs } from "./jobMail.js";
@@ -10,7 +12,7 @@ import { allSigns, jobMailQuery, summaryBelongs } from "./jobMail.js";
  * The Today screen: what needs Hunter's attention, worked out from each job folder's job.json (kept fresh by the
  * background sync). Nothing here writes anywhere.
  */
-export type ReminderKind = "reply" | "adjuster" | "walk" | "estimate" | "followup" | "stale" | "log" | "upload" | "draft" | "fix" | "handoff";
+export type ReminderKind = "reply" | "adjuster" | "walk" | "estimate" | "followup" | "stale" | "log" | "upload" | "draft" | "fix" | "handoff" | "send";
 
 export interface Reminder {
   kind: ReminderKind;
@@ -30,30 +32,40 @@ export interface Reminder {
   toStage?: string;
   /** For a "Fix in Homebase" item Keystone can fix itself ("adjuster": find them in the job's emails). */
   fix?: "adjuster";
+  /** For a reply: when the email or text came in. */
+  at?: string;
   /** For a reply: why it's on the list, in a sentence (who wrote, when, what they said). */
   why?: string;
 }
 
 const when = (iso: string) => new Date(iso).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Denver" });
+const later = (a: string | undefined, b: string) => !!a && Date.parse(a) > Date.parse(b);
+const sameName = (a: string, b: string) => { const k = (s: string) => s.toLowerCase().match(/[a-z]+/g)?.sort().join(" ") ?? ""; return !!k(a) && k(a) === k(b); };
+type WaitingText = Job["texts"]["waitingAll"][number];
 /**
  * What's waiting on Hunter for a job, if anything: an email or a text from someone on the job with nothing from him
  * after it, unless he's said it's handled or wasn't for him (that clears everything up to that moment; a newer
- * message brings it back).
+ * message brings it back). A text from him answers only the person he texted. `texts` has one per person waiting;
+ * `text` is the newest.
  */
-export function waitingOn(j: Job): { email: NonNullable<Job["pulse"]["waiting"]> | null; text: NonNullable<Job["texts"]["waiting"]> | null } {
+export function waitingOn(j: Job): { email: NonNullable<Job["pulse"]["waiting"]> | null; text: WaitingText | null; texts: WaitingText[] } {
   const p = j.pulse, tx = j.texts, cleared = j.waitingCleared?.at || "";
-  // An email waits on a reply unless you texted them after it; a text waits unless you emailed, called or noted after it.
+  const gone = (at: string) => !!cleared && !later(at, cleared);
+  // An email waits on a reply unless you texted that person after it; a text waits unless you emailed, called or noted after it.
   const noAnswerNeeded = !!p.waiting && j.replyCheck?.key === `${p.waiting.at}|${p.waiting.subject}` && j.replyCheck.needsReply === false;
-  const email = p.waiting && !noAnswerNeeded && !(tx?.lastFromMeAt && tx.lastFromMeAt > p.waiting.at) && !(cleared && cleared >= p.waiting.at) ? p.waiting : null;
-  const text = tx?.waiting && days(tx.waiting.at) <= SIT_DAYS && !(p.lastTouchAt && p.lastTouchAt > tx.waiting.at && !/^email from|^email:/.test(p.lastTouch)) && !(cleared && cleared >= tx.waiting.at) ? tx.waiting : null;
-  return { email, text };
+  const w = p.waiting;
+  const texted = !!w && (tx?.toWhom ?? []).some((t) => later(t.at, w.at) && ((w.email && t.emails.includes(w.email)) || sameName(t.who, w.from)));
+  const email = w && !noAnswerNeeded && !texted && !gone(w.at) ? w : null;
+  const all = tx?.waitingAll?.length ? tx.waitingAll : tx?.waiting ? [tx.waiting] : [];
+  const texts = all.filter((t) => days(t.at) <= SIT_DAYS && !later(p.lastMineAt, t.at) && !gone(t.at));
+  return { email, text: texts[0] ?? null, texts };
 }
 /** Why a job says it's waiting on you, in plain words. */
 export function waitingWhy(j: Job): string {
   const w = waitingOn(j);
   const parts: string[] = [];
   if (w.email) parts.push(`${w.email.from} emailed you ${when(w.email.at)} (“${w.email.subject || "no subject"}”) and nothing has gone back from you since${w.email.snippet ? `. It says: “${w.email.snippet.slice(0, 220)}”` : "."}`);
-  if (w.text) parts.push(`${w.text.from} texted you ${when(w.text.at)} and you haven't answered: “${w.text.text}”`);
+  for (const t of w.texts) parts.push(`${t.from} texted you ${when(t.at)} and you haven't answered: “${t.text}”`);
   return parts.join(" ");
 }
 
@@ -82,6 +94,7 @@ export const REMINDER_GROUPS: { kind: ReminderKind; label: string; hint: string 
   { kind: "log", label: "Sent, log it in Homebase", hint: "Send-offs that went out; log the proposal" },
   { kind: "walk", label: "Set up a scope walk", hint: "Leads that need their walk before the estimate" },
   { kind: "estimate", label: "Needs an estimate", hint: "Walk stage through Estimating with no proposal yet" },
+  { kind: "send", label: "Finished, not sent", hint: "The estimate is written and hasn't gone out yet" },
   { kind: "followup", label: "Follow up on proposals", hint: "Proposal Submitted and no contact for 3+ days (about twice a week)" },
   { kind: "draft", label: "Drafts waiting to send", hint: "Send-off drafts still sitting in Gmail" },
   { kind: "upload", label: "Files Homebase doesn't have", hint: "Estimate PDFs to upload" },
@@ -94,15 +107,16 @@ const days = (iso: string) => (iso && !Number.isNaN(Date.parse(iso)) ? Math.max(
 
 export function reminders(hub: Hub, extras: { needsUpload?: Set<number> } = {}): Reminder[] {
   const out: Reminder[] = [];
+  const notSent = new Map(finishedNotSent(hub.jobs).map((x) => [x.jobNumber, x]));
   for (const j of hub.jobs.active()) {
     if (DONE.has(j.stage)) continue;
     const base = { jobNumber: j.jobNumber, name: j.name, stage: j.stage, step: stepFor(j.stage), nudgedAt: j.followups?.nudgedAt || undefined };
     const p = j.pulse;
     const tx = j.texts;
-    const { email: emailWaiting, text: textWaiting } = waitingOn(j);
-    if (emailWaiting) out.push({ ...base, kind: "reply", title: emailWaiting.subject || "(no subject)", detail: `from ${emailWaiting.from}`, days: days(emailWaiting.at), threadId: emailWaiting.threadId || undefined, why: `${emailWaiting.from} emailed you ${when(emailWaiting.at)} and nothing has gone back from you since${emailWaiting.snippet ? `. It says: “${emailWaiting.snippet.slice(0, 220)}”` : "."}` });
-    if (textWaiting) out.push({ ...base, kind: "reply", title: `Text: ${textWaiting.text}`, detail: `text from ${textWaiting.from} (answer on your phone)`, days: days(textWaiting.at), why: `${textWaiting.from} texted you ${when(textWaiting.at)} and you haven't answered.` });
-    const waitingOnMe = !!(emailWaiting || textWaiting);
+    const { email: emailWaiting, texts: textsWaiting } = waitingOn(j);
+    if (emailWaiting) out.push({ ...base, kind: "reply", title: emailWaiting.subject || "(no subject)", detail: `from ${emailWaiting.from}`, days: days(emailWaiting.at), threadId: emailWaiting.threadId || undefined, at: emailWaiting.at, why: `${emailWaiting.from} emailed you ${when(emailWaiting.at)} and nothing has gone back from you since${emailWaiting.snippet ? `. It says: “${emailWaiting.snippet.slice(0, 220)}”` : "."}` });
+    for (const textWaiting of textsWaiting) out.push({ ...base, kind: "reply", title: `Text: ${textWaiting.text}`, detail: `text from ${textWaiting.from} (answer on your phone)`, days: days(textWaiting.at), at: textWaiting.at, why: `${textWaiting.from} texted you ${when(textWaiting.at)} and you haven't answered.` });
+    const waitingOnMe = !!(emailWaiting || textsWaiting.length);
 
     const sent = unlogged(j.sendoff);
     if (sent.length) out.push({ ...base, kind: "log", title: "Send-off went out", detail: sent.map((d) => d.kind).join(" + "), days: days(sent[0].sentAt!) });
@@ -115,7 +129,11 @@ export function reminders(hub: Hub, extras: { needsUpload?: Set<number> } = {}):
     // ...and so does a visit on his calendar.
     const touchedAt = [p.lastTouchAt, j.followups?.doneAt, tx?.lastAt, j.calendar?.lastVisitAt].filter(Boolean).sort().at(-1) ?? "";
     const quiet = days(touchedAt || j.stageSince);
-    const needsEstimate = PRE_ESTIMATE.has(j.stage) && !p.proposalAmount && !hasEstimate(hub, j);
+    const needsEstimate = PRE_ESTIMATE.has(j.stage) && !p.proposalAmount && !estimateFiles(hub.jobs, j).length;
+    // Written but never sent: said in the brief (the dashboard has its own group for these). A send-off already
+    // drafted is on the list as a draft while it's fresh.
+    const finished = notSent.get(j.jobNumber);
+    if (finished && !(unsent.length && days(unsent[0].createdAt) <= SIT_DAYS)) out.push({ ...base, kind: "send", title: "Estimate is written: review and send it", detail: finished.files.join(", "), days: days(finished.finishedAt), step: "Review the estimate and send it" });
     const booked = !!j.calendar?.nextAt && Date.parse(j.calendar.nextAt) > Date.now();
     const walked = !!j.calendar?.walkedAt;
     if (needsEstimate && (j.stage === "Lead" || j.stage === "Qualify") && (walked || booked)) { /* walked or booked: nothing to set up */ }
@@ -128,7 +146,7 @@ export function reminders(hub: Hub, extras: { needsUpload?: Set<number> } = {}):
       out.push({ ...base, kind: "adjuster", title: `Check in with ${adj.who} on the review status`, detail: adj.since, days: adj.days });
     } else if (j.stage === "Proposal Submitted" && quiet >= FOLLOWUP_EVERY && !waitingOnMe) {
       out.push({ ...base, kind: "followup", title: p.proposalAmount ? `$${p.proposalAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })} proposal` : "Proposal out", detail: p.lastTouch ? `last: ${p.lastTouch}` : `in stage since ${j.stageSince}`, days: quiet });
-    } else if (!needsEstimate && !waitingOnMe && p.checkedAt && quiet >= 7 && quiet < 999) {
+    } else if (!needsEstimate && !finished && !waitingOnMe && p.checkedAt && quiet >= 7 && quiet < 999) {
       out.push({ ...base, kind: "stale", title: p.lastTouch ? `Last: ${p.lastTouch}` : "No activity on record", detail: j.stage, days: quiet });
     }
     if (extras.needsUpload?.has(j.jobNumber)) out.push({ ...base, kind: "upload", title: "Estimate files not in Homebase", detail: "", days: 0 });
@@ -196,7 +214,7 @@ export function addressedToMe(t: { to?: string; cc?: string }, me: string): bool
 /** Stages where the work is Hunter's (estimating through the proposal and supplements); later stages belong to the PM. */
 const ESTIMATOR_STAGES = new Set([...PRE_ESTIMATE, "Proposal Submitted", "Supplement"]);
 /** How recent each kind of item has to be for the brief (days since its clock started). */
-export const BRIEF_MAX_DAYS: Record<ReminderKind, number> = { reply: REPLY_DAYS, adjuster: 45, followup: 45, stale: 30, walk: 60, estimate: 60, log: 30, draft: SIT_DAYS, upload: 30, fix: 999, handoff: 999 };
+export const BRIEF_MAX_DAYS: Record<ReminderKind, number> = { reply: REPLY_DAYS, adjuster: 45, followup: 45, stale: 30, walk: 60, estimate: 60, send: 60, log: 30, draft: SIT_DAYS, upload: 30, fix: 999, handoff: 999 };
 
 /**
  * The reminders that belong in Hunter's brief: his own action items, and recent ones. Leaves out quiet jobs that
@@ -206,10 +224,11 @@ export const BRIEF_MAX_DAYS: Record<ReminderKind, number> = { reply: REPLY_DAYS,
 /**
  * The dashboard's "Needs you": the brief's own filter (his stages, recent enough), without the things that aren't
  * his to act on there: "not touched this week" (information, not a task) and the Homebase steps that already come as
- * Yes/No cards (log the send-off, upload the files).
+ * Yes/No cards (log the send-off, upload the files), and finished estimates, which have their own group there
+ * (`finishedNotSent`).
  */
 export function dashboardItems(list: Reminder[], o: { coveringPm?: boolean } = {}): Reminder[] {
-  return briefItems(list, o).items.filter((r) => !["stale", "log", "upload"].includes(r.kind));
+  return briefItems(list, o).items.filter((r) => !["stale", "log", "upload", "send"].includes(r.kind));
 }
 
 export function briefItems(list: Reminder[], o: { coveringPm?: boolean } = {}): { items: Reminder[]; left: Reminder[] } {
@@ -282,9 +301,37 @@ export function waitingOnInsurance(hub: Hub): InsuranceWait[] {
   return out.sort((a, b) => b.days - a.days);
 }
 
-function hasEstimate(hub: Hub, j: Job) {
-  return hub.jobs.files(j.jobNumber, "estimate", /\.pdf$/i).some((f) => STANDARD_FILES.some((s) => f.endsWith(s.suffix)));
+const fileName = (f: string) => path.basename(f);
+/** The finished estimates in a job's estimate folder (not the agreement or a photo report on its own), newest first. */
+function estimateFiles(jobs: JobStore, j: Job): string[] {
+  return jobs.files(j.jobNumber, "estimate", /\.pdf$/i).filter((f) => STANDARD_FILES.some((s) => s.kind === "estimate" && fileName(f).endsWith(s.suffix)));
 }
+
+/**
+ * Finished estimates that never went out: open jobs with a customer estimate in the estimate folder and no sign it was
+ * sent (a send-off, a copy in estimate/sent, a proposal amount, or a stage past the proposal). Longest waiting first.
+ */
+export function finishedNotSent(jobs: JobStore): { jobNumber: number; name: string; files: string[]; finishedAt: string }[] {
+  const out: { jobNumber: number; name: string; files: string[]; finishedAt: string }[] = [];
+  for (const j of jobs.active()) {
+    if (j.closedSince || AT_OR_PAST_PROPOSAL.has(j.stage)) continue;
+    if (j.sendoff.sentAt || j.sendoff.homebaseLoggedAt || j.sendoff.drafts.some((d) => d.sentAt) || j.estimate.status === "sent") continue;
+    if (j.pulse.proposalAmount || j.money.proposal || j.money.proposalAt) continue;
+    try {
+      const files = estimateFiles(jobs, j);
+      if (!files.length || sentCopies(jobs, j)) continue;
+      out.push({ jobNumber: j.jobNumber, name: j.name, files: files.map(fileName), finishedAt: statSync(files[0]).mtime.toISOString() });
+    } catch { /* a file being replaced or synced right now: there again next time */ }
+  }
+  return out.sort((a, b) => a.finishedAt.localeCompare(b.finishedAt));
+}
+/** Whether a PDF that went out is on file in estimate/sent. */
+function sentCopies(jobs: JobStore, j: Job): boolean {
+  try { return readdirSync(jobs.path(j.jobNumber, "estimate", "sent")).some((f) => /\.pdf$/i.test(f)); } catch { return false; }
+}
+
+/** Keystone's own summary of a day's texts, posted as a note under Hunter's name: not him answering anyone. */
+const TEXT_SUMMARY = /^Texts with .+ \(.*\), \w{3}, \w{3} \d+: /;
 
 /**
  * Works out a job's pulse: when it was last touched (Homebase notes, Activity, filed emails, Gmail) and whether the
@@ -292,14 +339,24 @@ function hasEstimate(hub: Hub, j: Job) {
  */
 export async function pulse(hub: Hub, j: Job): Promise<Job["pulse"]> {
   const me = hub.cfg.gmail.address.toLowerCase();
-  const touches: { at: string; what: string }[] = [];
+  // `mine`: Hunter's own call, note or email. `to`: who a coworker's email went to (it answers only them).
+  const touches: { at: string; what: string; mine?: boolean; to?: string[] }[] = [];
+  const myName = hub.cfg.homebase.me;
+  const isMe = (by: string) => { const who = noteAuthor(by).person; return sameName(who, myName) || sameName(who, myName.split(/\s+/)[0]) || (!!me && who.toLowerCase().includes(me)); };
   const [detail, activity, emails] = await Promise.all([
     hub.homebase.getJob(j.jobNumber).catch(() => null),
     hub.homebase.activity?.(j.jobNumber).catch(() => []) ?? Promise.resolve([]),
     hub.homebase.emails?.(j.jobNumber).catch(() => []) ?? Promise.resolve([]),
   ]);
-  for (const n of detail?.notes ?? []) touches.push({ at: n.at, what: "note" });
-  for (const a of activity) touches.push({ at: a.on, what: `${a.type.toLowerCase()}: ${a.subject}` });
+  // Who wrote each note comes from the Notes tab; without it, from the "Name: ..." the note starts with.
+  if (detail?.noteFeed) for (const n of detail.noteFeed) touches.push({ at: n.postedAt, what: "note", mine: isMe(n.author) && !TEXT_SUMMARY.test(n.body) });
+  for (const n of detail?.notes ?? []) {
+    if (detail?.noteFeed?.some((x) => x.postedAt === n.at)) continue;
+    const [, by = "", body = ""] = n.body.match(/^([^:]{3,80}): ([\s\S]*)$/) ?? [];
+    touches.push({ at: n.at, what: "note", mine: isMe(by) && !TEXT_SUMMARY.test(body) });
+  }
+  // An email in the Activity log could be either way; the filed emails below say which.
+  for (const a of activity) touches.push({ at: a.on, what: `${a.type.toLowerCase()}: ${a.subject}`, mine: !/^email$/i.test(a.type) && (!a.owner || isMe(a.owner)) });
   // Contact with the adjuster: an email to or from them (filed in Homebase or in Gmail), or a call logged with them.
   const adjEmail = j.adjuster.email.toLowerCase();
   const adjLast = (j.adjuster.name.split(/\s+/).at(-1) ?? "").toLowerCase();
@@ -314,7 +371,7 @@ export async function pulse(hub: Hub, j: Job): Promise<Job["pulse"]> {
   }
   for (const e of emails) {
     if (e.direction === "in" && isAutomated(e.from, e.fromName ?? "", e.subject)) continue; // a receipt isn't a touch
-    touches.push({ at: e.sentAt, what: `${e.direction === "out" ? "emailed" : "email from"} ${e.direction === "out" ? e.to[0] ?? "" : e.fromName || e.from}` });
+    touches.push({ at: e.sentAt, what: `${e.direction === "out" ? "emailed" : "email from"} ${e.direction === "out" ? e.to[0] ?? "" : e.fromName || e.from}`, ...(e.direction === "out" ? { mine: !!me && e.from.toLowerCase().includes(me), to: [...e.to, ...(e.cc ?? [])].map((x) => x.toLowerCase()) } : {}) });
   }
 
   let waiting: Job["pulse"]["waiting"] = null;
@@ -338,29 +395,31 @@ export async function pulse(hub: Hub, j: Job): Promise<Job["pulse"]> {
     // Emails you sent yourself (a new email, not a reply) count as contact too: the search above skips them.
     if (people.length) {
       const sent = mine(await hub.gmail.search(`from:me (${people.map((p) => `to:${p} OR cc:${p}`).join(" OR ")}) newer_than:60d`, 8).catch(() => [])).slice(0, 3);
-      for (const t of sent) touches.push({ at: new Date(t.date).toISOString(), what: `you emailed: ${t.subject}` });
+      for (const t of sent) touches.push({ at: new Date(t.date).toISOString(), what: `you emailed: ${t.subject}`, mine: true });
     }
     for (const t of threads) {
       // search() summarises each thread by its newest message: if that one isn't from Hunter, it's waiting on him.
       const at = new Date(t.date).toISOString();
-      touches.push({ at, what: `email: ${t.subject}` });
+      touches.push({ at, what: `email: ${t.subject}`, mine: t.from.toLowerCase().includes(me) });
       if (!t.from.toLowerCase().includes(me) && !isAutomated(t.from, "", t.subject) && addressedToMe(t, me) && days(at) <= REPLY_DAYS && (!waiting || at > waiting.at)) {
-        waiting = { from: t.from.replace(/<.*>/, "").trim() || t.from, subject: t.subject, at, threadId: t.id, snippet: (t.snippet || "").replace(/\s+/g, " ").trim().slice(0, 240) };
+        waiting = { from: t.from.replace(/<.*>/, "").trim() || t.from, subject: t.subject, at, threadId: t.id, snippet: (t.snippet || "").replace(/\s+/g, " ").trim().slice(0, 240), email: address(t.from) };
       }
     }
   } else {
-    // Without Gmail: the newest filed email from a person (not a system notice) and nothing went out after it.
-    const sorted = [...emails].filter((e) => !(e.direction === "in" && isAutomated(e.from, e.fromName ?? "", e.subject))).sort((a, b) => b.sentAt.localeCompare(a.sentAt));
-    if (sorted[0]?.direction === "in") waiting = { from: sorted[0].fromName || sorted[0].from, subject: sorted[0].subject, at: sorted[0].sentAt, threadId: "", snippet: "" };
+    // Without Gmail: the newest filed email from a person (not a system notice).
+    const [last] = emails.filter((e) => e.direction === "in" && days(e.sentAt) <= REPLY_DAYS && !isAutomated(e.from, e.fromName ?? "", e.subject)).sort((a, b) => b.sentAt.localeCompare(a.sentAt));
+    if (last) waiting = { from: last.fromName || last.from, subject: last.subject, at: last.sentAt, threadId: "", snippet: "", email: address(last.from) };
   }
-  // A note, call or email from Hunter after it answers it.
+  // A note, call or email from Hunter after it answers it, and so does a coworker's email to that same person. A
+  // coworker's note, or their email to someone else, doesn't.
   if (waiting) {
-    const after = touches.some((t) => t.at > waiting!.at && !t.what.startsWith("email from") && !t.what.startsWith("email:"));
-    if (after) waiting = null;
+    const w = waiting;
+    if (touches.some((t) => later(t.at, w.at) && (t.mine || (!!w.email && !!t.to?.some((x) => x.includes(w.email!)))))) waiting = null;
   }
   touches.sort((a, b) => b.at.localeCompare(a.at));
   const gmailCheckedAt = hub.gmail.kind === "google" && !gmailFresh ? new Date().toISOString() : j.pulse.gmailCheckedAt ?? "";
   if (gmailFresh && j.pulse.lastTouchAt && (!touches[0] || j.pulse.lastTouchAt > touches[0].at)) touches.unshift({ at: j.pulse.lastTouchAt, what: j.pulse.lastTouch });
+  const lastMineAt = touches.filter((t) => t.mine).map((t) => t.at).concat(gmailFresh ? j.pulse.lastMineAt : "").filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? "";
   // Homebase rarely names the adjuster: work it out from who writes about the claim.
   // (Once Homebase has the adjuster, the guess from the emails is done with.)
   let adjusterGuess: Job["pulse"]["adjusterGuess"] = j.homebaseAdjuster ? null : j.pulse.adjusterGuess ?? null;
@@ -374,8 +433,10 @@ export async function pulse(hub: Hub, j: Job): Promise<Job["pulse"]> {
   adjTouches.sort((a, b) => b.at.localeCompare(a.at));
   // Between hourly Gmail checks, keep the newer of what Homebase shows now and what Gmail showed last time.
   const adjNow = adjTouches[0] && (!j.pulse.adjusterTouchAt || adjTouches[0].at > j.pulse.adjusterTouchAt) ? adjTouches[0] : { at: j.pulse.adjusterTouchAt, what: j.pulse.adjusterTouch };
-  return { lastTouchAt: touches[0]?.at ?? "", lastTouch: touches[0]?.what ?? "", waiting, proposalAmount: detail?.proposalAmount ?? null, checkedAt: new Date().toISOString(), gmailCheckedAt, adjusterTouchAt: adjNow.at ?? "", adjusterTouch: adjNow.what ?? "", adjusterGuess };
+  return { lastTouchAt: touches[0]?.at ?? "", lastTouch: touches[0]?.what ?? "", lastMineAt, waiting, proposalAmount: detail?.proposalAmount ?? null, checkedAt: new Date().toISOString(), gmailCheckedAt, adjusterTouchAt: adjNow.at ?? "", adjusterTouch: adjNow.what ?? "", adjusterGuess };
 }
+
+const address = (from: string) => from.match(/[\w.+-]+@[\w.-]+/)?.[0]?.toLowerCase() ?? "";
 
 /** Insurers' and independent adjusting firms' mail domains (an adjuster writing from one of these is evidence enough). */
 const INSURER = /(statefarm|allstate|usaa|farmers|libertymutual|safeco|travelers|amfam|americanfamily|nationwide|progressive|chubb|thehartford|hartford|cinfin|auto-owners|autoowners|erie|homesite|assurant|metlife|kemper|mercury|amica|countryfinancial|shelter|westfield|acuity|grange|pemco|encompass|plymouthrock|hanover|selective|qbe|aig|zurich|crawco|crawford|sedgwick|seibels|eberl|pilotcat|alacrity|cunningham|lindsey|ncaclaims|claimsolutions|claims|adjust|insurance|ins\.)/i;

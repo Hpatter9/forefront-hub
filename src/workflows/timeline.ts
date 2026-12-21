@@ -69,7 +69,7 @@ export async function timeline(hub: Hub, jobNumber: number): Promise<TimelineIte
   // One entry per person per day (not a line per text): the summary that went to Homebase, else the texts themselves.
   const tlog = textLog(hub, jobNumber);
   for (const g of textDays(hub, jobNumber)) {
-    const said = g.texts.map((t) => `${t.fromMe ? "You" : g.who.split(/\s+/)[0]}: ${t.text}`).join("\n");
+    const said = g.texts.map((t) => `${t.fromMe ? "You" : (t.group ? t.who : g.who).split(/\s+/)[0]}: ${t.text}`).join("\n");
     const logged = tlog[`${g.day}|${g.who}`];
     items.push({ at: g.texts.at(-1)!.at, kind: "text", title: `Texts with ${g.who} (${g.texts.length})`, body: logged?.loggedAt ? `${logged.summary}\n\n${said}` : said, who: g.role, source: "iphone" });
   }

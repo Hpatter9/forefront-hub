@@ -51,11 +51,19 @@ const IMAGE = /\.(jpe?g|png|heic|webp|gif)$/i;
 export function sketchFiles(hub: Hub, n: number): string[] {
   const named = /docusketch|floor ?plan|measurement|sketch|all_images|_3d_|dollhouse/i;
   return [
-    ...tree(hub.jobs.path(n, "sketch")).map((f) => `sketch/${f.path}`),
+    ...withoutCopies(hub.jobs.path(n, "sketch"), tree(hub.jobs.path(n, "sketch")).map((f) => f.path)).map((f) => `sketch/${f}`),
     ...tree(hub.jobs.path(n, "files")).filter((f) => named.test(f.path)).map((f) => `files/${f.path}`),
     ...tree(hub.jobs.path(n, "photos")).filter((f) => named.test(f.path) && !f.path.startsWith("previews/")).map((f) => `photos/${f.path}`),
     ...tree(hub.jobs.path(n, "email")).filter((f) => named.test(f.path)).map((f) => `email/${f.path}`),
   ];
+}
+/** A room scan that reached Drive from the phone and the PC both shows as "name.json" and "name (1).json": one is enough. */
+function withoutCopies(dir: string, files: string[]): string[] {
+  return files.filter((f) => {
+    const first = f.replace(/ \(\d+\)(\.\w+)$/, "$1");
+    if (first === f || !/(^|\/)(room-scan|scope-walk|photo-walkthrough)-/.test(f) || !files.includes(first)) return true;
+    try { return !readFileSync(path.join(dir, f)).equals(readFileSync(path.join(dir, first))); } catch { return true; }
+  });
 }
 function tree(dir: string, base = "", out: { path: string; kb: number }[] = []): { path: string; kb: number }[] {
   if (!existsSync(dir) || out.length >= 600) return out;

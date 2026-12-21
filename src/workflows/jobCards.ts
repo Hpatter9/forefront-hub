@@ -5,7 +5,7 @@ import { jobLabels } from "../core/jobLabel.js";
 import type { Job } from "../core/job.js";
 import type { Hub } from "../hub.js";
 import { savedNotes } from "./pull.js";
-import { dismissed } from "./dismissed.js";
+import { dismissed, repliesGoneAt } from "./dismissed.js";
 import { adjusterReview } from "./reminders.js";
 
 /**
@@ -44,9 +44,11 @@ export interface JobCard {
   /** From his calendar: the last walk that happened and the next thing booked (the phone's My day uses these). */
   calendar: { walkedAt: string; nextAt: string; nextTitle: string };
   /** Whether the email waiting on him needs an answer (the free AI's or the plain rules' call). */
-  replyCheck: { subject: string; needsReply: boolean };
-  /** Kinds of dashboard items he took off with ✕ for this job ("walk", "reply", "followup"...), so the phone hides them too. */
+  replyCheck: { subject: string; needsReply: boolean; /** When that email came in: a newer one with the same subject isn't covered. */ at: string };
+  /** Kinds of dashboard items he took off with ✕ for this job ("walk", "followup"...), so the phone hides them too. Replies go by time instead (repliesGoneAt). */
   dismissed: string[];
+  /** Emails that came in up to this time were taken off, handled or not for him; a newer one still shows. */
+  repliesGoneAt: string;
   syncedAt: string;
 }
 
@@ -75,14 +77,21 @@ export function jobCard(hub: Hub, j: Job, label = j.name, gone: Record<string, s
     estimate: { status: j.estimate.status, total: j.estimate.total ?? null, version: j.estimate.version },
     lastContactAt: j.pulse?.lastTouchAt ?? "",
     textsLastAt: j.texts?.lastAt ?? "",
-    recent: j.log.slice(-8).map((l) => `${l.at.slice(0, 10)} ${l.what}`),
-    teamNotes: notes.slice(0, 3).map((n) => `${n.postedAt?.slice(0, 10) ?? ""} ${n.author}: ${n.body}`.slice(0, 300)),
+    recent: j.log.slice(-8).map((l) => `${day(l.at)} ${l.what}`),
+    teamNotes: notes.slice(0, 3).map((n) => `${day(n.postedAt)} ${n.author}: ${n.body}`.slice(0, 300)),
     calendar: { walkedAt: j.calendar.walkedAt, nextAt: j.calendar.nextAt, nextTitle: j.calendar.nextTitle },
-    replyCheck: { subject: j.replyCheck.key ? j.replyCheck.key.slice(j.replyCheck.key.indexOf("|") + 1) : "", needsReply: j.replyCheck.needsReply },
-    dismissed: [...new Set(Object.keys(gone).filter((k) => k.split(":")[1] === String(j.jobNumber)).map((k) => k.split(":")[0]))],
+    replyCheck: { subject: j.replyCheck.key ? j.replyCheck.key.slice(j.replyCheck.key.indexOf("|") + 1) : "", needsReply: j.replyCheck.needsReply, at: j.replyCheck.key.split("|")[0] },
+    dismissed: [...new Set(Object.keys(gone).filter((k) => k.split(":")[1] === String(j.jobNumber)).map((k) => k.split(":")[0]).filter((k) => k !== "reply"))],
+    repliesGoneAt: [repliesGoneAt(gone, j.jobNumber), j.waitingCleared.at].filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? "",
     syncedAt: j.syncedAt,
   };
 }
+
+/** A date in Denver, "2026-11-30" (a plain date stays as it is). */
+const plainDate = (iso: string) => /^\d{4}-\d\d-\d\d(T00:00(:00(\.0+)?)?Z?)?$/.test(iso);
+const day = (iso?: string) => (!iso ? "" : plainDate(iso) || Number.isNaN(Date.parse(iso)) ? iso.slice(0, 10) : new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/Denver" }));
+/** Date and time in Denver, "2026-11-30 16:10". */
+const dayTime = (iso?: string) => (!iso || plainDate(iso) || Number.isNaN(Date.parse(iso)) ? day(iso) : `${day(iso)} ${new Date(iso).toLocaleTimeString("en-GB", { timeZone: "America/Denver", hour: "2-digit", minute: "2-digit" })}`);
 
 const usd = (n: number | null | undefined) => (n == null ? "" : `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 
@@ -94,19 +103,19 @@ export function cardText(c: JobCard): string {
   const lines: (string | null)[] = [
     `# ${c.label} (job #${c.jobNumber})`,
     "",
-    `Kept by Keystone from Homebase; last synced ${c.syncedAt ? c.syncedAt.slice(0, 16).replace("T", " ") : "not yet"}. Homebase is the official record.`,
+    `Kept by Keystone from Homebase; as of ${c.syncedAt ? dayTime(c.syncedAt) : "never synced"} (checked at every sync, rewritten only when something here changes). Homebase is the official record.`,
     "",
     line("Address", c.address),
-    line("Stage", `${c.stage}${c.stageSince ? ` since ${c.stageSince.slice(0, 10)}` : ""}`),
+    line("Stage", `${c.stage}${c.stageSince ? ` since ${day(c.stageSince)}` : ""}`),
     line("Estimator", c.team.estimator),
     line("Project manager", c.team.projectManager),
-    line("Proposal", c.money.proposal != null ? `${usd(c.money.proposal)}${c.money.proposalAt ? ` (${c.money.proposalAt.slice(0, 10)})` : ""}` : ""),
+    line("Proposal", c.money.proposal != null ? `${usd(c.money.proposal)}${c.money.proposalAt ? ` (${day(c.money.proposalAt)})` : ""}` : ""),
     line("Contract", usd(c.money.contract)),
     line("Estimate", c.estimate.status !== "none" ? `${c.estimate.status}${c.estimate.total != null ? `, ${usd(c.estimate.total)}` : ""}${c.estimate.version ? `, v${c.estimate.version}` : ""}` : ""),
     line("Carrier", c.insurance.carrier),
     line("Claim #", c.insurance.claimNumber),
     line("Date of loss", c.insurance.dateOfLoss),
-    line("Texts", c.textsLastAt ? `notes/texts.md (newest ${c.textsLastAt.slice(0, 10)}); every conversation on the phone is in Jobs/Texts/` : ""),
+    line("Texts", c.textsLastAt ? `notes/texts.md (newest ${day(c.textsLastAt)}); every conversation on the phone is in Jobs/Texts/` : ""),
     line("With the adjuster", c.insurance.waitDays != null ? `${c.insurance.waitDays} days quiet (${c.insurance.waitSince})` : ""),
     ...(access.length ? ["", "## Access", ...access] : []),
     ...(c.people.length
@@ -120,10 +129,12 @@ export function cardText(c: JobCard): string {
   return lines.filter((x) => x !== null).join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
 }
 
-/** Writes a file only when its content changed, so Drive doesn't re-upload the same thing every sync. */
+/** Writes a file only when its content changed (the time of the sync doesn't count), so Drive doesn't re-upload the
+ *  same thing every sync. */
+const withoutTime = (s: string) => s.replace(/"syncedAt": "[^"]*"/g, "").replace(/^Kept by Keystone from Homebase; as of [^(]*\(/m, "");
 function writeIfChanged(file: string, text: string): boolean {
   try {
-    if (existsSync(file) && readFileSync(file, "utf8") === text) return false;
+    if (existsSync(file) && withoutTime(readFileSync(file, "utf8")) === withoutTime(text)) return false;
   } catch {
     /* write it */
   }
@@ -172,7 +183,7 @@ export function readPhoneInbox(hub: Hub): number {
       try {
         const e = JSON.parse(readFileSync(path.join(dir, f), "utf8")) as PhoneEntry;
         const what = e.kind === "call" ? `Call ${e.direction === "Inbound" ? "from" : "with"} ${e.who || "someone"}${e.text ? `: ${e.text}` : ""}` : `Note: ${e.text}`;
-        hub.jobs.log(j.jobNumber, `From the phone (${(e.at || "").slice(0, 16).replace("T", " ")}): ${what}`.slice(0, 600));
+        hub.jobs.log(j.jobNumber, `From the phone (${dayTime(e.at)}): ${what}`.slice(0, 600));
         seen[key] = new Date().toISOString();
         n++;
       } catch {

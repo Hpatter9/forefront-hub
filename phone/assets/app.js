@@ -638,15 +638,41 @@
       if (NO_REPLY_FROM.test(m.fromEmail || "")) return true;
       if (justThanks(m.snippet)) return true;
       const c = m.jobNumber ? cards.find((x) => x.jobNumber === Number(m.jobNumber)) : null;
-      return !!(c?.replyCheck && c.replyCheck.needsReply === false && c.replyCheck.subject && bareSubject(c.replyCheck.subject) === bareSubject(m.subject));
+      return !!(c?.replyCheck && c.replyCheck.needsReply === false && (!c.replyCheck.at || !m.at || upTo(m, c.replyCheck.at)) && c.replyCheck.subject && bareSubject(c.replyCheck.subject) === bareSubject(m.subject));
     }
+    // House number and street name, however the direction and type are written ("5925 East Evans Avenue" is "5925 E
+    // Evans Ave"; "4500 W 38th Ave"; "100 St Paul St"). The same as src/core/street.ts on the laptop.
+    const ST_DIR = /^(n|s|e|w|ne|nw|se|sw|north|south|east|west|northeast|northwest|southeast|southwest)$/;
+    const ST_TYPE = /^(st|street|ave|av|avenue|ct|court|dr|drive|rd|road|ln|lane|way|blvd|boulevard|cir|circle|pl|place|pkwy|parkway|trl|trail|ter|terrace|hwy|highway)$/;
+    const stWords = (s) => String(s || "").toLowerCase().match(/[a-z0-9]+(?:['’-][a-z0-9]+)*|[^\sa-z0-9.]/g) || [];
+    function stName(w, i) {
+      const word = (k) => (/^[a-z0-9]/.test(w[k] || "") ? w[k] : "");
+      const highway = (k) => /^(hwy|highway)$/.test(word(k)) && /^\d+$/.test(word(k + 1));
+      const isType = (k) => ST_TYPE.test(word(k)) && !(word(k + 1) && (word(k) === "st" || ST_TYPE.test(word(k + 1)) || ST_TYPE.test(word(k + 2)) || highway(k)));
+      while (ST_DIR.test(word(i)) && word(i + 1) && !isType(i + 1)) i++;
+      const t = word(i);
+      if ((t === "st" || t === "saint") && word(i + 1) && !ST_TYPE.test(word(i + 1))) return `st ${word(i + 1)}`;
+      if (highway(i)) return `hwy ${word(i + 1)}`;
+      const n = (t.match(/^(\d+)(st|nd|rd|th)$/) || [])[1] || (/^\d+$/.test(t) && ST_TYPE.test(word(i + 1)) ? t : "");
+      if (n) return n;
+      if (ST_DIR.test(t)) return isType(i + 1) ? t : "";
+      return /^[a-z]{2}/.test(t) && !isType(i) ? t : "";
+    }
+    function streetKey(address) {
+      const w = stWords(address), name = /^\d+$/.test(w[0] || "") ? stName(w, 1) : "";
+      return name ? { num: w[0], name } : null;
+    }
+    const onStreet = (text, k) => { const w = stWords(text); return w.some((x, i) => x === k.num && stName(w, i + 1) === k.name); };
+    // An email he took off (or marked handled) on the laptop: anything up to that one stays off, a newer one shows.
+    const upTo = (m, at) => !!at && Date.parse(m.at) <= Date.parse(at) + 60e3;
+    const replyGone = (m, card) => upTo(m, card?.repliesGoneAt);
     function walkKnown(j, card, events) {
       if (card?.calendar?.walkedAt) return true;
       if (card?.calendar?.nextAt && Date.parse(card.calendar.nextAt) > Date.now()) return true;
-      const street = String(j.address || "").match(/^\s*(\d+)\s+(?:[NSEW]\.?\s+)?([A-Za-z]{3,})/);
+      const street = streetKey(j.address);
       return (events || []).some((e) => {
         const t = `${e.title} ${e.location || ""}`.toLowerCase();
-        return t.includes(`#${j.jobNumber}`) || (street && new RegExp(`\\b${street[1]}\\s+(?:[nsew]\\.?\\s+)?${street[2].toLowerCase()}\\b`).test(t)) || (j.name && j.name.length >= 4 && t.includes(j.name.toLowerCase()));
+        return t.includes(`#${j.jobNumber}`) || (street && onStreet(t, street)) || (j.name && j.name.length >= 4 && t.includes(j.name.toLowerCase()));
       });
     }
     // Lines taken off with ✕: kept by what they say, so news (a new email, a new stage) comes back. Let go after 60 days.
@@ -669,7 +695,7 @@
       const time = (iso) => (/T/.test(iso || "") ? new Date(iso).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }).replace(":00", "").replace(" ", "").toLowerCase() : "All day");
       const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
       const now = [], later = [];
-      for (const m of d.email.items) if (!noReply(m, cards) && !gone(m.jobNumber, "reply")) now.push({ id: `e:${m.threadId}`, kind: "email", warn: true, title: `Reply to ${m.from}`, sub: `Waiting on you · ${m.subject}`, threadId: m.threadId, at: m.at, from: m.from, subject: m.subject, snippet: m.snippet });
+      for (const m of d.email.items) if (!noReply(m, cards) && !replyGone(m, cardOf(m.jobNumber))) now.push({ id: `e:${m.threadId}`, kind: "email", warn: true, title: `Reply to ${m.from}`, sub: `Waiting on you · ${m.subject}`, threadId: m.threadId, at: m.at, from: m.from, subject: m.subject, snippet: m.snippet });
       for (const e of d.calendar.items) (e.day === d.today ? now : later).push({ id: `c:${e.start}:${e.title}`, kind: "cal", title: `${e.day === d.today ? "" : "Tomorrow "}${time(e.start)} ${e.title}`, sub: e.location || "", location: e.location || "" });
       for (const t of d.tasks.items) (t.due && t.due <= d.today ? now : later).push({ id: `t:${t.id}`, kind: "task", task: t.id, list: t.list, title: t.title, sub: !t.due ? "Task" : t.due < d.today ? "Task · overdue" : t.due === d.today ? "Task · due today" : "Task · due tomorrow" });
       for (const j of d.leads.items) if (!j.walk && !walkKnown(j, cardOf(j.jobNumber), d.calendar.items) && !gone(j.jobNumber, "walk")) now.push({ id: `l:${j.jobNumber}`, kind: "job", jobNumber: j.jobNumber, title: `Book a walk with ${j.name}`, sub: `${j.stage}${j.days != null ? ` · ${plural(j.days, "day")}` : ""}` });
@@ -818,7 +844,7 @@ How to answer:
       return { text: "That took more steps than I could finish. Try asking for one thing at a time.", history: trim(contents) };
     }
 
-    return { paired, setup, ask, quick, quickContact, driveCards, phoneSave, homeSummary, lookupQuery, parseDay, parseTime, findJobs, getJob, photoTarget, findContact, addNote, logCall, calendarList, calendarCreate, gmailDraft, tools, fmtPhone, stages, setStage, myJobs, tasks, setTaskDone, emailWaiting, today, dayList, markDone, removeItem, noReply, walkKnown, findStock };
+    return { paired, setup, ask, quick, quickContact, driveCards, phoneSave, homeSummary, lookupQuery, parseDay, parseTime, findJobs, getJob, photoTarget, findContact, addNote, logCall, calendarList, calendarCreate, gmailDraft, tools, fmtPhone, stages, setStage, myJobs, tasks, setTaskDone, emailWaiting, today, dayList, markDone, removeItem, noReply, walkKnown, replyGone, findStock };
   }
 
   const api = { create, fmtPhone };
