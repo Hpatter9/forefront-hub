@@ -21,6 +21,26 @@ describe("keeping prices current", () => {
     expect(newRateSheets(hub)).toEqual([]);
   });
 
+  it("rebuilds early, once, when a skill update took the current prices out of the price book", async () => {
+    const { hub } = testHub();
+    hub.cfg.estimatorDir = path.join(hub.cfg.localDir, "estimator");
+    hub.cfg.skillDir = path.join(hub.cfg.estimatorDir, "skill");
+    // A pretend Estimator whose refresh works but adds no column, so a second early rebuild would show up as a loop.
+    mkdirSync(path.join(hub.cfg.estimatorDir, "data"), { recursive: true });
+    mkdirSync(path.join(hub.cfg.estimatorDir, "estimator"), { recursive: true });
+    mkdirSync(path.join(hub.cfg.skillDir, "references"), { recursive: true });
+    writeFileSync(path.join(hub.cfg.estimatorDir, "data", "library.db"), "");
+    writeFileSync(path.join(hub.cfg.estimatorDir, "estimator", "__main__.py"), "print('rebuilt')\n");
+    const book = path.join(hub.cfg.skillDir, "references", "price_book.csv");
+    writeFileSync(book, "description,median_price,now_price\n");
+    const now = Date.parse("2026-12-21T12:00:00Z"), day = 864e5;
+    expect(await refreshPriceHistory(hub, { now })).toMatch(/rebuilt/);
+    expect(await refreshPriceHistory(hub, { now: now + day })).toBeNull();
+    writeFileSync(book, "description,median_price\n");
+    expect(await refreshPriceHistory(hub, { now: now + 2 * day })).toMatch(/rebuilt/);
+    expect(await refreshPriceHistory(hub, { now: now + 3 * day })).toBeNull();
+  });
+
   it("doesn't try to rebuild the price history on a PC without the estimate library", async () => {
     const { hub } = testHub();
     hub.cfg.estimatorDir = path.join(hub.cfg.localDir, "no-estimator");
