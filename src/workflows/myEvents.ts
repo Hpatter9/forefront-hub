@@ -17,7 +17,7 @@ export function isMine(e: CalEvent, mine: Set<string>): boolean {
   return mine.has(e.calendarId) || e.myResponse !== undefined; // he's on its guest list
 }
 
-export async function myEvents(hub: Hub, o: { start: string; end: string; q?: string }): Promise<CalEvent[]> {
+export async function myEvents(hub: Hub, o: { start: string; end: string; q?: string; failed?: string[] }): Promise<CalEvent[]> {
   const [mine, events] = await Promise.all([myCalendarIds(hub), hub.calendar.events(o)]);
   // The same meeting can show up on his calendar and on the shared one: keep one copy.
   const seen = new Set<string>();

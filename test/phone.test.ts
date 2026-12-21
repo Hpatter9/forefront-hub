@@ -199,6 +199,13 @@ describe("the phone app's logic", () => {
     const lead = { jobNumber: 7101, name: "Forbes", address: "412 Maple St, Denver" };
     expect(k.walkKnown(lead, null, [{ title: "Scope walk", location: "412 Maple Street" }])).toBe(true);
     expect(k.walkKnown(lead, null, [{ title: "Dentist", location: "" }])).toBe(false);
+    const day = Date.parse("2026-12-01T12:00:00Z"), at = (h: number) => new Date(day + h * 3600e3).toISOString();
+    // Taken off on the laptop: that email and older ones stay off; the next one in the conversation shows.
+    expect([-1, 0, 1].map((h) => k.replyGone({ at: at(h) }, { dismissed: ["reply"], repliesGoneAt: at(0) }))).toEqual([true, true, false]);
+    expect(k.replyGone({ at: at(0) }, { dismissed: ["reply"] })).toBe(false);
+    expect(k.noReply({ subject: "RE: Flooring", snippet: "The ceiling is leaking", fromEmail: "dana@example.com", jobNumber: 7102, at: at(5) }, [{ jobNumber: 7102, replyCheck: { subject: "Flooring", needsReply: false, at: at(0) } }])).toBe(false);
+    expect(k.walkKnown({ jobNumber: 1, name: "Ona", address: "4500 W 38th Ave, Denver" }, null, [{ title: "Scope walk", location: "4500 West 38th Avenue" }])).toBe(true);
+    expect(k.walkKnown({ jobNumber: 1, name: "Ona", address: "5925 E Evans Ave" }, null, [{ title: "Scope walk", location: "5925 East Evans Avenue" }])).toBe(true);
     expect(k.walkKnown(lead, { calendar: { nextAt: new Date(Date.now() + 864e5).toISOString() } }, [])).toBe(true);
   });
 });

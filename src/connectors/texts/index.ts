@@ -17,6 +17,8 @@ export interface TextMessage {
   fromMe: boolean;
   at: string; // ISO
   text: string;
+  /** A group text: everyone else in it (`handle` is who wrote it, or for Hunter's own, the first of them). */
+  group?: string[];
 }
 
 export interface TextsStatus {
@@ -145,21 +147,39 @@ export class IphoneBackupTexts implements TextsClient {
     const db = new sqlite.DatabaseSync(file, { readOnly: true });
     try {
       const secs = since.getTime() / 1000 - APPLE_EPOCH;
+      const has = (table: string, col?: string) => {
+        const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+        return col ? cols.some((c) => c.name === col) : cols.length > 0;
+      };
+      // Who is in each conversation: the phone keeps Hunter's own messages in a group under no one's number, so
+      // they can only be placed by the group they're in. Older or partial databases may not have these tables.
+      const members = new Map<string, string[]>();
+      const chatOf = new Map<string, string>();
+      if (has("chat_handle_join", "chat_id") && has("chat_message_join", "chat_id")) {
+        for (const r of db.prepare("SELECT c.chat_id AS chat, h.id AS handle FROM chat_handle_join c JOIN handle h ON h.ROWID = c.handle_id ORDER BY c.chat_id, h.ROWID").all() as { chat: number | bigint; handle: string }[]) {
+          const list = members.get(String(r.chat)) ?? members.set(String(r.chat), []).get(String(r.chat))!;
+          if (r.handle && !list.includes(r.handle)) list.push(r.handle);
+        }
+        for (const r of db.prepare("SELECT chat_id AS chat, message_id AS id FROM chat_message_join").all() as { chat: number | bigint; id: number | bigint }[]) chatOf.set(String(r.id), String(r.chat));
+      }
+      // A thumbs-up on a message is stored as a message of its own (types 2000-3999): not a text anyone wrote.
+      const reactions = has("message", "associated_message_type") ? "AND NOT (COALESCE(m.associated_message_type, 0) BETWEEN 2000 AND 3999)" : "";
       // Dates are nanoseconds since 2001 on current iPhones (too big for a plain number, so SQLite turns them into
       // seconds), seconds on very old ones.
       const rows = db
         .prepare(
           `SELECT m.ROWID AS id, m.text AS text, m.attributedBody AS body, m.is_from_me AS fromMe, h.id AS handle,
                   (CASE WHEN m.date > 100000000000 THEN m.date / 1000000000 ELSE m.date END) AS secs
-           FROM message m JOIN handle h ON h.ROWID = m.handle_id
-           WHERE (CASE WHEN m.date > 100000000000 THEN m.date / 1000000000 ELSE m.date END) >= ?
+           FROM message m LEFT JOIN handle h ON h.ROWID = m.handle_id
+           WHERE (CASE WHEN m.date > 100000000000 THEN m.date / 1000000000 ELSE m.date END) >= ? ${reactions}
            ORDER BY m.date DESC LIMIT 20000`,
         )
-        .all(Math.floor(secs)) as { id: number | bigint; text: string | null; body: Uint8Array | null; fromMe: number | bigint; secs: number | bigint; handle: string }[];
+        .all(Math.floor(secs)) as { id: number | bigint; text: string | null; body: Uint8Array | null; fromMe: number | bigint; secs: number | bigint; handle: string | null }[];
       return rows
         .map((r) => {
           const unix = Number(r.secs) + APPLE_EPOCH;
-          return { id: String(r.id), handle: r.handle, fromMe: Number(r.fromMe) === 1, at: new Date(unix * 1000).toISOString(), text: (r.text ?? "").trim() || textFromAttributedBody(r.body) };
+          const people = members.get(chatOf.get(String(r.id)) ?? "") ?? [];
+          return { id: String(r.id), handle: r.handle || people[0] || "", ...(people.length > 1 ? { group: people } : {}), fromMe: Number(r.fromMe) === 1, at: new Date(unix * 1000).toISOString(), text: (r.text ?? "").trim() || textFromAttributedBody(r.body) };
         })
         .filter((m) => m.handle);
     } finally {

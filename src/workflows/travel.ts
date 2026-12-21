@@ -1,5 +1,6 @@
 import type { CalEvent } from "../connectors/calendar/index.js";
 import type { Job } from "../core/job.js";
+import { streetKey } from "../core/street.js";
 import type { Hub } from "../hub.js";
 
 /** "Leave by" keeps a few minutes spare to park and walk up. */
@@ -43,8 +44,8 @@ const street = (a: string) => (a || "").split(",")[0].toLowerCase().replace(/\b(
  */
 /** "1071 Acapulco Ct" -> "1071 acapulco": the house number and the first word of the street. */
 const houseKey = (a: string) => {
-  const m = (a || "").toLowerCase().match(/^\s*(\d+)\s+(?:[nsew]\.?\s+)?([a-z0-9]+)/);
-  return m ? `${m[1]} ${m[2]}` : "";
+  const k = streetKey(a);
+  return k ? `${k.num} ${k.word}` : "";
 };
 
 /** The job a calendar event is a visit to: by #job number, by address, or by the job's name in the title. */

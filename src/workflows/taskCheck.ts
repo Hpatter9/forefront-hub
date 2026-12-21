@@ -181,31 +181,74 @@ const line = (c: TaskVerdict) => c.verdict === "fix"
 
 /**
  * Checks the tasks and asks once to make the changes. `asked`: from the button (the card pops up); otherwise it
- * waits in To review. A typed answer like "keep Morris, keep 2" leaves those out and does the rest.
+ * waits in To review. A typed answer like "keep Morris and 2" leaves those out and does the rest; one it can't follow changes nothing.
  */
 export async function reviewTasks(hub: Hub, o: { asked?: boolean } = {}): Promise<{ checked: number; changed: number; changes: TaskVerdict[] }> {
   const { checked, changes } = await checkTasks(hub);
   return { checked, changes, changed: changes.length ? await askAndApply(hub, changes, o) : 0 };
 }
 
+/**
+ * What a typed answer to the clean-up card says to leave alone: "keep 2 and 3", "keep Morris, Belvill", "keep 2-4",
+ * "keep all". `unknown` are words that match nothing on the card; `none` means it didn't say to keep anything.
+ */
+export function readKeep(reply: string, changes: Pick<TaskVerdict, "title" | "jobNumber">[]): { keep: Set<number>; all: boolean; unknown: string[]; none: boolean } {
+  const out = { keep: new Set<number>(), all: false, unknown: [] as string[], none: false };
+  const said = reply.toLowerCase().match(/\bkeep\b([\s\S]*)$/)?.[1];
+  if (said === undefined) return { ...out, none: true };
+  const parts = said
+    .replace(/[\s,;.]*(?:\b(?:and|but|then)\b\s*)?\b(?:close|tick|do|finish|clean|clear)(?: off| up)? (?:the )?(?:rest|others?|remaining|everything|all|them)\b[\s\S]*$/, "") // "...and close the rest"
+    .replace(/\bkeep\b/g, ",")
+    .replace(/(\d+)\s*(?:-|–|to|through|thru)\s*(\d+)/g, (_m, a, b) => Array.from({ length: Math.min(200, Math.max(1, Number(b) - Number(a) + 1)) }, (_x, i) => Number(a) + i).join(","))
+    .split(/[,;&+\n]|\band\b|\bor\b/)
+    .flatMap((p) => (/^[\s#\d]+$/.test(p) ? p.trim().split(/\s+/) : [p]))
+    .map((p) => p.replace(/^\s*(?:the|tasks?|numbers?|items?|#|\s)+(?=\S)/, "").replace(/\s+(?:tasks?|ones?)\s*$/, "").replace(/[.!"“”]/g, "").trim())
+    .filter(Boolean);
+  if (!parts.length) out.unknown.push("keep");
+  for (const p of parts) {
+    if (/^(all|everything|every one|them( all)?|all of (them|it)|none|nothing|both)$/.test(p)) { out.all = true; continue; }
+    const n = /^\d+$/.test(p) ? Number(p) : 0;
+    const word = new RegExp(`(^|[^\\p{L}\\p{N}])${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[^\\p{L}\\p{N}])`, "u");
+    const hits = n && n <= changes.length ? [n - 1] : changes.flatMap((c, i) => ((n ? c.jobNumber === n : false) || word.test(c.title.toLowerCase()) ? [i] : []));
+    if (hits.length) hits.forEach((i) => out.keep.add(i)); else out.unknown.push(p);
+  }
+  return out;
+}
+
+/** The clean-up card waiting in To review, if there is one: a second isn't added at the next brief. */
+const waitingCard = new WeakSet<Hub>();
+
 /** One card for all the changes, then makes the ones Hunter OKs. Returns how many tasks changed. */
 export async function askAndApply(hub: Hub, changes: TaskVerdict[], o: { asked?: boolean } = {}): Promise<number> {
+  if (!o.asked && waitingCard.has(hub)) return 0;
   const ask = () => confirmOrReply(hub.approver, `Clean up ${changes.length} of your tasks?`, [
     ...changes.map((c, i) => `${i + 1}. ${line(c)}`),
     "",
-    `Closed tasks are only ticked off (with the reason in their notes), never deleted. Type "keep 2" or "keep Morris" to leave some alone.`,
+    `Closed tasks are only ticked off (with the reason in their notes), never deleted. Type "keep 2 and 3" or "keep Morris" to leave some alone.`,
   ]);
-  const ans = o.asked ? await ask() : await asLater(ask);
+  let ans: { yes: boolean; reply?: string; expired?: boolean };
+  if (o.asked) ans = await ask();
+  else {
+    waitingCard.add(hub);
+    try { ans = await asLater(ask); } finally { waitingCard.delete(hub); }
+  }
+  // Never answered isn't a No: the same tasks are offered again at the next check.
+  if (ans.expired) return 0;
+  const said = ans.reply ? readKeep(ans.reply, changes) : null;
+  if (said && !said.all && (said.unknown.length || (said.none && !/^\s*(no|nope|leave|don'?t)\b/i.test(ans.reply!)))) {
+    hub.say(said.none ? `Didn't follow "${ans.reply}", so no tasks were changed. Press Check my tasks to get the card back.` : `Nothing on the list matches "${said.unknown.join('", "')}", so no tasks were changed. Press Check my tasks to get the card back.`);
+    flaggedTasks.clear();
+    return 0;
+  }
   const s = load(hub);
-  const keepWords = (ans.reply ?? "").match(/keep\s+([^,;]+)/gi)?.map((k) => k.replace(/^keep\s+/i, "").trim().toLowerCase()) ?? [];
-  const kept = (c: TaskVerdict, i: number) => keepWords.some((w) => w === String(i + 1) || c.title.toLowerCase().includes(w));
-  const go = ans.yes || (!!ans.reply && keepWords.length > 0);
+  const kept = (i: number) => !!said?.keep.has(i);
+  const go = ans.yes || (!!said && !said.all && !said.none);
   const all = await hub.tasks.tasks().catch(() => [] as Task[]);
   const stamp = (id: string) => all.find((t) => t.id === id)?.updated ?? "";
   let changed = 0;
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Denver" });
   for (const [i, c] of changes.entries()) {
-    if (!go || kept(c, i)) { s.kept[c.taskId] = stamp(c.taskId); continue; }
+    if (!go || kept(i)) { s.kept[c.taskId] = stamp(c.taskId); continue; }
     const t = all.find((x) => x.id === c.taskId);
     if (!t || t.completed) continue;
     try {

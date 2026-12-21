@@ -1,5 +1,5 @@
 import { intakeAddress } from "../connectors/homebase/types.js";
-import type { Job } from "../core/job.js";
+import { retired, type Job } from "../core/job.js";
 import type { Hub } from "../hub.js";
 
 /**
@@ -53,15 +53,21 @@ export function allSigns(hub: Hub, fresh = false): { signs: Map<number, JobSigns
 function buildSigns(hub: Hub): { signs: Map<number, JobSigns>; shared: Set<string> } {
   const signs = new Map<number, JobSigns>();
   const count = new Map<string, number>();
+  // Jobs closed long ago keep their own signs, but don't make an open job's people or names "shared": the same
+  // adjuster or property manager comes back on new jobs.
+  const old = new Set<number>();
   for (const j of hub.jobs.list()) {
     const s = signsOf(j);
     signs.set(j.jobNumber, s);
-    for (const e of new Set(s.emails)) count.set(e, (count.get(e) ?? 0) + 1);
+    if (retired(j)) old.add(j.jobNumber);
+    else for (const e of new Set(s.emails)) count.set(e, (count.get(e) ?? 0) + 1);
   }
   // A name only tells jobs apart when one job has it (three "Westward 360" jobs share theirs).
   const nameCount = new Map<string, number>();
-  for (const s of signs.values()) for (const n of s.names) nameCount.set(n, (nameCount.get(n) ?? 0) + 1);
-  for (const s of signs.values()) s.names = s.names.filter((n) => nameCount.get(n) === 1);
+  for (const s of signs.values()) if (!old.has(s.jobNumber)) for (const n of s.names) nameCount.set(n, (nameCount.get(n) ?? 0) + 1);
+  for (const s of signs.values()) s.names = s.names.filter((n) => (old.has(s.jobNumber) ? !nameCount.has(n) : nameCount.get(n) === 1));
+  // A closed job's people who are on an open job now count only for the open one.
+  for (const s of signs.values()) if (old.has(s.jobNumber)) s.emails = s.emails.filter((e) => !count.has(e));
   return { signs, shared: new Set([...count].filter(([, n]) => n > 1).map(([e]) => e)) };
 }
 

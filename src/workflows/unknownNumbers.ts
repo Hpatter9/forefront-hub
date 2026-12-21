@@ -84,7 +84,7 @@ export async function unknownNumbers(hub: Hub, days = 90): Promise<{ connected: 
   const st = hub.texts.status();
   if (!st.connected) return { connected: false, problem: st.problem, items: [], skipped: 0 };
   const all = await hub.texts.messages(new Date(Date.now() - days * 864e5));
-  const known = new Set<string>([...jobPhones(hub).keys()]);
+  const known = new Set<string>([...jobPhones(hub, hub.jobs.list()).keys()]);
   const people = allContacts(hub);
   // Someone already in the contacts with a job is known; one without a job still shows (to tie them to a job).
   const contactByPhone = new Map<string, (typeof people)[number]>();
@@ -93,7 +93,7 @@ export async function unknownNumbers(hub: Hub, days = 90): Promise<{ connected: 
   const byNumber = new Map<string, TextMessage[]>();
   for (const m of all) {
     const k = phoneKey(m.handle);
-    if (!k || known.has(k) || skipped[k] || !m.text) continue;
+    if (!k || known.has(k) || skipped[k] || !m.text || (m.group && m.fromMe)) continue; // (his own text to a group says nothing about one number)
     (byNumber.get(k) ?? byNumber.set(k, []).get(k)!).push(m);
   }
   const signs = allSigns(hub, true).signs;

@@ -105,18 +105,24 @@ export const JobSchema = z.object({
       lastAt: z.string().default(""),
       lastFromMeAt: z.string().default(""),
       last: z.string().default(""),
-      /** Their newest text, when nothing from Hunter came after it. */
+      /** Their newest text, when nothing from Hunter to that person came after it. */
       waiting: z.object({ from: z.string(), text: z.string(), at: z.string() }).nullable().default(null),
+      /** Everyone whose text is waiting (one each, newest first): `waiting` is the first of them. */
+      waitingAll: z.array(z.object({ from: z.string(), text: z.string(), at: z.string() })).default([]),
+      /** Hunter's last text to each person on the job, with the email addresses they're known by. */
+      toWhom: z.array(z.object({ who: z.string(), emails: z.array(z.string()).default([]), at: z.string() })).default([]),
       checkedAt: z.string().default(""),
     })
-    .default({ lastAt: "", lastFromMeAt: "", last: "", waiting: null, checkedAt: "" }),
+    .default({ lastAt: "", lastFromMeAt: "", last: "", waiting: null, waitingAll: [], toWhom: [], checkedAt: "" }),
   /** What the background sync last saw on the job, for the Today screen's reminders. */
   pulse: z
     .object({
       lastTouchAt: z.string().default(""),
       lastTouch: z.string().default(""),
+      /** Hunter's own last call, note or email on the job (a coworker's note isn't an answer from him). */
+      lastMineAt: z.string().default(""),
       /** The newest email from someone else on the job that has no answer from Hunter after it. */
-      waiting: z.object({ from: z.string(), subject: z.string(), at: z.string(), threadId: z.string().default(""), snippet: z.string().optional() }).nullable().default(null),
+      waiting: z.object({ from: z.string(), subject: z.string(), at: z.string(), threadId: z.string().default(""), snippet: z.string().optional(), /** Their address. */ email: z.string().optional() }).nullable().default(null),
       proposalAmount: z.number().nullable().default(null),
       checkedAt: z.string().default(""),
       gmailCheckedAt: z.string().default(""),
@@ -126,7 +132,7 @@ export const JobSchema = z.object({
       /** Who the adjuster seems to be, from the job's emails, when Homebase doesn't name one. */
       adjusterGuess: z.object({ name: z.string(), email: z.string(), why: z.string() }).nullable().default(null),
     })
-    .default({ lastTouchAt: "", lastTouch: "", waiting: null, proposalAmount: null, checkedAt: "", gmailCheckedAt: "", adjusterTouchAt: "", adjusterTouch: "", adjusterGuess: null }),
+    .default({ lastTouchAt: "", lastTouch: "", lastMineAt: "", waiting: null, proposalAmount: null, checkedAt: "", gmailCheckedAt: "", adjusterTouchAt: "", adjusterTouch: "", adjusterGuess: null }),
 });
 
 export type Job = z.infer<typeof JobSchema>;

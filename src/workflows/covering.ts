@@ -7,7 +7,7 @@ import { savedNotes } from "./pull.js";
 /**
  * Covering for the project manager (Shannon) while she's out. A switch Hunter turns on and off on the dashboard
  * (kept in <data>/covering.json). While it's on:
- *  - the dashboard lists her jobs (Homebase names her as PM, or a won job with no PM named): who's waiting on a reply,
+ *  - the dashboard lists her jobs (past his own stages, with her as PM in Homebase or no PM named): who's waiting on a reply,
  *    the last contact, the newest team note;
  *  - the task check and the tasks made from emails treat her production work as his for now (not "not yours");
  *  - the brief keeps her jobs' follow-ups instead of leaving them out as someone else's stage.
@@ -40,8 +40,12 @@ export function setCovering(hub: Hub, on: boolean): Covering {
 
 const PRODUCTION = new Set(["Job Won", "Waitlist", "WA/Contract Sent", "Job Prep", "Ordering Materials", "Materials Stand-by", "Scheduling", "Work In Progress", "On-Hold", "Punch List", "Final Walkthrough"]);
 
-/** Is this job the PM's? Homebase names them as PM, or it's won and no PM is named. */
+/** Hunter's own stages: every open recon job names her as PM, but until it's won (or in a supplement) the work is his. */
+const HUNTERS = new Set(["Qualify", "Lead", "FDA", "Scope Walk", "Adjustment", "Estimating", "Proposal Review", "Proposal Submitted", "Supplement"]);
+
+/** Is this job the PM's? It's past Hunter's stages and Homebase names them as PM, or it's won and no PM is named. */
 export function isPmJob(j: Job, pm: string): boolean {
+  if (HUNTERS.has(j.stage)) return false;
   const named = (j.team?.projectManager || "").toLowerCase();
   const first = pm.toLowerCase().split(/\s+/)[0];
   if (named) return named === pm.toLowerCase() || (!!first && named.split(/\s+/)[0] === first);

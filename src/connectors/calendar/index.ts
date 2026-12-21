@@ -51,7 +51,8 @@ export interface CalendarClient {
   readonly kind: "mock" | "google";
   connected(): boolean;
   calendars(): Promise<CalendarInfo[]>;
-  events(o: { start: string; end: string; calendarIds?: string[]; q?: string }): Promise<CalEvent[]>;
+  /** `failed`: calendars that couldn't be read are added to it (their events are missing from the answer). */
+  events(o: { start: string; end: string; calendarIds?: string[]; q?: string; failed?: string[] }): Promise<CalEvent[]>;
   create(e: EventInput): Promise<CalEvent>;
   update(calendarId: string, id: string, e: Partial<EventInput>): Promise<CalEvent>;
   remove(calendarId: string, id: string): Promise<void>;
@@ -117,13 +118,13 @@ export class GoogleCalendar implements CalendarClient {
     };
   }
 
-  async events(o: { start: string; end: string; calendarIds?: string[]; q?: string }): Promise<CalEvent[]> {
+  async events(o: { start: string; end: string; calendarIds?: string[]; q?: string; failed?: string[] }): Promise<CalEvent[]> {
     const cals = await this.calendars();
     const ids = o.calendarIds?.length ? o.calendarIds : cals.map((c) => c.id);
     const colors = await this.eventColors().catch(() => ({}));
     const lists = await Promise.all(
       ids.map(async (id) => {
-        const { data } = await this.cal().events.list({ calendarId: id, timeMin: o.start, timeMax: o.end, singleEvents: true, orderBy: "startTime", maxResults: 500, q: o.q || undefined }).catch(() => ({ data: { items: [] as calendar_v3.Schema$Event[] } }));
+        const { data } = await this.cal().events.list({ calendarId: id, timeMin: o.start, timeMax: o.end, singleEvents: true, orderBy: "startTime", maxResults: 500, q: o.q || undefined }).catch(() => { o.failed?.push(id); return { data: { items: [] as calendar_v3.Schema$Event[] } }; });
         const color = cals.find((c) => c.id === id)?.color ?? "#5b8def";
         return (data.items ?? []).filter((e) => e.status !== "cancelled").map((e) => this.toEvent(id, e, colors, color));
       }),

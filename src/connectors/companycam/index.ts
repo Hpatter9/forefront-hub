@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 
 import path from "node:path";
 import type { Config } from "../../core/config.js";
 import { HUB_ROOT } from "../../core/config.js";
+import { onStreet, streetKey } from "../../core/street.js";
 
 /** CompanyCam (api.companycam.com/v2): find a job's project, list its photos, download them into the job folder. */
 export interface CCProject {
@@ -45,12 +46,6 @@ export interface PhotoClient {
 
 export interface NewPhoto { uri: string; capturedAt: number; description?: string; tags?: string[] }
 
-/** A street address's house number and the first word of its street name ("1313 N Williams St" -> 1313 williams). */
-export function streetKey(address: string): { num: string; word: string } | null {
-  const m = (address || "").match(/^\s*(\d+)\s+(?:[NSEW]\.?\s+)?([A-Za-z]{3,}|\d+(?:st|nd|rd|th))\b/i);
-  return m ? { num: m[1], word: m[2].toLowerCase() } : null;
-}
-const onStreet = (text: string, k: { num: string; word: string }) => new RegExp(`\\b${k.num}\\s+(?:[nsew]\\.?\\s+)?${k.word}\\b`, "i").test(text);
 const unitOf = (address: string) => (address.match(/(?:#|\bunit\s+|\bapt\.?\s+|\bste\.?\s+)(\w+)/i)?.[1] ?? "").toLowerCase();
 
 /** A project at some other street than the job's (it has an address, and it isn't the job's). */
