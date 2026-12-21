@@ -3,7 +3,9 @@ import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import { aiProvider, complete } from "../agent/llm.js";
 import { confirmOrReply } from "../core/approval.js";
+import { jobLabels } from "../core/jobLabel.js";
 import type { Hub } from "../hub.js";
+import { jobAtStart, jobsInList, jobsNamed, whichOne } from "./jobPick.js";
 import { timeline } from "./timeline.js";
 
 /**
@@ -171,25 +173,48 @@ Write the job's current status as a new note: one or two short sentences, under 
 }
 
 /**
- * Hunter's typed changes to the card: "Williams: new text" replaces that job's line (by name or job number), "skip
- * Williams" leaves it out. One change per line (or separated by ";").
+ * Hunter's typed changes to the card: "Alpha: new text" replaces that job's line (by label, name or job number),
+ * "skip Alpha and Beta" leaves those out. One change per line (or after a ";" when another job or a "skip"
+ * follows it). When any part can't be read, or a name fits two jobs, `problem` says which and nothing should be written.
  */
-export function applyReply<T extends { n: number; name: string; text: string }>(plan: T[], reply: string): { plan: T[]; matched: number } {
+export function applyReply<T extends { n: number; name: string; label?: string; text: string }>(plan: T[], reply: string): { plan: T[]; matched: number; problem?: string } {
   const out = plan.map((p) => ({ ...p }));
   const skip = new Set<number>();
+  const problems: string[] = [];
   let matched = 0;
-  const find = (who: string) => {
-    const w = who.replace(/#/g, "").trim().toLowerCase();
-    return out.find((p) => String(p.n) === w || p.name.toLowerCase() === w) ?? out.find((p) => w.length > 2 && (p.name.toLowerCase().includes(w) || w.includes(p.name.toLowerCase())));
-  };
-  for (const line of reply.split(/\n|;/).map((l) => l.trim()).filter(Boolean)) {
-    const s = line.match(/^(?:skip|leave out|don'?t update|not)\s+(.+)$/i);
-    if (s) { const p = find(s[1]); if (p) { skip.add(p.n); matched++; } continue; }
-    const m = line.match(/^([^:]{2,60}):\s*(.+)$/);
-    const p = m && find(m[1]);
-    if (p && m) { p.text = /^\d{1,2}\/\d{1,2}:/.test(m[2]) ? m[2].trim() : `${shortDate()}: ${m[2].trim()}`; matched++; }
+  const SKIP = /^(?:skip|leave out|don'?t update|not)\s+(.+)$/i;
+  // ("...approved; not ready until Friday" is part of the note, "...approved; not Beta" isn't.)
+  const starts = (x: string) => (SKIP.test(x) && (!/^not\b/i.test(x) || jobsInList(out, x.match(SKIP)![1]).picked.length > 0)) || (() => { const a = jobAtStart(out, x); return a.jobs.length > 0 && /^\s*:/.test(a.rest); })();
+  const lines: string[] = [];
+  for (const l of reply.split(/\n/)) {
+    let first = true;
+    for (const part of l.split(";")) {
+      // "...approved; waiting on the deposit" is all one note; "...approved; Beta: signed" is two changes.
+      if (first || starts(part.trim())) lines.push(part.trim());
+      else lines[lines.length - 1] += `;${part}`;
+      first = false;
+    }
   }
-  return { plan: out.filter((p) => !skip.has(p.n)), matched };
+  for (const line of lines.map((l) => l.replace(/[;\s]+$/, "")).filter(Boolean)) {
+    const s = line.match(SKIP);
+    if (s) {
+      const r = jobsInList(out, s[1]);
+      for (const p of r.picked) { skip.add(p.n); matched++; }
+      problems.push(...r.problems);
+      continue;
+    }
+    const at = jobAtStart(out, line);
+    let hits = at.jobs, who = line.slice(0, 60), text = at.rest.match(/^\s*:\s*(.+)$/s)?.[1];
+    if (!hits.length || !text) {
+      const m = line.match(/^([^:]{2,60}):\s*(.+)$/s);
+      hits = m ? jobsNamed(out, m[1]) : [];
+      if (m) { who = m[1]; text = m[2]; }
+    } else who = line.slice(0, line.indexOf(":"));
+    if (hits.length !== 1 || !text) { problems.push(hits.length > 1 ? whichOne(who, hits) : `"${line.slice(0, 60)}" doesn't start with one of the jobs on this card`); continue; }
+    hits[0].text = /^\d{1,2}\/\d{1,2}:/.test(text) ? text.trim() : `${shortDate()}: ${text.trim()}`;
+    matched++;
+  }
+  return { plan: out.filter((p) => !skip.has(p.n)), matched, ...(problems.length ? { problem: problems.join("; ") } : {}) };
 }
 
 /**
@@ -204,7 +229,7 @@ export async function updateProposalJobs(hub: Hub, o: { force?: boolean } = {}):
   const me = hub.cfg.homebase.me.toLowerCase();
   const jobs = (await hub.homebase.listJobs({ openOnly: true, details: true })).filter((j) => j.stage === UPDATE_STAGE && (Object.values(j.people ?? {}).some((p) => (p ?? "").toLowerCase() === me) || !(j.people?.estimator ?? "").trim()));
   const override = hub.cfg.homebase.updateField ?? "";
-  const plan: { n: number; name: string; key: string; text: string; basedOn: string }[] = [];
+  const plan: { n: number; name: string; label?: string; key: string; text: string; basedOn: string }[] = [];
   let skipped = 0;
   for (const j of jobs) {
     try {
@@ -230,12 +255,21 @@ export async function updateProposalJobs(hub: Hub, o: { force?: boolean } = {}):
     }
   }
   if (!plan.length) return { written: 0, skipped };
-  const answer = await confirmOrReply(hub.approver, card ? `Add a Proposal Submitted Note on ${plan.length} Homebase job${plan.length === 1 ? "" : "s"}?` : `Replace the Proposal Submitted Notes on ${plan.length} Homebase job${plan.length === 1 ? "" : "s"} with the current status?`, [...plan.map((p) => `#${p.n} ${p.name}: ${p.text}`), "", "To change one, type it below and press Send my answer, e.g. \"Williams: waiting on the adjuster's carpet pricing\" (or \"skip Williams\"). The rest go in as shown."]);
-  if (answer.reply) {
+  const labels = jobLabels(jobs.map((j) => { const l = hub.jobs.exists(j.jobNumber) ? hub.jobs.get(j.jobNumber) : null; return { jobNumber: j.jobNumber, name: l?.customer.company ? l.name : j.name, address: j.address || l?.address, company: l?.customer.company || "" }; }));
+  for (const p of plan) p.label = labels.get(p.n) ?? p.name;
+  const lines = [...plan.map((p) => `#${p.n} ${p.name}: ${p.text}`), "", "To change one, type it below and press Send my answer, e.g. \"Williams: waiting on the adjuster's carpet pricing\" (or \"skip Williams\"). The rest go in as shown."];
+  let note = "";
+  for (let tries = 0; ; tries++) {
+    const answer = await confirmOrReply(hub.approver, card ? `Add a Proposal Submitted Note on ${plan.length} Homebase job${plan.length === 1 ? "" : "s"}?` : `Replace the Proposal Submitted Notes on ${plan.length} Homebase job${plan.length === 1 ? "" : "s"} with the current status?`, note ? [...lines, "", note] : lines);
+    const word = answer.reply?.trim() ?? "";
+    if ((!word && !answer.yes) || /^(?:no|nope|none|no thanks?)[.!]?$/i.test(word)) return { written: 0, skipped: skipped + plan.length };
+    if (!answer.reply || /^(?:yes|yep|yeah|ok|okay|sure)[.!]?$/i.test(word)) break;
     const r = applyReply(plan, answer.reply);
-    if (!r.matched) { hub.say(`Your answer didn't name one of the jobs (${plan.map((p) => p.name).join(", ")}), so no updates were written. Ask again with the job's name first, e.g. "Williams: ...".`); return { written: 0, skipped: skipped + plan.length }; }
-    plan.splice(0, plan.length, ...r.plan);
-  } else if (!answer.yes) return { written: 0, skipped: skipped + plan.length };
+    if (r.matched && !r.problem) { plan.splice(0, plan.length, ...r.plan); break; }
+    // Not understood: nothing goes in, and the same card comes back saying so (a couple of times at most).
+    note = `Nothing was written: ${r.problem ?? "your answer didn't name one of the jobs"}. Start each change with the job's name or number.`;
+    if (tries >= 2) { hub.say(note); return { written: 0, skipped: skipped + plan.length }; }
+  }
   const s = load(hub);
   let written = 0;
   for (const p of plan) {

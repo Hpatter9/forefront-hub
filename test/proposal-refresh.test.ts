@@ -16,6 +16,8 @@ describe("Homebase's proposal amount follows the newest estimate", () => {
   const setup = () => {
     const t = testHub();
     t.hub.jobs.upsert(9001, { name: "Sample", stage: "Proposal Submitted", money: { proposal: 400, proposalAt: "2026-11-01", contract: null } });
+    // The check reads Homebase itself before asking, so the made-up Homebase has the job at the same stage and amount.
+    Object.assign(t.homebase.jobs.find((j) => j.jobNumber === 9001)!, { stage: "Proposal Submitted", proposalAmount: 400, proposalSubmittedAt: "2026-11-01" });
     const hb = t.hub.jobs.path(9001, "homebase");
     mkdirSync(hb, { recursive: true });
     copyFileSync(path.join(pdfs, "Sample - Reconstruction Estimate.pdf"), path.join(hb, "Sample - Reconstruction Estimate.pdf"));

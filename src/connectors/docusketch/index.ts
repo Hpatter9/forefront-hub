@@ -20,6 +20,8 @@ export interface SketchDelivery {
 
 export interface SketchSource {
   findDelivery(job: { name: string; address: string }): Promise<SketchDelivery | null>;
+  /** The name a delivered project goes by ("BSmith - 88 Oak St - Denver - Recon"); "" when its email isn't found. */
+  projectName?(projectId: string): Promise<string>;
   /** Copies the newest ESX for the project into sketchDir (unless one is already there) and returns its path. */
   fetchEsx(opts: { projectId?: string; sketchDir: string }): Promise<string | null>;
 }
@@ -30,27 +32,39 @@ export function parseDeliverySubject(subject: string): string | null {
   return subject.match(SUBJECT_RE)?.[1] ?? null;
 }
 
+const nameIn = (body: string) => body.match(/Project name\s*\n\s*([^\n]+)/i)?.[1]?.trim() ?? "";
+
+/** Whether a DocuSketch project's name carries the job's house number. */
+export function atAddress(projectName: string, address: string): boolean {
+  const house = address.trim().match(/^\d+/)?.[0];
+  return !!house && new RegExp(`(^|\\D)${house}(\\D|$)`).test(projectName);
+}
+
 export class DocuSketch implements SketchSource {
   constructor(private mail: MailClient, private downloadsDir: string) {}
 
   async findDelivery(job: { name: string; address: string }): Promise<SketchDelivery | null> {
     const street = job.address.split(",")[0].trim();
     const terms = [street && `"${street}"`, job.name].filter(Boolean);
+    const looked = new Set<string>();
     for (const t of terms) {
-      const hits = await this.mail.search(`from:help@docusketch.com subject:delivered ${t}`, 5);
-      const hit = hits.find((h) => parseDeliverySubject(h.subject));
-      if (!hit) continue;
-      const thread = await this.mail.getThread(hit.id);
-      const body = thread.messages[0]?.body ?? "";
-      return {
-        projectId: parseDeliverySubject(hit.subject)!,
-        projectName: body.match(/Project name\s*\n\s*([^\n]+)/i)?.[1]?.trim() ?? "",
-        deliveredAt: hit.date,
-        threadId: hit.id,
-        portalUrl: "https://app.docusketch.com/portal-cc/projects",
-      };
+      for (const hit of await this.mail.search(`from:help@docusketch.com subject:delivered ${t}`, 5)) {
+        const projectId = parseDeliverySubject(hit.subject);
+        if (!projectId || looked.has(hit.id)) continue;
+        looked.add(hit.id);
+        const projectName = nameIn((await this.mail.getThread(hit.id)).messages[0]?.body ?? "");
+        // Two customers can share a last name: only a project at this job's house number is this job's. (An email whose
+        // project name can't be read still counts when it was found by the whole street address.)
+        if (!atAddress(projectName, job.address) && !(!projectName && t !== job.name && /^\d+\s/.test(street))) continue;
+        return { projectId, projectName, deliveredAt: hit.date, threadId: hit.id, portalUrl: "https://app.docusketch.com/portal-cc/projects" };
+      }
     }
     return null;
+  }
+
+  async projectName(projectId: string): Promise<string> {
+    const hit = (await this.mail.search(`from:help@docusketch.com subject:delivered ${projectId}`, 5)).find((h) => parseDeliverySubject(h.subject) === projectId);
+    return hit ? nameIn((await this.mail.getThread(hit.id)).messages[0]?.body ?? "") : "";
   }
 
   async fetchEsx({ projectId, sketchDir }: { projectId?: string; sketchDir: string }): Promise<string | null> {

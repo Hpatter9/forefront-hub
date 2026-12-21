@@ -1,13 +1,13 @@
 import type { ServerResponse } from "node:http";
 import type { StudioEvent } from "../agent/studio.js";
-import { askingLater, type Approver } from "../core/approval.js";
+import { askingLater, type Answer, type Approver } from "../core/approval.js";
 
 export type HubEvent =
   | { type: "log"; text: string; job?: number }
   /** Shown on screen for a few seconds (the result of something Hunter asked for, or a problem he should see). */
   | { type: "notice"; text: string }
   | { type: "approval"; id: string; action: string; details: string[]; text?: string; replyAware?: boolean; /** Waits in "To review" instead of popping up. */ later?: boolean; at?: string }
-  | { type: "approval-done"; id: string; answer: boolean }
+  | { type: "approval-done"; id: string; answer: boolean; /** Nobody answered in time. */ expired?: boolean }
   | { type: "task"; id: string; state: "running" | "done" | "error"; label: string; error?: string; job?: number }
   | { type: "changed"; job?: number; what: "timeline" | "mail" | "job" | "calendar" | "plan" | "summaries" | "tasks" }
   | ({ type: "studio" } & StudioEvent)
@@ -40,28 +40,32 @@ export class EventBus {
   }
 }
 
+/** Told when an answer comes in for a card that's gone (HTTP 410). */
+export const CARD_GONE = "That question isn't open any more, so nothing was done. If it still matters, Keystone will ask again.";
+
 /** Asks in the browser: a confirm card appears in every open window; the first answer wins. */
 export class WebApprover implements Approver {
-  private pending = new Map<string, (yes: boolean, text?: string, reply?: string) => void>();
+  private pending = new Map<string, (yes: boolean, text?: string, reply?: string, expired?: boolean) => void>();
   constructor(private bus: EventBus, private timeoutMs = 15 * 60_000, private laterTimeoutMs = 3 * 24 * 3600_000) {}
 
   /**
    * One card. Besides Yes and No, Hunter can type his own answer (`reply`). For a plain confirm the page passes a
    * typed answer on to Keystone's AI as an instruction (replyAware false); confirmOrReply hands it to the caller.
    */
-  private ask(action: string, details: string[], text?: string, replyAware = false): Promise<{ yes: boolean; text?: string; reply?: string }> {
+  private ask(action: string, details: string[], text?: string, replyAware = false): Promise<Answer & { text?: string }> {
     const id = crypto.randomUUID();
     return new Promise((resolve) => {
-      const done = (yes: boolean, edited?: string, reply?: string) => {
+      const done = (yes: boolean, edited?: string, reply?: string, expired = false) => {
         if (!this.pending.has(id)) return;
         this.pending.delete(id);
         clearTimeout(timer);
-        this.bus.emit({ type: "approval-done", id, answer: yes });
-        resolve({ yes, text: edited ?? text, reply: reply?.trim() || undefined });
+        this.bus.emit({ type: "approval-done", id, answer: yes, ...(expired ? { expired: true } : {}) });
+        resolve({ yes, text: edited ?? text, reply: reply?.trim() || undefined, ...(expired ? { expired: true } : {}) });
       };
-      // A card in "To review" waits days, not minutes: it's there for the next sitting.
+      // A card in "To review" waits days, not minutes: it's there for the next sitting. One that runs out unanswered
+      // is `expired`, not a No, so whoever asked can ask again.
       const later = askingLater();
-      const timer = setTimeout(() => done(false), later ? this.laterTimeoutMs : this.timeoutMs);
+      const timer = setTimeout(() => done(false, undefined, undefined, true), later ? this.laterTimeoutMs : this.timeoutMs);
       this.pending.set(id, done);
       this.bus.emit({ type: "approval", id, action, details, text, replyAware, ...(later ? { later: true, at: new Date().toISOString() } : {}) });
     });
@@ -77,11 +81,12 @@ export class WebApprover implements Approver {
     return r.yes && r.text?.trim() ? r.text.trim() : null;
   }
 
-  async confirmOrReply(action: string, details: string[]): Promise<{ yes: boolean; reply?: string }> {
+  async confirmOrReply(action: string, details: string[]): Promise<Answer> {
     const r = await this.ask(action, details, undefined, true);
-    return r.reply ? { yes: false, reply: r.reply } : { yes: r.yes };
+    return r.expired ? { yes: false, expired: true } : r.reply ? { yes: false, reply: r.reply } : { yes: r.yes };
   }
 
+  /** False when that card isn't there any more (answered in another window, expired, or Keystone was restarted). */
   answer(id: string, yes: boolean, text?: string, reply?: string): boolean {
     const f = this.pending.get(id);
     if (!f) return false;

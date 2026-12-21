@@ -54,12 +54,10 @@ export async function sendoff(hub: Hub, jobNumber: number, o: SendoffOptions): P
   let total = job.estimate.total;
   let xactimateTotal: number | undefined;
   if (files.estimateJson) {
-    const scopes = await hub.skill.totals(files.estimateJson);
-    const base = scopes.find((s) => s.title === "Base Scope");
-    if (base) {
-      total = base.customerTotal;
-      xactimateTotal = base.xactimateTotal;
-    }
+    // The estimate on file or nothing: an older total the job remembers must not go out with a new estimate.
+    const t = await hub.skill.jobTotal(files.estimateJson);
+    total = t?.customerTotal;
+    xactimateTotal = t?.xactimateTotal;
   }
   const est = files.estimateJson ? JSON.parse(readFileSync(files.estimateJson, "utf8")) : {};
 
@@ -79,7 +77,7 @@ export async function sendoff(hub: Hub, jobNumber: number, o: SendoffOptions): P
       plan.push({ kind, to: rule?.to ?? job.adjuster.email, attachments: [files.lineItems ?? ""] }); // + photo report below
     }
   }
-  if (total === undefined && o.to.includes("homeowner")) problems.push("No estimate total (no estimate/estimate.json).");
+  if (total === undefined && o.to.includes("homeowner")) problems.push(files.estimateJson ? "Keystone couldn't add up the total of the estimate in estimate/estimate.json." : "No estimate total (no estimate/estimate.json).");
   if (problems.length) throw new Error(`Can't draft the send-off for #${jobNumber}:\n  - ${problems.join("\n  - ")}`);
 
   const bcc = intakeAddress(jobNumber);
@@ -126,10 +124,10 @@ export async function sendoff(hub: Hub, jobNumber: number, o: SendoffOptions): P
   const latest = hub.jobs.get(jobNumber);
   hub.jobs.upsert(jobNumber, {
     estimate: { ...latest.estimate, total: total ?? latest.estimate.total },
-    sendoff: { drafts: [...latest.sendoff.drafts, ...drafts], proposalAmount: o.to.includes("homeowner") || latest.sendoff.proposalAmount === undefined ? total : latest.sendoff.proposalAmount, homebaseLoggedAt: null },
+    sendoff: { drafts: [...latest.sendoff.drafts.map((d) => (latest.sendoff.homebaseLoggedAt ? { ...d, logged: true } : d)), ...drafts], proposalAmount: o.to.includes("homeowner") || latest.sendoff.proposalAmount === undefined ? total : latest.sendoff.proposalAmount, homebaseLoggedAt: null },
   });
   hub.jobs.log(jobNumber, `Send-off drafted: ${drafts.map((d) => d.kind).join(" + ")}`);
-  hub.say("Review the drafts in Gmail and send them. Then run `hub sync` to log the proposal in Homebase.");
+  hub.say("Review the drafts and send them. Within a minute or so of sending, a card asks to put the proposal in Homebase.");
   return { drafts, proposalAmount: total };
 }
 

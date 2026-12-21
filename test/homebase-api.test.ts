@@ -67,6 +67,23 @@ describe("Homebase API driver", () => {
     for (const w of writes) expect(w.headers["Idempotency-Key"]).toMatch(/^hub:/);
   });
 
+  it("gives every change its own key, and only reuses it to retry a change that got no answer", async () => {
+    const { calls, fetchFn } = fakeHomebase();
+    let down = false;
+    const hb = new ApiHomebase({ url: "https://hb", token: "hbk_x", fetch: (async (u: string, i: any) => { const r = await fetchFn(u, i); if (down && i?.method === "PATCH") throw new Error("fetch failed"); return r; }) as typeof fetch });
+    const keys = () => calls.filter((c) => c.method === "PATCH").map((c) => c.headers["Idempotency-Key"]);
+    const set = (amount: number) => hb.setProposal(3226, { amount, submittedAt: "2026-12-21" });
+    await set(10000); await set(12000); await set(10000);
+    for (let i = 0; i < 2; i++) await hb.setStage(3226, "Proposal Submitted", "Estimating");
+    expect(new Set(keys()).size).toBe(5);
+    calls.length = 0; down = true;
+    await expect(set(9000)).rejects.toThrow("fetch failed");
+    down = false;
+    await set(9000); await set(9000);
+    expect(keys()[1]).toBe(keys()[0]); // the retry
+    expect(keys()[2]).not.toBe(keys()[0]); // a new change
+  });
+
   it("sends the loss reason with Closed Lost, and only then", async () => {
     const { calls, fetchFn } = fakeHomebase();
     const hb = new ApiHomebase({ url: "https://hb", token: "hbk_x", fetch: fetchFn });
