@@ -18,7 +18,16 @@
   .back svg, .round svg { width: 22px; height: 22px; }
   .muted { color: var(--muted); } .small { font-size: 16px; }
   .scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; overscroll-behavior: contain; }
-  /* home */
+  /* home (scrolls when it doesn't fit: a small phone, or a full day) */
+  #v-home { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  .glance li, .glance .one { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .glance li { list-style-position: inside; } .glance ul { padding-left: 2px !important; }
+  .glance .row > div { min-width: 0; }
+  .glance .ins { display: flex; gap: 8px; align-items: baseline; list-style: none; } .glance .ins span { overflow: hidden; text-overflow: ellipsis; }
+  .glance .ins a { flex: none; padding: 4px 0; margin-left: auto; }
+  .strip { flex: none; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; text-align: left; border-radius: 14px; border: 1px solid var(--warn); background: #3a1f12; color: #ffd9c4; padding: 8px 14px; font-size: 16px; }
+  .strip b { font-weight: 600; } .strip span { flex: 1; min-width: 0; }
+  #h-notices { display: contents; }
   .brand { font-weight: 600; letter-spacing: .18em; font-size: 15px; flex: 1; }
   .glance { flex: none; display: flex; flex-direction: column; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 12px 16px; font-size: 17px; }
   .glance .row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
@@ -26,12 +35,12 @@
   .glance a.map { flex: none; padding: 8px 14px; border-radius: 12px; background: var(--accent); color: var(--on); text-decoration: none; font-weight: 600; }
   .glance ul { margin: 0; padding-left: 20px; }
   .glance .warn { color: var(--warn); }
-  .tile { border-radius: 24px; background: var(--panel); border: 1px solid var(--line); color: var(--ink); display: flex; align-items: center; gap: 18px; padding: 0 22px; text-align: left; flex: 1; min-height: 110px; }
+  .tile { border-radius: 24px; background: var(--panel); border: 1px solid var(--line); color: var(--ink); display: flex; align-items: center; gap: 18px; padding: 0 22px; text-align: left; flex: 1 0 auto; min-height: 78px; }
   .tile svg { width: 40px; height: 40px; flex: none; color: var(--accent); }
   .tile b { display: block; font-size: 26px; font-weight: 600; }
   .tile span span { display: block; color: var(--muted); font-size: 17px; }
-  .tile.talk { flex: 2; background: var(--accent); color: var(--on); border: 0; flex-direction: column; justify-content: center; gap: 8px; text-align: center; }
-  .tile.talk svg { width: 64px; height: 64px; color: var(--on); }
+  .tile.talk { flex: 2 0 auto; min-height: 136px; padding: 12px 22px; background: var(--accent); color: var(--on); border: 0; flex-direction: column; justify-content: center; gap: 8px; text-align: center; }
+  .tile.talk svg { width: 48px; height: 48px; color: var(--on); }
   .tile.talk b { font-size: 30px; }
   .tile.talk span span { color: var(--on); font-size: 16px; }
   /* rows */
@@ -79,6 +88,17 @@
   /* job */
   .grid4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; flex: none; }
   .big { min-height: 92px; border-radius: 18px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font-size: 21px; font-weight: 500; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-decoration: none; text-align: center; padding: 6px; }
+  .big.wide { grid-column: 1 / -1; min-height: 76px; }
+  .codes { flex: none; background: var(--panel); border: 2px solid var(--accent); border-radius: 18px; padding: 12px 16px; display: grid; gap: 6px; }
+  .codes .c { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; } .codes .c > span { color: var(--muted); font-size: 16px; flex: none; }
+  .codes .c b { font-size: 28px; font-weight: 600; text-align: right; overflow-wrap: anywhere; min-width: 0; } .codes .c b.txt { font-size: 18px; font-weight: 500; }
+  .age { margin: 0; color: var(--muted); font-size: 15px; flex: none; } .age.old { color: var(--warn); }
+  .wait { flex: none; border: 1px dashed var(--warn); border-radius: 14px; padding: 10px 14px; font-size: 16px; }
+  .wait .why { color: var(--warn); font-size: 15px; } .wait .ln { overflow-wrap: anywhere; white-space: pre-wrap; }
+  .wait .acts { margin-top: 8px; } .wait .acts button, .mini { min-height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--deep); padding: 0 16px; font-size: 16px; }
+  textarea, select, input[type=date], input[type=time] { font: inherit; color: inherit; min-height: 56px; border-radius: 14px; border: 1px solid var(--line); background: var(--deep); font-size: 18px; padding: 12px 14px; width: 100%; min-width: 0; color-scheme: dark; -webkit-appearance: none; appearance: none; }
+  textarea { min-height: 130px; resize: none; }
+  .two label.f { min-width: 0; align-content: start; }
   .big.yes { background: var(--accent); color: var(--on); border: 0; font-weight: 600; }
   .big small { font-size: 15px; font-weight: 400; }
   details { border: 1px solid var(--line); border-radius: 16px; flex: none; }
@@ -111,6 +131,7 @@
 <section class="view" id="v-home" hidden>
   <div class="top"><span class="brand">KEYSTONE</span><button class="round" type="button" data-go="menu" aria-label="Settings"><svg><use href="#i-dots"/></svg></button></div>
   <p id="hello" style="margin:0;font-size:26px;font-weight:500;line-height:1.25;flex:none"></p>
+  <div id="h-notices"></div>
   <div id="h-glance" class="glance" hidden></div>
   <button class="tile talk" type="button" data-go="talk"><svg><use href="#i-mic"/></svg><span><b>Talk</b><span>Notes, calls, invites, questions</span></span></button>
   <button class="tile" type="button" data-go="day"><svg><use href="#i-check"/></svg><span><b>My day</b><span id="h-day">Tap to see your list</span></span></button>
@@ -131,7 +152,7 @@
 </section>
 
 <section class="view" id="v-jobs" hidden>
-  <div class="top"><button class="back" type="button" data-go="home" aria-label="Back to home"><svg><use href="#i-back"/></svg></button><h1>Jobs</h1></div>
+  <div class="top"><button class="back" type="button" data-go="home" aria-label="Back to home"><svg><use href="#i-back"/></svg></button><h1 style="flex:1">Jobs</h1><button class="plain" type="button" id="j-refresh">Refresh</button></div>
   <label class="f">Find a job<input type="search" id="j-q" placeholder="Name, street or number" autocomplete="off"></label>
   <button class="btn line" type="button" id="j-scan" hidden>📐 Scan rooms (no job yet)</button>
   <p class="cap" id="j-cap">RECENT</p>
@@ -150,6 +171,7 @@
     <label class="toggle"><span class="b"><span class="t">Read answers aloud</span><span class="s">Turn off when you're with a customer</span></span><input type="checkbox" id="s-voice"></label>
     <button class="rowbtn" type="button" data-go="pair"><span class="b"><span class="t">Connect to the laptop again</span><span class="s">Refreshes contacts and shop inventory</span></span></button>
     <div style="flex:1"></div>
+    <p class="muted small" id="s-expires" style="margin:0;text-align:center" hidden></p>
     <p class="muted small" id="s-about" style="margin:0;text-align:center"></p>
   </div>
 </section>
@@ -176,7 +198,7 @@ const call = (fn, ...args) => new Promise((resolve) => { const id = `c${++seq}`;
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const usd = (n) => (n == null || n === "" ? "" : `$${Number(n).toLocaleString("en-US", { maximumFractionDigits: 0 })}`);
-const tel = (p) => String(p || "").replace(/\D/g, "");
+const tel = (p) => K.telNumber(p), sms = (p) => K.smsNumber(p);
 const readAloud = () => Native.get("readAloud") !== "off";
 const handsFree = () => Native.get("handsFree") === "on";
 
@@ -189,17 +211,20 @@ function say(text) {
     const timer = setTimeout(() => { if (spokenDone === finish) { spokenDone = null; resolve(); } }, 60000);
     const finish = () => { clearTimeout(timer); resolve(); };
     spokenDone = finish;
-    Native.speak(String(text).replace(/[*_#`]/g, ""));
+    Native.speak(String(text).replace(/https?:\/\/\S+/g, "").replace(/[*_#`]/g, "").trim());
   });
 }
 const hush = () => { spokenDone = null; Native.quiet(); };
 
+const heardYes = (t) => /^(yes|yeah|yep|yup|do it|go ahead|confirm|correct|sure|ok|okay)\b/i.test(t.trim());
+const heardNo = (t) => /^(no|nope|cancel|don't|do not|stop|wait)\b/i.test(t.trim());
+let openCard = null; // the Yes/No card on screen, if any
 const io = {
   get: (k) => Native.get(k),
   set: (k, v) => Native.set(k, v),
   http: async (r) => {
     const res = await call("http", r.method, r.url, JSON.stringify(r.headers || {}), r.body ?? null);
-    if (res.error) throw new Error(/Unable to resolve host|timeout|Failed to connect|unreachable/i.test(res.error) ? "No connection. Check your signal and try again." : res.error);
+    if (res.error) throw new Error(/Unable to resolve host|timeout|Failed to connect|unreachable|offline|network/i.test(res.error) ? "No connection. Check your signal and try again." : res.error);
     return res;
   },
   // A Yes/No card before anything is written. Hands-free, it's read out and "yes" or "no" can be spoken.
@@ -210,21 +235,23 @@ const io = {
     el.innerHTML = `<b>${esc(title)}</b>${lines.map((l) => `<div class="ln">${esc(l)}</div>`).join("")}<div class="two"><button class="btn" type="button" data-a="no">No</button><button class="btn yes" type="button" data-a="yes">Yes</button></div>`;
     let settled = false;
     const settle = (yes) => {
-      if (settled) return; settled = true; hush();
+      if (settled) return; settled = true; openCard = null; hush();
       el.querySelector(".two").outerHTML = `<div class="muted small">${yes ? "You said yes." : "You said no."}</div>`;
       el.classList.add("old"); resolve(yes);
     };
     el.addEventListener("click", (e) => { const a = e.target.closest("[data-a]")?.dataset.a; if (a) settle(a === "yes"); });
     $("#talk").appendChild(el); scrollDown();
+    openCard = settle;
     (async () => {
       await say(handsFree() ? `${title} ${lines.join(". ").slice(0, 400)}. Say yes or no.` : `${title} Yes or no?`);
       if (!handsFree() || settled) return;
       const r = await call("listen");
-      const t = (r.text || "").trim().toLowerCase();
-      if (/^(yes|yeah|yep|yup|do it|go ahead|confirm|correct|sure|ok|okay)\b/.test(t)) settle(true);
-      else if (/^(no|nope|cancel|don't|do not|stop|wait)\b/.test(t)) settle(false);
+      if (heardYes(r.text || "")) settle(true);
+      else if (heardNo(r.text || "")) settle(false);
     })();
   }),
+  // The list of notes, calls and bookings waiting to go changed.
+  onOutbox: () => { if (view === "home") drawNotices(); if (view === "job") drawJobWaiting(); if (document.querySelector("#waitlist")) drawWaiting(); },
 };
 const K = KeystonePhone.create(io);
 
@@ -234,7 +261,7 @@ let view = "home";
 function show(v) {
   view = v;
   for (const x of VIEWS) $("#v-" + x).hidden = x !== v;
-  if (v === "home") drawHome();
+  if (v === "home") { drawHome(); warm(); }
   if (v === "day") loadDay(false);
   if (v === "jobs") loadJobs(false);
   if (v === "menu") drawMenu();
@@ -247,33 +274,131 @@ document.addEventListener("click", (e) => { const g = e.target.closest("[data-go
 function drawHome() {
   const h = new Date().getHours(), s = K.setup();
   $("#hello").textContent = `Good ${h < 12 ? "morning" : h < 17 ? "afternoon" : "evening"}, ${(s?.me?.name || "").split(" ")[0] || "there"}.`;
-  if (dayData) { const n = dayData.items.length; $("#h-day").textContent = n ? `${n} thing${n === 1 ? "" : "s"}${dayData.waiting ? ` · ${dayData.waiting} waiting on you` : ""}` : "Nothing waiting. You're clear."; $("#h-day").style.color = dayData.waiting ? "var(--warn)" : ""; }
+  if (dayData) {
+    const n = dayData.items.filter((x) => !x.done).length, w = dayData.items.filter((x) => x.warn && !x.done).length;
+    // (What couldn't be read is said: a short list is never called clear.)
+    $("#h-day").textContent = [n ? `${n} thing${n === 1 ? "" : "s"}` : dayData.note ? "" : "Nothing waiting. You're clear.", dayData.note || (w ? `${w} waiting on you` : "")].filter(Boolean).join(" · ");
+    $("#h-day").style.color = w || dayData.note ? "var(--warn)" : "";
+  }
   if (jobsAll) { const n = jobsAll.filter((j) => j.mine).length; $("#h-jobs").textContent = `${n} open with you on them`; }
   drawGlance();
 }
 // At a glance: the next appointment (Map opens Google Maps), the top of today's list, and claims waiting on adjusters.
 let glance = null;
 function drawGlance() {
-  const el = $("#h-glance"), g = glance;
-  if (!g || (!g.next && !g.top.length && !g.insurance.length)) { el.hidden = true; return; }
-  const ins = g.insurance.filter((x) => x.days >= 7);
+  drawNotices();
+  // The next appointment is worked out as of now, and the top of the list is My day's own, so neither goes stale here.
+  const el = $("#h-glance"), next = K.nextUp(glance?.upcoming), top = (dayData?.items || []).filter((x) => !x.done).slice(0, 3);
+  const ins = (glance?.insurance || []).filter((x) => x.days >= 7);
   el.innerHTML = [
-    g.next ? `<div class="row"><div><div class="lbl">Next</div><b>${esc(g.next.when)}</b> ${esc(g.next.title)}${g.next.location ? `<div style="color:var(--muted);font-size:15px">${esc(g.next.location.split(",")[0])}</div>` : ""}</div>${g.next.map ? `<a class="map" href="${esc(g.next.map)}">Map</a>` : ""}</div>` : "",
-    g.top.length ? `<div><div class="lbl">Top of your list</div><ul>${g.top.map((x) => `<li class="${x.warn ? "warn" : ""}">${esc(x.title)}</li>`).join("")}</ul></div>` : "",
-    ins.length ? `<div><div class="lbl">Waiting on insurance</div><ul>${ins.slice(0, 3).map((x) => `<li>${esc(x.name)}: ${x.days} days quiet${x.adjuster?.phone ? ` · <a href="tel:${esc(String(x.adjuster.phone).replace(/[^\d+]/g, ""))}">call ${esc((x.adjuster.name || "adjuster").split(" ")[0])}</a>` : ""}</li>`).join("")}${ins.length > 3 ? `<li>…and ${ins.length - 3} more</li>` : ""}</ul></div>` : "",
+    next ? `<div class="row"><div><div class="lbl">Next</div><div class="one"><b>${esc(next.when)}</b> ${esc(next.title)}</div>${next.location ? `<div class="one" style="color:var(--muted);font-size:15px">${esc(next.location.split(",")[0])}</div>` : ""}</div>${next.map ? `<a class="map" href="${esc(next.map)}">Map</a>` : ""}</div>` : "",
+    top.length ? `<div><div class="lbl">Top of your list</div><ul>${top.map((x) => `<li class="${x.warn ? "warn" : ""}">${esc(x.title)}</li>`).join("")}</ul></div>` : "",
+    ins.length ? `<div><div class="lbl">Waiting on insurance</div><ul>${ins.slice(0, 3).map((x) => `<li class="ins"><span>${esc(x.name)}: ${x.days} days quiet</span>${x.adjuster?.phone ? `<a href="tel:${esc(tel(x.adjuster.phone))}">call ${esc((x.adjuster.name || "adjuster").split(" ")[0])}</a>` : ""}</li>`).join("")}${ins.length > 3 ? `<li>…and ${ins.length - 3} more</li>` : ""}</ul></div>` : "",
   ].filter(Boolean).join("");
-  el.hidden = false;
+  el.hidden = !el.innerHTML;
 }
-// Fill in the counts quietly once the app is open.
-async function warm() {
-  try { dayData = await K.dayList(false); jobsAll = await K.myJobs(false); if (view === "home") drawHome(); } catch { /* shown when the screen is opened */ }
-  try { glance = await K.homeSummary(dayData); if (view === "home") drawGlance(); } catch { /* the tiles still work */ }
+// Things that can't wait to be noticed: the app running out, and what's still on this phone.
+const stillHere = () => K.unsent(Native.get("unsent"));
+function drawNotices() {
+  const exp = K.expiry(Native.get("expires")), box = K.outbox(), here = stillHere();
+  const kinds = ["scan", "photo"].map((k) => [k, here.filter((x) => x.kind === k).reduce((n, x) => n + x.count, 0)]).filter(([, n]) => n).map(([k, n]) => `${n} ${k}${n === 1 ? "" : "s"}`);
+  $("#h-notices").innerHTML = [
+    exp?.soon ? `<div class="strip"><span>${esc(exp.soon)}</span></div>` : "",
+    box.length ? `<button class="strip" type="button" data-n="wait"><span><b>${box.length} waiting to send</b><br>${box.some((x) => x.stuck) ? "One needs a look" : "Goes by itself when there's signal"}</span>›</button>` : "",
+    here.length ? `<button class="strip" type="button" data-n="here"><span><b>Still on this phone:</b> ${esc(kinds.join(" and "))} not sent</span>›</button>` : "",
+  ].join("");
 }
+$("#h-notices").onclick = (e) => {
+  const n = e.target.closest("[data-n]")?.dataset.n;
+  if (n === "wait") waitingSheet();
+  if (n === "here") {
+    const list = stillHere();
+    sheet("Still on this phone", "Not sent yet. Open one to send it.", list.map((x) => [`${x.job > 0 ? `${x.name || `#${x.job}`}` : x.name || "No job yet"}: ${x.title}`, () => {
+      if (x.kind === "photo" && x.job > 0) return openJob(x.job);
+      if (Native.scan) call("scan", x.job > 0 ? { jobNumber: x.job, name: x.name, address: K.savedJob(x.job)?.address || "", stage: K.savedJob(x.job)?.stage || "" } : { jobNumber: 0 }).then(() => { if (view === "home") drawNotices(); });
+    }]));
+  }
+};
+window.onUnsent = () => { if (view === "home") drawNotices(); };
+// The notes, calls and bookings he said yes to that haven't gone yet.
+function waitingSheet() {
+  document.querySelector("#waitlist")?.closest(".sheet").remove();
+  const s = document.createElement("div"); s.className = "sheet";
+  s.innerHTML = `<div><b style="font-size:21px">Waiting to send</b><p class="muted small" style="margin:0">These go by themselves when there's signal. Nothing is sent twice.</p><div id="waitlist" style="display:grid;gap:8px"></div><button type="button" class="btn yes" data-t="now">Send now</button><button type="button" class="plain" data-x="1">Close</button></div>`;
+  document.body.appendChild(s);
+  s.onclick = async (e) => {
+    const rm = e.target.closest("[data-rm]");
+    if (rm) {
+      const x = K.outbox().find((i) => i.id === rm.dataset.rm);
+      if (x && confirm(x.tried ? "Remove it? It may already have been sent; this only stops another try." : "Remove it? It won't be sent.")) K.removeWaiting(x.id);
+      return;
+    }
+    const now = e.target.closest("[data-t]");
+    if (now) { now.disabled = true; now.textContent = "Sending…"; await K.retryWaiting().catch(() => {}); now.disabled = false; now.textContent = "Send now"; return; }
+    if (e.target === s || e.target.closest("[data-x]")) s.remove();
+  };
+  drawWaiting();
+}
+const waitRow = (x, remove) => { const w = K.waitingLine(x); return `<div class="wait"><b>${esc(w.title)}</b><div class="ln">${esc(w.text)}</div><div class="why">${esc(w.why)}</div>${remove ? `<div class="acts"><button type="button" data-rm="${esc(w.id)}">Remove</button></div>` : ""}</div>`; };
+function drawWaiting() {
+  const el = $("#waitlist"), list = K.outbox();
+  el.innerHTML = list.map((x) => waitRow(x, true)).join("") || `<p class="note" style="margin:0">All sent.</p>`;
+}
+// Fill in the counts quietly: when the app opens, comes back to the front, or Home is shown with something over 5 minutes
+// old (1 minute when part of it couldn't be read) or from another day.
+const localDay = () => K.localDate();
+const stale = (at, mins) => !at || Date.now() - Date.parse(at) > mins * 60000 || K.localDate(new Date(at)) !== localDay();
+const dayStale = () => !dayData || stale(dayData.at, dayData.note ? 1 : 5);
+let warming = null;
+/** A new reading of the day. When it couldn't read everything, the same day's fuller list stays, saying so. */
+function takeDay(d) {
+  const old = dayData;
+  dayData = d.note && old && old.today === d.today && old.items.length > d.items.length ? { ...old, items: old.items.filter((x) => !x.done), at: d.at, note: d.note, problems: d.problems } : d;
+}
+function warm() {
+  if (!K.paired() || warming) return warming;
+  const needDay = dayStale() && !dayBusy, needGlance = !glance || stale(glance.at, glance.problem ? 1 : 5);
+  if (!needDay && !needGlance) return null;
+  warming = (async () => {
+    jobsAll ||= orNull(K.savedJobs());
+    try { if (needDay) takeDay(await K.dayList(false)); } catch { /* shown when the screen is opened */ }
+    if (view === "home") drawHome();
+    try { jobsAll = await K.myJobs(false); if (view === "home") drawHome(); } catch { /* what's saved on the phone stays */ }
+    // (With no signal the appointments already read stay; the ones that are over drop off by themselves.)
+    try { if (needGlance) { const g = await K.homeSummary(dayData); glance = g.problem && glance ? { ...g, upcoming: glance.upcoming } : g; } } catch { /* the tiles still work */ }
+    if (view === "home") drawHome();
+  })().finally(() => { warming = null; });
+  return warming;
+}
+// The app came back to the front (the iPhone app says so; the page's own signal covers older versions), or signal returned.
+let cameBack = 0;
+window.onForeground = () => {
+  if (Date.now() - cameBack < 1500) return;
+  cameBack = Date.now();
+  K.flush();
+  if (view === "home") { drawHome(); warm(); }
+  if (view === "day") loadDay(false);
+  if (view === "jobs") loadJobs(false);
+  if (view === "job" && jobOpen && stale(jobOpen.asOf, 5)) refreshJob(jobOpen.jobNumber);
+};
+document.addEventListener("visibilitychange", () => { if (!document.hidden) window.onForeground(); });
+window.addEventListener("online", () => { K.flush(); if (view === "home") warm(); });
+// Once a minute while it's open: an appointment that ended drops off, a new day starts, and anything waiting is tried again.
+let shownDay = "";
+setInterval(() => {
+  if (document.hidden || !K.paired()) return;
+  if (K.outbox().some((x) => !x.stuck)) K.flush();
+  const newDay = shownDay !== localDay(); shownDay = localDay();
+  if (view === "home") { drawHome(); if (newDay || dayStale()) warm(); }
+  if (view === "day" && newDay && !document.querySelector("#day input:checked")) loadDay(true);
+}, 60000);
 
 // ============================================================ Talk
 const scrollDown = () => { const t = $("#talk"); t.scrollTop = t.scrollHeight; };
 // Phone numbers and emails in an answer become tappable.
-const linkify = (s) => esc(s).replace(/\(\d{3}\) \d{3}-\d{4}|\b\d{3}-\d{3}-\d{4}\b/g, (m) => `<a href="tel:${m.replace(/\D/g, "")}">${m}</a>`).replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, (m) => `<a href="mailto:${m}">${m}</a>`);
+const linkify = (s) => esc(s).replace(/https?:\/\/[^\s<]+[^\s<.,;:)]|(?:\(\d{3}\) |\b\d{3}-)\d{3}-\d{4}\b(?: ext\. \d+)?|[\w.+-]+@[\w-]+\.[\w.-]*\w/g, (m) =>
+  /^http/.test(m) ? `<a href="${m}" style="display:inline-flex;min-height:44px;align-items:center">${/^https:\/\/(maps\.google\.com|www\.google\.com\/maps)/.test(m) ? "Open in Maps" : "Open the link"}</a>`
+  : m.includes("@") ? `<a href="mailto:${m}">${m}</a>` : `<a href="tel:${tel(m)}">${m}</a>`);
 function add(kind, text, html) { const el = document.createElement("div"); el.className = kind === "note" ? "note" : `msg ${kind}`; if (html) el.innerHTML = html; else el.textContent = text; $("#talk").appendChild(el); scrollDown(); return el; }
 
 // What the next thing said is about: set by a button ("Add a note" on a job), shown as a pill, used once.
@@ -287,44 +412,64 @@ function startTalk(a, listenNow) {
 $("#about-x").onclick = () => startTalk(null);
 
 const STEP = { find_jobs: "Looking up the job", get_job: "Reading the job", find_contact: "Looking them up", add_note: "Writing the note", log_call: "Logging the call", calendar_list: "Checking your calendar", calendar_create: "Setting up the event", gmail_draft: "Writing the draft", set_stage: "Changing the stage", my_day: "Putting your day together", my_jobs: "Reading your jobs", shop_stock: "Checking the shop" };
-let history = [], busy = false;
+let history = [], busy = false, run = null;
+// Something else was asked while an answer is still coming: say so, with a way out, instead of dropping it.
+function stillWorking() {
+  if (openCard) return void add("note", "Answer the card first: Yes or No.");
+  document.querySelectorAll(".working").forEach((x) => x.remove());
+  const el = add("note", "", `Still working on the last one. <button type="button" class="mini">Cancel it</button>`);
+  el.classList.add("working");
+  el.querySelector("button").onclick = () => { if (run) run.cancel(); el.remove(); };
+}
 async function send(text) {
   text = String(text || "").trim();
-  if (!text || busy) return;
+  if (!text) return;
+  if (busy) return stillWorking();
+  const me = { stopped: false, cancel() {} };
+  const stop = new Promise((_, no) => { me.cancel = () => { me.stopped = true; openCard?.(false); no(new Error("Okay, I stopped.")); }; });
+  stop.catch(() => {});
+  run = me;
   show("talk");
   busy = true; $("#mic").disabled = true; hush();
   add("me", text);
-  const full = about ? `${about.prefix}${text}` : text;
+  const full = about ? `${about.prefix}${text}` : text, reply = about?.reply;
+  const asked = !!about;
   startTalk(null);
   const status = add("note", "", `<span class="busy"></span>Thinking…`);
   let answer = "";
   try {
     // Anything the phone can answer itself (numbers, lockbox codes, addresses, the calendar, booking a time, tasks) is
     // answered at once; the AI only gets what that can't handle.
-    const quick = !about ? await K.quick(text).catch(() => null) : null;
+    const quick = !asked ? await Promise.race([K.quick(text).catch(() => null), stop]) : null;
     if (quick) {
       status.remove(); add("ai", "", linkify(quick.text)); answer = quick.text;
-      busy = false; $("#mic").disabled = false;
+      history = K.remember(history, text, quick.text);
+      if (/^(Added:|It's not on your calendar yet)/.test(quick.text)) { dayData = null; glance = null; }
+      busy = false; run = null; $("#mic").disabled = false;
       await say(answer);
       if (handsFree() && view === "talk" && !busy) listen();
       return;
     }
-    const r = await K.ask(full, history, (name) => { status.innerHTML = `<span class="busy"></span>${esc(STEP[name] || "Working")}…`; scrollDown(); });
+    const asking = K.ask(full, history, (name) => { if (me.stopped) return; status.innerHTML = `<span class="busy"></span>${esc(STEP[name] || "Working")}…`; scrollDown(); }, { reply, stopped: () => me.stopped });
+    // (Cancelled after something was already written: that's still said.)
+    asking.then((x) => { if (me.stopped) add("note", x.text); }, () => {});
+    const r = await Promise.race([stop, asking]);
     history = r.history; answer = r.text;
     status.remove();
     add("ai", "", linkify(r.text));
-    dayData = null;
+    dayData = null; jobsAll = null; glance = null;
   } catch (e) {
     status.remove();
     add("err", e.message || "Something went wrong.");
     answer = e.message || "";
   }
-  busy = false; $("#mic").disabled = false;
+  busy = false; run = null; $("#mic").disabled = false;
+  document.querySelectorAll(".working").forEach((x) => x.remove());
   await say(answer);
   if (handsFree() && view === "talk" && !busy) listen();
 }
 async function listen() {
-  if (busy) return;
+  if (busy) return stillWorking();
   hush();
   const r = await call("listen");
   if (r.error) { add("err", r.error); return; }
@@ -337,28 +482,34 @@ async function listen() {
 }
 $("#mic").onclick = listen;
 $("#typebtn").onclick = () => { const f = $("#typeform"); f.hidden = !f.hidden; $("#typebtn").textContent = f.hidden ? "Type instead" : "Hide keyboard"; if (!f.hidden) $("#text").focus(); };
-$("#typeform").onsubmit = (e) => { e.preventDefault(); const t = $("#text").value; $("#text").value = ""; send(t); };
+$("#typeform").onsubmit = (e) => { e.preventDefault(); const t = $("#text").value;
+  // A typed yes or no answers the card. Anything else stays in the box until it can be sent.
+  if (openCard && (heardYes(t) || heardNo(t))) { $("#text").value = ""; return openCard(heardYes(t)); }
+  if (busy) return stillWorking();
+  $("#text").value = ""; send(t); };
 
 // ============================================================ My day: one short list
 let dayData = null, dayBusy = false, dayAll = false;
 async function loadDay(force) {
   const el = $("#day");
   if (dayBusy) return;
-  if (dayData && !force && Date.now() - Date.parse(dayData.at) < 5 * 60000) return drawDay();
+  if (dayData && !force && !dayStale()) return drawDay();
+  if (dayData && !force) drawDay();
   dayBusy = true;
   if (!dayData) { el.innerHTML = `<p class="note"><span class="busy"></span>Putting your day together…</p>`; $("#d-sub").textContent = ""; }
-  try { dayData = await K.dayList(force); } catch (e) { el.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; dayBusy = false; return; }
-  dayBusy = false; drawDay();
+  try { takeDay(await K.dayList(force)); } catch (e) { if (!dayData) el.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; dayBusy = false; return; }
+  dayBusy = false; if (view === "day") drawDay();
 }
 function drawDay() {
   const d = dayData, n = d.items.length, SHOWN = 5;
-  $("#d-sub").textContent = `${new Date().toLocaleDateString("en-US", { weekday: "long" })} · ${n ? `${n} thing${n === 1 ? "" : "s"}` : "all clear"}`;
+  $("#d-sub").textContent = `${new Date().toLocaleDateString("en-US", { weekday: "long" })} · ${[n ? `${n} thing${n === 1 ? "" : "s"}` : d.note ? "" : "all clear", d.note].filter(Boolean).join(" · ")}`;
+  $("#d-sub").style.color = d.note ? "var(--warn)" : "";
   const list = dayAll ? d.items : d.items.slice(0, SHOWN);
-  $("#day").innerHTML = (list.map((x, i) => `<div class="rowbtn ${x.warn ? "warn" : ""}" data-i="${i}"><input type="checkbox" aria-label="Done: ${esc(x.title)}"><button type="button" class="b" style="background:none;border:0;padding:0;text-align:left" data-open="${i}"><span class="t">${esc(x.title)}</span><span class="s">${esc(x.sub)}</span></button><button type="button" class="x" data-x="${i}" aria-label="Take off the list: ${esc(x.title)}">✕</button></div>`).join("") || `<p class="note" style="margin-top:40px">Nothing needs you right now.</p>`)
+  $("#day").innerHTML = (list.map((x, i) => `<div class="rowbtn ${x.warn ? "warn" : ""} ${x.done ? "done" : ""}" data-i="${i}"><input type="checkbox" ${x.done ? "checked" : ""} aria-label="Done: ${esc(x.title)}"><button type="button" class="b" style="background:none;border:0;padding:0;text-align:left" data-open="${i}"><span class="t">${esc(x.title)}</span><span class="s">${esc(x.sub)}</span></button><button type="button" class="x" data-x="${i}" aria-label="Take off the list: ${esc(x.title)}">✕</button></div>`).join("") || `<p class="note" style="margin-top:40px">${d.note ? `${esc(d.note)}, so there may be things that aren't here.` : "Nothing needs you right now."}</p>`)
     + (n > SHOWN ? `<button class="more" type="button" id="d-more">${dayAll ? "Show less" : `Show ${n - SHOWN} more`}</button>` : "")
     + (d.problems.length ? `<p class="small" style="margin:6px 0 0;color:var(--warn)">Some of this couldn't be read: ${esc(d.problems[0])}</p>` : "");
 }
-$("#d-refresh").onclick = () => { dayData = null; loadDay(true); };
+$("#d-refresh").onclick = () => { $("#d-sub").textContent = "Refreshing…"; loadDay(true); };
 $("#day").addEventListener("click", (e) => {
   if (e.target.closest("#d-more")) { dayAll = !dayAll; return drawDay(); }
   const rm = e.target.closest("[data-x]");
@@ -379,15 +530,15 @@ $("#day").addEventListener("click", (e) => {
   const o = e.target.closest("[data-open]"); if (!o) return;
   const x = (dayAll ? dayData.items : dayData.items.slice(0, 5))[Number(o.dataset.open)];
   if (x.kind === "job") return openJob(x.jobNumber);
-  if (x.kind === "email") return sheet(`${x.from}: ${x.subject}`, x.snippet, [["Draft a reply", () => { startTalk({ label: `Reply to ${x.from}`, prefix: `Draft a reply to ${x.from} about "${x.subject}". What I want to say: ` }, true); show("talk"); }], ["Open in Gmail", () => Native.open(`https://mail.google.com/mail/u/0/#inbox/${x.threadId}`)]]);
+  if (x.kind === "email") return sheet(`${x.from}: ${x.subject}`, x.snippet, [["Draft a reply", () => { startTalk({ label: `Reply to ${x.from}`, prefix: `Draft a reply to ${x.from} (${x.fromEmail}) about "${x.subject}"${x.jobNumber ? ` (job ${x.jobNumber})` : ""}. What I want to say: `, reply: { threadId: x.threadId, messageId: x.messageId, references: x.references, subject: x.subject, to: x.fromEmail } }, true); show("talk"); }], ["Open in Gmail", () => Native.open(`https://mail.google.com/mail/u/0/#inbox/${x.threadId}`)]]);
   if (x.kind === "cal" && x.location) return sheet(x.title, x.location, [["Directions", () => Native.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(x.location)}`)]]);
 });
 $("#day").addEventListener("change", async (e) => {
   const row = e.target.closest("[data-i]"); if (!row) return;
   const x = (dayAll ? dayData.items : dayData.items.slice(0, 5))[Number(row.dataset.i)], done = e.target.checked;
-  row.classList.toggle("done", done);
+  x.done = done; row.classList.toggle("done", done);
   try { if (x.kind === "task") await K.setTaskDone(x.list, x.task, done); K.markDone(x.id, done); }
-  catch (err) { e.target.checked = !done; row.classList.toggle("done", !done); return alert(`Couldn't update that: ${err.message}`); }
+  catch (err) { x.done = !done; e.target.checked = !done; row.classList.toggle("done", !done); return alert(`Couldn't update that: ${err.message}`); }
   // The line leaves the list the next time the screen is drawn, so a slip can be unticked first.
   dayData.at = new Date(0).toISOString();
 });
@@ -400,75 +551,240 @@ function sheet(title, detail, choices) {
 }
 
 // ============================================================ Jobs
-let jobsAll = null, jobsBusy = false, jobsEvery = false;
+let jobsAll = null, jobsBusy = false, jobsEvery = false, jobsNote = "";
+const orNull = (list) => (list.length ? list : null);
 const recent = () => { try { return JSON.parse(Native.get("recentJobs") || "[]"); } catch { return []; } };
+// What's on the phone is drawn at once (no signal needed); Homebase is read behind it when that's a few hours old.
 async function loadJobs(force) {
-  const el = $("#jobs");
-  if (jobsAll && !force) return drawJobs();
+  const el = $("#jobs"), old = Date.now() - K.jobsReadAt() >= 3 * 3600e3;
+  jobsAll ||= orNull(K.savedJobs());
+  if (jobsAll) { drawJobs(); if (!force && !old) return; }
+  else el.innerHTML = `<p class="note"><span class="busy"></span>Reading your jobs from Homebase… about 15 seconds the first time each day.</p>`;
   if (jobsBusy) return;
-  jobsBusy = true;
-  el.innerHTML = `<p class="note"><span class="busy"></span>Reading your jobs from Homebase… about 15 seconds the first time each day.</p>`;
-  try { jobsAll = await K.myJobs(force); } catch (e) { el.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; jobsBusy = false; return; }
-  jobsBusy = false; drawJobs();
+  jobsBusy = true; $("#j-refresh").textContent = "Reading…";
+  try { jobsAll = await K.myJobs(force || old); jobsNote = ""; }
+  catch (e) { jobsNote = `${e.message} ${jobsAll ? "These are the jobs saved on this phone." : ""}`; if (!jobsAll) el.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+  jobsBusy = false; $("#j-refresh").textContent = "Refresh";
+  if (jobsAll && view === "jobs") drawJobs();
 }
+// A name that isn't on the phone's list (a job added today, or a closed one) is looked up in Homebase.
+let found = { q: "", list: [], state: "" }, findTimer = 0;
+async function findInHomebase(q) {
+  found = { q, list: [], state: "busy" }; drawJobs();
+  let r;
+  try { r = { q, list: await K.findJobs(q), state: "done" }; } catch (e) { r = { q, list: [], state: e.message || "No connection." }; }
+  if (found.q !== q) return;
+  found = r; if (view === "jobs") drawJobs();
+}
+function searched() {
+  clearTimeout(findTimer);
+  const q = $("#j-q").value.trim().toLowerCase();
+  drawJobs();
+  if (q.length >= 3 && !matches(q).length && found.q !== q) findTimer = setTimeout(() => findInHomebase(q), 500);
+}
+const matches = (q) => (jobsAll || []).filter((j) => `#${j.jobNumber} ${j.name} ${j.address} ${j.stage}`.toLowerCase().includes(q));
 function drawJobs() {
   const q = $("#j-q").value.trim().toLowerCase(), mine = (jobsAll || []).filter((j) => j.mine);
   let list, cap;
-  if (q) { list = (jobsAll || []).filter((j) => `#${j.jobNumber} ${j.name} ${j.address} ${j.stage}`.toLowerCase().includes(q)).slice(0, 30); cap = "MATCHES"; }
+  if (q) { list = matches(q); if (found.q === q) list = [...list, ...found.list.filter((j) => !list.some((x) => x.jobNumber === j.jobNumber))]; list = list.slice(0, 30); cap = "MATCHES"; }
   else if (jobsEvery) { list = mine; cap = "ALL MY JOBS"; }
   else { const r = recent().map((n) => (jobsAll || []).find((j) => j.jobNumber === n)).filter(Boolean); list = [...r, ...mine.filter((j) => !r.includes(j))].slice(0, 5); cap = r.length ? "RECENT" : "MY JOBS"; }
   $("#j-cap").textContent = cap;
-  $("#jobs").innerHTML = (list.map((j) => `<button type="button" class="rowbtn" data-job="${j.jobNumber}"><span class="b"><span class="t">#${j.jobNumber} ${esc(j.name)}</span><span class="s">${esc(j.stage)}</span></span></button>`).join("") || `<p class="note">${q ? "No open job matches that." : "None of the open jobs have you on them."}</p>`)
-    + (!q && mine.length > 5 ? `<button class="btn" type="button" id="j-all" style="color:var(--accent)">${jobsEvery ? "Show fewer" : `All ${mine.length} of my jobs`}</button>` : "")
-    + (!q && jobsEvery ? `<button class="plain" type="button" id="j-refresh">Refresh from Homebase</button>` : "");
+  $("#jobs").innerHTML = (list.map((j) => `<button type="button" class="rowbtn" data-job="${j.jobNumber}"><span class="b"><span class="t">#${j.jobNumber} ${esc(j.name)}</span><span class="s">${esc(j.stage)}</span></span></button>`).join("") || `<p class="note">${q ? (found.q !== q || found.state === "busy" ? "Not on this phone." : found.state === "done" ? "No job matches that, here or in Homebase." : `Not on this phone. ${esc(found.state)}`) : "None of the open jobs have you on them."}</p>`)
+    + (q && found.q === q && found.state === "busy" ? `<p class="note"><span class="busy"></span>Looking in Homebase…</p>` : q && !(found.q === q && found.state === "done") ? `<button class="btn" type="button" id="j-hb" style="color:var(--accent)">Look in Homebase</button>` : "")
+    + (!q && jobsNote ? `<p class="small" style="margin:6px 0 0;color:var(--warn)">${esc(jobsNote)}</p>` : "")
+    + (!q && mine.length > 5 ? `<button class="btn" type="button" id="j-all" style="color:var(--accent)">${jobsEvery ? "Show fewer" : `All ${mine.length} of my jobs`}</button>` : "");
 }
-$("#j-q").oninput = drawJobs;
+$("#j-q").oninput = searched;
+$("#j-refresh").onclick = () => loadJobs(true);
 $("#jobs").onclick = (e) => {
   if (e.target.closest("#j-all")) { jobsEvery = !jobsEvery; return drawJobs(); }
-  if (e.target.closest("#j-refresh")) return loadJobs(true);
+  if (e.target.closest("#j-hb")) return findInHomebase($("#j-q").value.trim().toLowerCase());
   const b = e.target.closest("[data-job]"); if (b) openJob(Number(b.dataset.job));
 };
 
-// ============================================================ One job: four big actions, the rest folded away
-let jobOpen = null;
+// ============================================================ One job: the codes, the big actions, the rest folded away
+let jobOpen = null, jobWant = 0, jobTurn = 0, jobState = "";
+/** Opens at once from what's on the phone (works with no signal), then reads it fresh from Homebase. */
 async function openJob(n) {
+  jobWant = n; jobOpen = null; jobState = "";
   show("job");
   Native.set("recentJobs", JSON.stringify([n, ...recent().filter((x) => x !== n)].slice(0, 5)));
-  const el = $("#job");
-  el.innerHTML = `<p class="note"><span class="busy"></span>Reading #${n}…</p>`;
+  const saved = K.savedJob(n);
+  $("#job").scrollTop = 0;
+  if (saved) { jobOpen = saved; drawJob(true); }
+  else $("#job").innerHTML = `<p class="note"><span class="busy"></span>Reading #${n}…</p>`;
+  await refreshJob(n);
+}
+async function refreshJob(n) {
+  const turn = ++jobTurn;
+  // An answer (or an error) for a job he has since left never touches the page.
+  const mine = () => turn === jobTurn && jobWant === n;
+  jobState = "busy"; drawAge();
   let j;
-  try { j = await K.getJob(n); } catch (e) { el.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; return; }
-  jobOpen = j;
+  try { j = await K.getJob(n); } catch (e) {
+    if (!mine()) return;
+    jobState = e.message;
+    if (!jobOpen) $("#job").innerHTML = `<div class="msg err">${esc(e.message)}</div><button class="btn" type="button" data-act="again">Try again</button>`;
+    return drawAge();
+  }
+  if (!mine()) return;
+  jobOpen = j; jobState = ""; drawJob(false);
+}
+// How old what's on the page is. Codes say their own age when it isn't the same.
+function drawAge() {
+  const el = $("#job-age"), j = jobOpen; if (!el || !j) return;
+  const age = K.ageText(j.asOf), old = Date.now() - Date.parse(j.asOf) > 3 * 3600e3;
+  el.className = `age${old || (jobState && jobState !== "busy") ? " old" : ""}`;
+  el.innerHTML = jobState === "busy" ? `<span class="busy"></span>As of ${esc(age)}. Checking Homebase…` : jobState ? `Couldn't reach Homebase. This is as of ${esc(age)}.` : `As of ${esc(age)}`;
+}
+function drawJobWaiting() {
+  const el = $("#job-wait"); if (!el || !jobOpen) return;
+  const list = K.outbox().filter((x) => x.jobNumber === jobOpen.jobNumber);
+  el.innerHTML = list.map((x) => waitRow(x, false)).join("") + (list.length ? `<button class="mini" type="button" data-act="waiting" style="justify-self:start">Waiting to send…</button>` : "");
+  el.hidden = !list.length;
+}
+const CODES = [["lockboxCode", "Lockbox"], ["gateCode", "Gate"], ["alarm", "Alarm"], ["parking", "Parking"], ["pets", "Pets"]];
+function drawJob(fresh) {
+  const el = $("#job"), j = jobOpen, top = el.scrollTop, open = fresh ? [] : [...el.querySelectorAll("details[open]")].map((d) => d.dataset.k);
+  const notes = [$("#photo-state"), $("#measure-state")].filter((x) => !fresh && x && !x.hidden).map((x) => [x.id, x.innerHTML]);
+  const codes = CODES.filter(([k]) => j.access?.[k]), codeAge = codes.length && Math.abs(Date.parse(j.accessAsOf) - Date.parse(j.asOf)) > 3600e3 ? K.ageText(j.accessAsOf) : "";
   const days = j.stageSince ? Math.max(0, Math.floor((Date.now() - Date.parse(j.stageSince)) / 864e5)) : null;
   const first = j.contacts.find((c) => c.phone) || j.contacts.find((c) => c.email) || null;
-  const person = (c) => `<div><b>${esc(c.name)}</b>${c.roles ? ` <span class="muted small">· ${esc(c.roles)}</span>` : ""}${c.company ? `<div class="muted small">${esc(c.company)}</div>` : ""}<div class="acts">${c.phone ? `<a href="tel:${tel(c.phone)}">Call</a><a href="sms:${tel(c.phone)}">Text</a>` : ""}${c.email ? `<a href="mailto:${esc(c.email)}">Email</a>` : ""}</div></div>`;
+  const person = (c) => `<div><b>${esc(c.name)}</b>${c.roles ? ` <span class="muted small">· ${esc(c.roles)}</span>` : ""}${c.company ? `<div class="muted small">${esc(c.company)}</div>` : ""}<div class="acts">${c.phone ? `<a href="tel:${tel(c.phone)}">Call</a><a href="sms:${sms(c.phone)}">Text</a>` : ""}${c.email ? `<a href="mailto:${esc(c.email)}">Email</a>` : ""}</div></div>`;
   const facts = [["Carrier", j.carrier], ["Claim", j.claimNumber], ["Proposal", usd(j.proposalAmount)], ["Contract", usd(j.contractAmount)], ["Estimator", j.people?.estimator], ["Project manager", j.people?.projectManager]].filter(([, v]) => v);
   el.innerHTML = `<div style="flex:none"><h1 style="font-size:30px">#${j.jobNumber} ${esc(j.name)}</h1><p class="muted" style="margin:4px 0 0">${esc(j.stage)}${days != null ? ` · ${days} day${days === 1 ? "" : "s"}` : ""}</p>${j.address ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(j.address)}" style="display:inline-flex;align-items:center;min-height:44px">${esc(j.address)}</a>` : ""}</div>
+    <div class="codes">${codes.map(([k, l]) => `<div class="c"><span>${l}</span><b class="${k === "parking" || k === "pets" || String(j.access[k]).length > 14 ? "txt" : ""}">${esc(j.access[k])}</b></div>`).join("") || `<div class="c"><span>No lockbox, gate or alarm code on file</span></div>`}${codeAge ? `<p class="age old">Codes as of ${esc(codeAge)}</p>` : ""}<p class="age" id="job-age"></p></div>
+    <div id="job-wait" style="display:grid;gap:8px;flex:none" hidden></div>
     <div class="grid4">
-      ${first ? `<button class="big yes" type="button" data-act="contact">Call · Text · Email<small>${esc(j.contacts.filter((c) => c.phone || c.email).length > 1 ? `${j.contacts.filter((c) => c.phone || c.email).length} people on this job` : first.name.split(" ")[0])}</small></button>` : `<button class="big" type="button" disabled style="opacity:.5">No phone or email</button>`}
+      ${first ? `<button class="big yes wide" type="button" data-act="contact">Call · Text · Email<small>${esc(j.contacts.filter((c) => c.phone || c.email).length > 1 ? `${j.contacts.filter((c) => c.phone || c.email).length} people on this job` : first.name.split(" ")[0])}</small></button>` : `<button class="big wide" type="button" disabled style="opacity:.5">No phone or email</button>`}
       <button class="big" type="button" data-act="note">Add a note</button>
+      <button class="big" type="button" data-act="call">Log a call</button>
       <button class="big" type="button" data-act="sched">Schedule</button>
       <button class="big" type="button" data-act="stage">Change stage</button>
     </div>
     ${Native.scan ? `<button class="btn line" type="button" data-act="measure" style="flex:none">📐 Measure rooms (LiDAR)</button><p class="note" id="measure-state" hidden></p>` : ""}
     <button class="btn line" type="button" data-act="photos" style="flex:none">📷 Add photos (camera or gallery)</button>
     <p class="note" id="photo-state" hidden></p>
-    <details><summary>People <span>${j.contacts.length}</span></summary><div>${j.contacts.map(person).join("") || `<span class="muted">Nobody on this job in Homebase.</span>`}</div></details>
-    <details><summary>Latest notes <span>${j.recentNotes.length}</span></summary><div>${j.recentNotes.map((x) => `<div><span class="muted small">${esc(x.author)} · ${x.at ? new Date(x.at).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : ""}</span><div>${esc(x.body)}</div></div>`).join("") || `<span class="muted">No team notes yet.</span>`}</div></details>
-    <details><summary>Claim and amounts <span>${esc(j.carrier || "")}</span></summary><div><dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("") || `<dt>Nothing filled in</dt><dd></dd>`}</dl></div></details>
+    <details data-k="people"><summary>People <span>${j.contacts.length}</span></summary><div>${j.contacts.map(person).join("") || `<span class="muted">Nobody on this job in Homebase.</span>`}</div></details>
+    <details data-k="notes"><summary>Latest notes <span>${j.recentNotes.length}</span></summary><div>${j.recentNotes.map((x) => `<div><span class="muted small">${esc(x.author)} · ${x.at ? new Date(x.at).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : ""}</span><div>${esc(x.body)}</div></div>`).join("") || `<span class="muted">No team notes yet.</span>`}</div></details>
+    <details data-k="claim"><summary>Claim and amounts <span>${esc(j.carrier || "")}</span></summary><div><dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("") || `<dt>Nothing filled in</dt><dd></dd>`}</dl></div></details>
     <button class="btn line" type="button" data-act="talk"><svg><use href="#i-mic"/></svg>Talk about this job</button>`;
+  for (const k of open) el.querySelector(`details[data-k="${k}"]`)?.setAttribute("open", "");
+  for (const [id, html] of notes) { const x = document.getElementById(id); if (x) { x.innerHTML = html; x.hidden = false; } }
+  el.scrollTop = top;
+  drawAge(); drawJobWaiting();
 }
 $("#job").addEventListener("click", (e) => {
-  const a = e.target.closest("[data-act]")?.dataset.act, j = jobOpen; if (!a || !j) return;
+  const a = e.target.closest("[data-act]")?.dataset.act, j = jobOpen;
+  if (a === "again") return openJob(jobWant);
+  if (!a || !j) return;
   const tag = `#${j.jobNumber} ${j.name}`;
-  if (a === "note") { startTalk({ label: `Note for ${tag}`, prefix: `Add a note to job ${j.jobNumber}: ` }, true); show("talk"); }
-  if (a === "sched") { startTalk({ label: `Schedule for ${tag}`, prefix: `For job ${j.jobNumber} (${j.name}), put this on my calendar: ` }, true); show("talk"); }
+  if (a === "note") noteCard(j);
+  if (a === "call") callCard(j);
+  if (a === "sched") bookCard(j);
+  if (a === "waiting") waitingSheet();
   if (a === "talk") { startTalk({ label: `About ${tag}`, prefix: `About job ${j.jobNumber} (${j.name}): ` }, true); show("talk"); }
   if (a === "stage") pickStage(j);
   if (a === "photos") addPhotos(j);
   if (a === "measure") measure(j);
   if (a === "contact") contactMenu(j);
 });
+/*
+ * Notes, calls and bookings from a job page: written straight from what he says or types, no AI. Each is its own
+ * Yes/No card with the words in it, so he can fix them first. After Yes it goes to Homebase or the calendar; with no
+ * signal it waits on the phone and goes by itself (K.save in app.js).
+ */
+function writeCard(title, body, yes, onYes) {
+  const s = document.createElement("div"); s.className = "sheet write";
+  s.innerHTML = `<div><b style="font-size:21px">${esc(title)}</b>${body}<p class="small" data-m style="margin:0;color:var(--warn)" hidden></p><div class="two"><button type="button" class="btn" data-a="no">No</button><button type="button" class="btn yes" data-a="yes">${esc(yes)}</button></div></div>`;
+  document.body.appendChild(s);
+  const f = (k) => s.querySelector(`[data-f="${k}"]`);
+  const say2 = (t) => { const m = s.querySelector("[data-m]"); m.textContent = t || ""; m.hidden = !t; };
+  const close = () => { hush(); s.remove(); };
+  const go = async () => {
+    if (s.dataset.sent) return;
+    const job = onYes(f); if (!job) return;
+    s.dataset.sent = "1"; const b = s.querySelector('[data-a="yes"]'); b.disabled = true; b.textContent = "Saving…";
+    const r = await job; close(); toast(r);
+  };
+  s.addEventListener("click", (e) => { const a = e.target.closest("[data-a]")?.dataset.a; if (a === "no" && !s.dataset.sent) close(); if (a === "yes") go(); });
+  return { s, f, say2, go, close, open: () => s.isConnected && !s.dataset.sent };
+}
+function toast(text) {
+  document.querySelector(".undo")?.remove();
+  const u = document.createElement("div"); u.className = "undo"; u.setAttribute("role", "status"); u.innerHTML = `<span>${esc(text)}</span>`;
+  document.body.appendChild(u); setTimeout(() => u.remove(), 6000);
+}
+const savedText = (r, what, where) => r.sent ? `${what} saved to ${where}.` : r.waiting ? `${r.problem}. ${what} is saved on this phone and goes by itself.`.replace("..", ".") : `${where} didn't take it: ${r.problem}`;
+const MIC = `<button type="button" class="btn line" data-a="mic"><svg><use href="#i-mic"/></svg><span>Say it</span></button>`;
+/** Listens and hands what was heard to `got`; hands-free, then asks for a spoken yes or no. */
+async function hear(c, got) {
+  hush();
+  const r = await call("listen");
+  if (!c.open()) return;
+  if (r.error) return c.say2(r.error);
+  const t = (r.text || "").trim(); if (!t) return;
+  c.say2(""); got(t);
+  if (!handsFree()) return;
+  await say(`${t}. Save it? Yes or no?`);
+  if (!c.open()) return;
+  const y = await call("listen");
+  if (!c.open()) return;
+  if (heardYes(y.text || "")) c.go(); else if (heardNo(y.text || "")) c.close();
+}
+const addTo = (el, t) => { el.value = [el.value.trim(), t.charAt(0).toUpperCase() + t.slice(1)].filter(Boolean).join(/[.!?]$/.test(el.value.trim()) || !el.value.trim() ? " " : ". "); };
+function noteCard(j) {
+  const c = writeCard(`Add this note to #${j.jobNumber} ${j.name} in Homebase?`, `<textarea data-f="body" aria-label="The note" placeholder="Say it or type it"></textarea><div class="two">${MIC}<button type="button" class="btn" data-a="tidy">Tidy it up</button></div>`, "Yes, add it", (f) => {
+    const body = f("body").value.trim();
+    if (!body) return void c.say2("Say or type the note first.");
+    return K.addNote(j.jobNumber, body).then((r) => { if (r.sent && jobWant === j.jobNumber && view === "job") refreshJob(j.jobNumber); return savedText(r, "Note", "Homebase"); });
+  });
+  const mic = () => hear(c, (t) => addTo(c.f("body"), t));
+  c.s.addEventListener("click", async (e) => {
+    const a = e.target.closest("[data-a]"); if (!a) return;
+    if (a.dataset.a === "mic") mic();
+    if (a.dataset.a === "tidy") {
+      const was = c.f("body").value.trim(); if (!was) return c.say2("Say or type the note first.");
+      a.disabled = true; a.textContent = "Tidying…"; c.say2("");
+      try { const t = await K.tidy(was); if (c.open() && c.f("body").value.trim() === was) c.f("body").value = t; } catch (err) { c.say2(`${err.message.replace(" Nothing was saved.", "")} You can still save it as it is.`); }
+      a.disabled = false; a.textContent = "Tidy it up";
+    }
+  });
+  mic();
+}
+function callCard(j) {
+  const names = [...new Set(j.contacts.map((c) => c.name).filter(Boolean))];
+  const c = writeCard(`Log this call on #${j.jobNumber} ${j.name} in Homebase?`, `<div class="two"><label class="f">Which way<select data-f="dir"><option value="Outbound">I called</option><option value="Inbound">They called</option></select></label><label class="f">Who<select data-f="who">${names.map((n) => `<option>${esc(n)}</option>`).join("")}<option value="">Someone else</option></select></label></div><input type="text" data-f="other" aria-label="Who the call was with" placeholder="Who was it?" ${names.length ? "hidden" : ""}><textarea data-f="body" aria-label="What was said" placeholder="What was said"></textarea>${MIC}`, "Yes, log it", (f) => {
+    const who = f("who").value || f("other").value.trim(), text = f("body").value.trim();
+    if (!who) return void c.say2("Who was the call with?");
+    if (!text) return void c.say2("Say or type what was said.");
+    // The first sentence is the subject Homebase lists; the rest is the details.
+    const first = text.match(/^.{1,120}?[.!?](?=\s|$)/)?.[0] || (text.length <= 120 ? text : `${text.slice(0, 117)}...`);
+    return K.logCall(j.jobNumber, { who, direction: f("dir").value, subject: first.replace(/\.$/, ""), details: first === text ? "" : text }).then((r) => savedText(r, "Call", "Homebase"));
+  });
+  c.f("who").onchange = () => { c.f("other").hidden = !!c.f("who").value; };
+  c.s.addEventListener("click", (e) => { if (e.target.closest('[data-a="mic"]')) hear(c, (t) => addTo(c.f("body"), t)); });
+}
+function bookCard(j) {
+  const c = writeCard(`Put this on your calendar?`, `<p class="muted small" style="margin:0">${esc(j.name)}${j.address ? `, ${esc(j.address.split(",")[0])}` : ""} · no invites</p><label class="f">What<input type="text" data-f="what" value="Scope walk"></label><div class="two"><label class="f">Day<input type="date" data-f="day"></label><label class="f">Time<input type="time" data-f="time"></label></div><label class="f">How long<select data-f="mins">${[[30, "30 minutes"], [45, "45 minutes"], [60, "1 hour"], [90, "1½ hours"], [120, "2 hours"], [180, "3 hours"], [240, "4 hours"]].map(([v, l]) => `<option value="${v}" ${v === 60 ? "selected" : ""}>${l}</option>`).join("")}</select></label>${MIC}<p class="muted small" style="margin:0">Say it like "Thursday at 10 for two hours". To invite someone, use Talk about this job.</p>`, "Yes, add it", (f) => {
+    const what = f("what").value.trim() || "Appointment", day = f("day").value, time = f("time").value;
+    if (!day || !time) return void c.say2("Pick a day and a time.");
+    const b = K.booking({ title: `${what} - ${j.name}`, day, time, mins: Number(f("mins").value) || 60, location: j.address, jobNumber: j.jobNumber });
+    return K.calendarCreate(b).then((r) => { dayData = null; glance = null; return K.bookedText(b, r); });
+  });
+  c.s.addEventListener("click", (e) => {
+    if (!e.target.closest('[data-a="mic"]')) return;
+    hear(c, (t) => {
+      const b = K.parseBooking(t), who = b.who && !j.name.toLowerCase().includes(b.who.toLowerCase()) && !/\d/.test(b.who) ? ` ${b.prep} ${b.who}` : "";
+      if (b.what || who) { const w = `${b.what || "Meeting"}${who}`; c.f("what").value = w.charAt(0).toUpperCase() + w.slice(1); }
+      if (b.day) c.f("day").value = b.day;
+      if (b.time) c.f("time").value = b.time;
+      if (b.time && b.mins) { const m = c.f("mins"); if (![...m.options].some((o) => Number(o.value) === b.mins)) m.add(new Option(`${b.mins} minutes`, b.mins)); m.value = String(b.mins); }
+      c.say2(b.day && b.time ? "" : `I heard "${t}". Pick the ${!b.day && !b.time ? "day and time" : !b.day ? "day" : "time"}.`);
+    });
+  });
+}
 /** Call, text or email someone on the job: pick the person (when there's more than one), then how. */
 function contactMenu(j) {
   const people = j.contacts.filter((c) => c.phone || c.email);
@@ -476,7 +792,7 @@ function contactMenu(j) {
   const ways = (c) => {
     const first = c.name.split(" ")[0];
     sheet(c.name, [role(c), c.phone, c.email].filter(Boolean).join(" · "), [
-      ...(c.phone ? [[`Call ${first}`, () => Native.open(`tel:${tel(c.phone)}`)], [`Text ${first}`, () => Native.open(`sms:${tel(c.phone)}`)]] : []),
+      ...(c.phone ? [[`Call ${first}`, () => Native.open(`tel:${tel(c.phone)}`)], [`Text ${first}`, () => Native.open(`sms:${sms(c.phone)}`)]] : []),
       ...(c.email ? [[`Email ${first}`, () => Native.open(`mailto:${c.email}`)], [`Have Keystone draft an email`, () => { startTalk({ label: `Email ${first} about #${j.jobNumber} ${j.name}`, prefix: `Draft an email to ${c.name} (${c.email}) about job ${j.jobNumber} (${j.name}). What I want to say: ` }, true); show("talk"); }]] : []),
     ]);
   };
@@ -521,14 +837,15 @@ async function pickStage(j) {
     if (!st) return;
     s.remove();
     if (!confirm(`Move #${j.jobNumber} ${j.name} from ${j.stage} to ${st} in Homebase?`)) return;
-    try { await K.setStage(j.jobNumber, st); jobsAll = null; dayData = null; openJob(j.jobNumber); } catch (err) { alert(err.message); }
+    try { await K.setStage(j.jobNumber, st); jobsAll = null; glance = null; dayData = null; openJob(j.jobNumber); } catch (err) { alert(err.message); }
   };
 }
 
 // ============================================================ Settings and connecting
 function drawMenu() {
   $("#s-hands").checked = handsFree(); $("#s-voice").checked = readAloud();
-  const s = K.setup();
+  const s = K.setup(), exp = K.expiry(Native.get("expires"));
+  $("#s-expires").hidden = !exp; if (exp) { $("#s-expires").textContent = exp.soon || `The app is good until ${exp.text}`; $("#s-expires").style.color = exp.soon ? "var(--warn)" : ""; }
   $("#s-about").textContent = `Keystone for ${Native.platform === "ios" ? "iPhone" : "Android"} ${Native.version ? Native.version() : ""}${s?.madeAt ? ` · connected ${new Date(s.madeAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })} · ${s.contacts?.length || 0} contacts, ${s.stock?.length || 0} shop items` : ""}`;
 }
 $("#s-hands").onchange = (e) => Native.set("handsFree", e.target.checked ? "on" : "off");
@@ -540,18 +857,19 @@ $("#p-go").onclick = async () => {
   const r = await call("pair", addr, code);
   $("#p-go").disabled = false;
   if (r.error) { $("#p-msg").textContent = r.error; return; }
-  Native.set("lastAddress", addr); Native.set("myJobs", ""); $("#p-code").value = ""; history = []; $("#talk").innerHTML = ""; dayData = null; jobsAll = null;
-  show("home"); warm();
+  Native.set("lastAddress", addr); Native.set("myJobs", ""); $("#p-code").value = ""; history = []; $("#talk").innerHTML = ""; dayData = null; jobsAll = null; glance = null;
+  show("home");
 };
 window.onNativeBack = () => {
-  const s = document.querySelector(".sheet"); if (s) { s.remove(); return true; }
+  const s = [...document.querySelectorAll(".sheet")].at(-1); if (s) { hush(); s.remove(); return true; }
   if (view === "job") { show("jobs"); return true; }
   if (view === "pair" && K.paired()) { show("menu"); return true; }
   if (view !== "home" && view !== "pair") { show("home"); return true; }
   return false;
 };
 
-if (K.paired()) { show("home"); warm(); } else show("pair");
+shownDay = localDay();
+if (K.paired()) { show("home"); K.flush(); } else show("pair");
 </script>
 </body>
 </html>
