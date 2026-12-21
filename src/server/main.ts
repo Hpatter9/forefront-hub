@@ -1656,14 +1656,15 @@ if (hub.phoneBackup) {
 function runHomebaseChores(list: { kind: string; jobNumber: number }[]) {
   return task("Homebase steps from the brief", undefined, () => asLater(async () => {
     const { uploadToHomebase } = await import("../workflows/files.js");
-    for (const c of list) {
+    // Side by side: each may wait on its own card for days, and that mustn't hold up the other jobs.
+    await Promise.all(list.map(async (c) => {
       try {
         if (c.kind === "log") await sync(hub, c.jobNumber, { auto: true });
         else await uploadToHomebase(hub, c.jobNumber);
       } catch (e) {
         hub.say(`#${c.jobNumber}: ${(e as Error).message}`);
       }
-    }
+    }));
   }), "job");
 }
 
