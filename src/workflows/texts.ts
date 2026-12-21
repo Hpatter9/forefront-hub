@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TextMessage } from "../connectors/texts/index.js";
 import { safeFileName } from "../core/fileName.js";
-import { confirmOrReply } from "../core/approval.js";
+import { asLater, confirmOrReply } from "../core/approval.js";
 import type { Job } from "../core/job.js";
 import type { Hub } from "../hub.js";
 import { allContacts, isCoworker } from "./contacts.js";
@@ -70,6 +70,16 @@ export function jobTexts(hub: Hub, n: number): JobText[] {
   } catch {
     return [];
   }
+}
+
+/** The texts already filed on a job, for adding to: a damaged file is set aside, and one that can't be read just now
+ *  (Google Drive has it) is null, so the older texts only it has are never written over. */
+function filedTexts(hub: Hub, n: number): JobText[] | null {
+  const f = file(hub, n);
+  let text: string;
+  try { text = readFileSync(f, "utf8"); } catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT" ? [] : null; }
+  try { const list = JSON.parse(text); if (Array.isArray(list)) return list; } catch { /* damaged */ }
+  try { renameSync(f, `${f}.damaged-${Date.now()}`); return []; } catch { return null; }
 }
 
 export interface TextsSync {
@@ -161,7 +171,9 @@ export async function syncTexts(hub: Hub, days = 90): Promise<TextsSync> {
   /** The addresses a number's owner writes from, so a text to them answers their email (and no one else's). */
   const emailsOf = (j: Job, num: string) => [...new Set([...[j.customer, j.adjuster, j.occupant].filter((p) => p && phoneKey(p.phone) === num).map((p) => p!.email), ...(people.get(num)?.emails ?? [])].map((e) => e.toLowerCase()).filter(Boolean))];
   for (const j of active) {
-    const old = jobTexts(hub, j.jobNumber).filter((t) => t.at < from);
+    const filed = filedTexts(hub, j.jobNumber);
+    if (!filed) continue;
+    const old = filed.filter((t) => t.at < from);
     const list = [...(byJob.get(j.jobNumber) ?? []), ...old].sort((a, b) => b.at.localeCompare(a.at));
     if (!list.length && !j.texts.lastAt) continue;
     // (Also when it's now empty: texts filed here earlier by a shared number are taken back out.)
@@ -257,16 +269,28 @@ export function pendingTextDays(hub: Hub): { jobNumber: number; name: string; da
 
 /**
  * Writes one short summary of each finished day's text conversation and, with Hunter's OK (one card for all of
- * them), posts each as a note on its job in Homebase. A day that's been offered isn't offered again.
+ * them), posts each as a note on its job in Homebase. The card waits in To review, one at a time; a day he answered
+ * isn't offered again.
  */
 export async function logTextDays(hub: Hub, summarize: (p: { jobNumber: number; name: string; day: string; who: string; role: string; texts: JobText[] }) => Promise<string>): Promise<number> {
+  if (summariesWaiting.has(hub)) return 0;
+  summariesWaiting.add(hub);
+  try { return await offerTextDays(hub, summarize); } finally { summariesWaiting.delete(hub); }
+}
+const summariesWaiting = new WeakSet<Hub>();
+/** Summaries already written, so a card that's offered again doesn't ask the AI again. */
+const written = new Map<string, string>();
+
+async function offerTextDays(hub: Hub, summarize: Parameters<typeof logTextDays>[1]): Promise<number> {
   const pending = pendingTextDays(hub);
   if (!pending.length) return 0;
   const notes: { p: (typeof pending)[number]; body: string }[] = [];
   for (const p of pending) {
-    let summary = "";
-    try {
+    const id = `${hub.jobs.root}|${p.jobNumber}|${p.day}|${p.who}|${p.texts.length}`;
+    let summary = written.get(id) ?? "";
+    if (!summary) try {
       summary = (await summarize(p)).trim();
+      if (summary) written.set(id, summary);
     } catch {
       summary = "";
     }
@@ -274,9 +298,12 @@ export async function logTextDays(hub: Hub, summarize: (p: { jobNumber: number; 
     if (!summary) summary = `${p.texts.length} text${p.texts.length === 1 ? "" : "s"} back and forth.`;
     notes.push({ p, body: `Texts with ${p.who} (${p.role}), ${niceDay(p.day)}: ${summary}` });
   }
-  const ans: { yes: boolean; reply?: string; expired?: boolean } = await confirmOrReply(hub.approver, `Add ${notes.length === 1 ? "this text summary" : `these ${notes.length} text summaries`} to Homebase?`, notes.map((x) => `#${x.p.jobNumber} ${x.p.name}: ${x.body}`));
+  const ans: { yes: boolean; reply?: string; expired?: boolean } = await asLater(() => confirmOrReply(hub.approver, `Add ${notes.length === 1 ? "this text summary" : `these ${notes.length} text summaries`} to Homebase?`, notes.map((x) => `#${x.p.jobNumber} ${x.p.name}: ${x.body}`)));
   if (ans.expired) return 0; // never answered: offered again next time
-  if (ans.reply) hub.say("Left the text summaries out of Homebase. To add your own words, write a note on the job.");
+  if (ans.reply && !/^\s*(no|nope|skip|leave|don'?t)\b/i.test(ans.reply)) {
+    hub.say("Nothing was added to Homebase: that card only takes Yes or No. To add your own words, write a note on the job.");
+    return 0; // offered again next time
+  }
   const yes = ans.yes;
   let posted = 0;
   for (const { p, body } of notes) {
@@ -328,7 +355,7 @@ export function jobTextsMd(name: string, n: number, list: JobText[], backupAt: s
 /** The days a conversation's file already has up to the one `from` falls on (that day may only be partly read now). */
 function olderDays(file: string, from: string): string[] {
   let text: string;
-  try { text = readFileSync(file, "utf8"); } catch { return []; }
+  try { text = readFileSync(file, "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return []; throw e; }
   const upTo = dayOf(from);
   return text.split(/\n(?=## )/).slice(1)
     .filter((d) => { const t = Date.parse(`${d.slice(3, d.indexOf("\n") > 0 ? d.indexOf("\n") : undefined)} 12:00 UTC`); return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) <= upTo; })
@@ -369,10 +396,17 @@ export function writeAllTexts(hub: Hub, all: TextMessage[], backupAt: string): n
     const last = list.reduce((a, m) => (m.at > a ? m.at : a), "");
     index.push({ file, who: group ? `Group: ${who}` : known?.name ? `${known.name} · ${number}` : number, jobs: known?.jobs ?? [], last, count: list.length });
     // Days from before what was read just now stay as they were written.
-    const older = olderDays(path.join(dir, file), from);
-    const kept = new Set(older);
-    const md = [`# Texts with ${who}`, "", `Number: ${number}${known?.jobs.length ? ` · Jobs: ${known.jobs.join(", ")}` : ""}`, `From Hunter's iPhone, as of its backup ${backupAt ? `${dayLabel(backupAt)} ${timeLabel(backupAt)}` : "(unknown)"}.`, ...older, ...conversationMd(list.map((m) => ({ at: m.at, fromMe: m.fromMe, who: group ? nameOf(m.handle) : who, text: m.text }))).filter((l) => !l || !kept.has(l)), ""].join("\n").replace(/\n{3,}/g, "\n\n");
-    if (writeIfChanged(path.join(dir, file), md)) changed++;
+    let older: string[];
+    try { older = olderDays(path.join(dir, file), from); } catch { continue; } // can't be read just now: left alone
+    // (The day the reading starts in may already be there, in part or whole: only its lines are checked for doubles.)
+    const firstDay = dayOf(from), dayHead = `## ${dayLabel(from)}`;
+    const at = older.lastIndexOf(dayHead);
+    const kept = new Set(at < 0 ? [] : older.slice(at));
+    const line = (m: TextMessage) => ({ at: m.at, fromMe: m.fromMe, who: group ? nameOf(m.handle) : who, text: m.text });
+    const start = conversationMd(list.filter((m) => dayOf(m.at) === firstDay).map(line)).filter((l) => l && !kept.has(l));
+    const rest = conversationMd(list.filter((m) => dayOf(m.at) !== firstDay).map(line));
+    const md = [`# Texts with ${who}`, "", `Number: ${number}${known?.jobs.length ? ` · Jobs: ${known.jobs.join(", ")}` : ""}`, `From Hunter's iPhone, as of its backup ${backupAt ? `${dayLabel(backupAt)} ${timeLabel(backupAt)}` : "(unknown)"}.`, ...older, ...(at < 0 && start.length ? [""] : []), ...start, ...rest, ""].join("\n").replace(/\n{3,}/g, "\n\n");
+    try { if (writeIfChanged(path.join(dir, file), md)) changed++; } catch { /* in use by Drive: next sync */ }
   }
   index.sort((a, b) => b.last.localeCompare(a.last));
   const readme = [

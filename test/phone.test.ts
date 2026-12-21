@@ -206,6 +206,7 @@ describe("the phone app's logic", () => {
     expect(k.noReply({ subject: "RE: Flooring", snippet: "The ceiling is leaking", fromEmail: "dana@example.com", jobNumber: 7102, at: at(5) }, [{ jobNumber: 7102, replyCheck: { subject: "Flooring", needsReply: false, at: at(0) } }])).toBe(false);
     expect(k.walkKnown({ jobNumber: 1, name: "Ona", address: "4500 W 38th Ave, Denver" }, null, [{ title: "Scope walk", location: "4500 West 38th Avenue" }])).toBe(true);
     expect(k.walkKnown({ jobNumber: 1, name: "Ona", address: "5925 E Evans Ave" }, null, [{ title: "Scope walk", location: "5925 East Evans Avenue" }])).toBe(true);
+    expect(k.walkKnown({ jobNumber: 1, name: "Ona", address: "1600 Court Pl" }, null, [{ title: "Scope walk", location: "1600 Court Place" }])).toBe(true);
     expect(k.walkKnown(lead, { calendar: { nextAt: new Date(Date.now() + 864e5).toISOString() } }, [])).toBe(true);
   });
 });

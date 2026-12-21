@@ -14,7 +14,7 @@ import { gameState } from "../src/workflows/game.js";
 import { CARD_FILE, INDEX_FILE, jobCard, readPhoneInbox, writeJobCards } from "../src/workflows/jobCards.js";
 import { allSigns, belongsToJob } from "../src/workflows/jobMail.js";
 import { briefItems, dashboardItems, finishedNotSent, pulse, reminders, waitingOn } from "../src/workflows/reminders.js";
-import { askAndApply, checkTasks, readKeep, type TaskVerdict } from "../src/workflows/taskCheck.js";
+import { askAndApply, checkTasks, flaggedTasks, readKeep, type TaskVerdict } from "../src/workflows/taskCheck.js";
 import { jobTexts, logTextDays, pendingTextDays, syncTexts, textNeedsNoAnswer } from "../src/workflows/texts.js";
 import { testHub } from "./helpers.js";
 
@@ -167,6 +167,34 @@ describe("texts answer the person they went to", () => {
     hub.approver.confirmOrReply = async () => ({ yes: false, expired: true }) as any;
     await logTextDays(hub, async () => "x");
     expect(pendingTextDays(hub)).toHaveLength(1);
+    // Offered again without a second AI request, and only one card at a time.
+    let ai = 0, asked = 0, answer: (x: any) => void = () => {};
+    hub.approver.confirmOrReply = () => { asked++; return new Promise((r) => { answer = r; }); };
+    const first = logTextDays(hub, async () => { ai++; return "y"; });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(await logTextDays(hub, async () => { ai++; return "y"; })).toBe(0);
+    expect([ai, asked]).toEqual([0, 1]);
+    answer({ yes: false, reply: "tell her Tuesday works" }); // not an answer to this card: nothing recorded
+    await first;
+    expect(pendingTextDays(hub)).toHaveLength(1);
+  });
+  it("a repeated line stays in the Texts file even when an older day has the same one", async () => {
+    const at = (day: string) => new Date(`${day}T17:05:00Z`).toISOString();
+    const d1 = ago(30).slice(0, 10), d2 = ago(20).slice(0, 10), d3 = ago(5).slice(0, 10);
+    const { hub } = setup([]);
+    const put = (days: string[]) => { hub.texts = new MockTexts(days.map((d, i) => ({ id: String(i), handle: D, fromMe: true, at: at(d), text: "On my way" }))); };
+    const count = () => { const dir = path.join(hub.jobs.root, "Texts"); const f = readdirSync(dir).find((x) => x !== "README.md")!; return readFileSync(path.join(dir, f), "utf8"); };
+    put([d1, d2]); await syncTexts(hub);
+    put([d2, d3]); await syncTexts(hub); await syncTexts(hub);
+    expect(count().split("On my way").length - 1).toBe(3);
+    expect(count().split("\n## ").length - 1).toBe(3);
+  });
+  it("a damaged texts file is set aside, not written over", async () => {
+    const { hub } = setup([{ handle: D, text: "Hello", d: 1 }]);
+    writeFileSync(hub.jobs.path(6001, "notes", "texts.json"), '[{"at":"2026-01');
+    await syncTexts(hub);
+    expect(jobTexts(hub, 6001)).toHaveLength(1);
+    expect(readdirSync(hub.jobs.path(6001, "notes")).some((f) => f.startsWith("texts.json.damaged-"))).toBe(true);
   });
 });
 
@@ -182,17 +210,17 @@ describe("reading the iPhone's messages database", () => {
       CREATE TABLE message (ROWID INTEGER PRIMARY KEY, text TEXT, attributedBody BLOB, is_from_me INTEGER, date INTEGER, handle_id INTEGER, associated_message_type INTEGER);
       CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER); INSERT INTO chat_handle_join VALUES (1, 1), (1, 2), (2, 1);
       CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER); INSERT INTO chat_message_join VALUES (1, 1), (1, 2), (2, 3), (2, 4);
-      INSERT INTO message VALUES (1, 'Can you come Tuesday?', NULL, 0, ${t(3)}, 1, 0), (2, 'Yes, 10am works', NULL, 1, ${t(2)}, 0, 0), (3, 'Just us', NULL, 0, ${t(1)}, 1, NULL), (4, 'Liked "x"', NULL, 0, ${t(0.5)}, 1, 2001), (5, 'nobody', NULL, 1, ${t(0.4)}, 0, 0);`);
+      INSERT INTO message VALUES (1, 'Can you come Tuesday?', NULL, 0, ${t(3)}, 1, 0), (2, 'Yes, 10am works', NULL, 1, ${t(2)}, 0, 0), (3, 'Just us', NULL, 0, ${t(1)}, 1, NULL), (4, 'Liked "x"', NULL, 0, ${t(0.5)}, 1, 2001), (5, 'nobody', NULL, 1, ${t(0.4)}, 0, 0), (6, 'Liked “Just us”', NULL, 1, ${t(0.3)}, 1, 2001);`);
     db.close();
     const got = await new IphoneBackupTexts(dir).messages(new Date(Date.now() - 30 * 864e5));
     const g = ["+13035550100", "+13035550122"];
-    expect(got.map((m) => [m.text, m.handle, m.fromMe, m.group])).toEqual([["Just us", g[0], false, undefined], ["Yes, 10am works", g[0], true, g], ["Can you come Tuesday?", g[0], false, g]]);
+    expect(got.map((m) => [m.text, m.handle, m.fromMe, m.group])).toEqual([["Liked “Just us”", g[0], true, undefined], ["Just us", g[0], false, undefined], ["Yes, 10am works", g[0], true, g], ["Can you come Tuesday?", g[0], false, g]]);
   });
 });
 
 describe("one way of reading a street", () => {
   it("knows numbered streets, spelled-out directions and St Paul", () => {
-    const same = [["4500 W 38th Ave, Denver", "4500 West 38th Avenue"], ["5925 E Evans Ave", "5925 East Evans Avenue, Denver, CO"], ["100 St Paul St", "Walk at 100 Saint Paul Street"], ["12 West St", "12 West Street"], ["88 S.E. Elm Ct", "88 southeast elm"], ["7 E St Paul St", "7 St. Paul"]];
+    const same = [["4500 W 38th Ave, Denver", "4500 West 38th Avenue"], ["5925 E Evans Ave", "5925 East Evans Avenue, Denver, CO"], ["100 St Paul St", "Walk at 100 Saint Paul Street"], ["12 West St", "12 West Street"], ["88 S.E. Elm Ct", "88 southeast elm"], ["7 E St Paul St", "7 St. Paul"], ["1600 Court Pl", "1600 Court Place"], ["200 E Trail Ridge Rd", "200 East Trail Ridge Road"], ["28000 Hwy 73", "28000 Highway 73"], ["12 North Ave, Denver", "12 North Avenue"]];
     for (const [a, b] of same) { expect(onStreet(b, streetKey(a)!), `${a} = ${b}`).toBe(true); expect(onStreet(a, streetKey(b.replace("Walk at ", ""))!), `${b} = ${a}`).toBe(true); }
     expect(onStreet("5926 E Evans", streetKey("5925 E Evans")!)).toBe(false);
     expect(onStreet("4500 W 39th Ave", streetKey("4500 W 38th Ave")!)).toBe(false);
@@ -235,6 +263,17 @@ describe("walks follow the calendar", () => {
     await readCalendar(hub);
     expect(hub.jobs.get(7001).calendar.walkedAt).not.toBe("");
   });
+  it("a walk already on a job isn't lost when a second job gets that name, or another calendar can't be read", async () => {
+    const { hub, set } = setup();
+    set(1); await readCalendar(hub);
+    const was = hub.jobs.get(7001).calendar.walkedAt;
+    hub.jobs.upsert(7002, { name: "Walker", stage: "Lead", stageSince: ago(1), address: "99 Oak St, Denver" });
+    await readCalendar(hub);
+    expect(hub.jobs.get(7001).calendar).toMatchObject({ walkedAt: was, lastVisitAt: was });
+    hub.calendar.events = async (o: any) => { o.failed?.push("team"); return [{ id: "b", calendarId: "primary", title: "Call #7001", start: ago(-3), end: ago(-3.1 + 0.05), allDay: false } as any]; };
+    await readCalendar(hub);
+    expect(hub.jobs.get(7001).calendar).toMatchObject({ walkedAt: was, nextTitle: "Call #7001" });
+  });
   it("a read that fails, all of it or just his own calendar, changes nothing", async () => {
     const { hub, set } = setup();
     set(-2); await readCalendar(hub);
@@ -253,8 +292,8 @@ describe("walks follow the calendar", () => {
     expect(failed).toEqual(["b"]);
   });
   it("desk work about a job isn't a walk", () => {
-    for (const t of ["Call McCandless re scope", "Review inspection report", "Phone: walk questions", "Scope due"]) expect(isWalk(t), t).toBe(false);
-    for (const t of ["Scope walk - McCandless", "Inspection w/ adjuster", "Measure Forbes"]) expect(isWalk(t), t).toBe(true);
+    for (const t of ["Call McCandless re scope", "Review inspection report", "Phone: walk questions", "Scope due", "Scope review - McCandless", "Revise scope"]) expect(isWalk(t), t).toBe(false);
+    for (const t of ["Scope walk - McCandless", "Inspection w/ adjuster", "Measure Forbes", "Scope McCandless", "Scope - 19 Foxtail"]) expect(isWalk(t), t).toBe(true);
   });
 });
 
@@ -292,14 +331,14 @@ describe("the task clean-up card", () => {
     return { hub, said, changes, open };
   };
   it("keeps every task he names, however he writes it", async () => {
-    for (const [say, left] of [["keep 2 and 3", ["Belvill", "Morris"]], ["keep 2, 3", ["Belvill", "Morris"]], ["Keep Morris and Belvill", ["Belvill", "Morris"]], ["keep #1 & 3, close the rest", ["Belvill", "Smith"]], ["keep Morris, keep 1", ["Morris", "Smith"]], ["keep 1-2", ["Morris", "Smith"]], ["keep the Morris task", ["Morris"]], ["keep all", ["Belvill", "Morris", "Smith"]]] as const) {
+    for (const [say, left] of [["keep 2 and 3", ["Belvill", "Morris"]], ["keep 2, 3", ["Belvill", "Morris"]], ["Keep Morris and Belvill", ["Belvill", "Morris"]], ["keep #1 & 3, close the rest", ["Belvill", "Smith"]], ["keep Morris, keep 1", ["Morris", "Smith"]], ["keep 1-2", ["Morris", "Smith"]], ["keep 3-2", ["Belvill", "Morris"]], ["keep the Morris task", ["Morris"]], ["keep all", ["Belvill", "Morris", "Smith"]]] as const) {
       const t = await setup(say);
       await askAndApply(t.hub, t.changes, { asked: true });
       expect(await t.open(), say).toEqual(left);
     }
   });
   it("changes nothing and says so when a name matches nothing", async () => {
-    for (const say of ["keep 2 and Moriss", "keep 9", "hmm not sure", "keep all but 2"]) {
+    for (const say of ["keep 2 and Moriss", "keep 9", "hmm not sure", "keep all but 2", "keep 2, close the rest except 3", "don't keep 2"]) {
       const t = await setup(say);
       expect(await askAndApply(t.hub, t.changes, { asked: true })).toBe(0);
       expect(await t.open(), say).toHaveLength(3);
@@ -310,7 +349,9 @@ describe("the task clean-up card", () => {
   });
   it("a card nobody answered isn't a No, and only one waits at a time", async () => {
     const t = await setup({ yes: false, expired: true });
+    flaggedTasks.add(t.changes[0].taskId);
     await askAndApply(t.hub, t.changes);
+    expect(flaggedTasks.size).toBe(0); // back on the dashboard
     expect((await checkTasks(t.hub)).changes).toHaveLength(3);
     let asked = 0, answer: (x: any) => void = () => {};
     t.hub.approver.confirmOrReply = () => { asked++; return new Promise((r) => { answer = r; }); };
@@ -353,7 +394,7 @@ describe("covering and the game", () => {
   });
   it("a daily limit holds from one refresh to the next", () => {
     const { hub } = testHub();
-    const add = (k: number) => hub.jobs.upsert(7001, { name: "G", log: [...(hub.jobs.exists(7001) ? hub.jobs.get(7001).log : []), ...Array.from({ length: 10 }, (_, i) => ({ at: new Date(Date.now() - k * 1000 - i).toISOString(), what: `Task: thing ${k}-${i}` }))] });
+    const add = (k: number) => hub.jobs.upsert(7001, { name: "G", log: [...(hub.jobs.exists(7001) ? hub.jobs.get(7001).log : []), ...Array.from({ length: 10 }, (_, i) => ({ at: new Date(START - k * 1000 - i).toISOString(), what: `Task: thing ${k}-${i}` }))] });
     add(20);
     const xp = gameState(hub, []).xp;
     add(10);

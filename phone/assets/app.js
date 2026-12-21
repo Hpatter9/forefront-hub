@@ -639,14 +639,16 @@
     const stWords = (s) => String(s || "").toLowerCase().match(/[a-z0-9]+(?:['’-][a-z0-9]+)*|[^\sa-z0-9.]/g) || [];
     function stName(w, i) {
       const word = (k) => (/^[a-z0-9]/.test(w[k] || "") ? w[k] : "");
-      const isType = (k) => ST_TYPE.test(word(k)) && !(word(k) === "st" && word(k + 1));
+      const highway = (k) => /^(hwy|highway)$/.test(word(k)) && /^\d+$/.test(word(k + 1));
+      const isType = (k) => ST_TYPE.test(word(k)) && !(word(k + 1) && (word(k) === "st" || ST_TYPE.test(word(k + 1)) || ST_TYPE.test(word(k + 2)) || highway(k)));
       while (ST_DIR.test(word(i)) && word(i + 1) && !isType(i + 1)) i++;
       const t = word(i);
       if ((t === "st" || t === "saint") && word(i + 1) && !ST_TYPE.test(word(i + 1))) return `st ${word(i + 1)}`;
+      if (highway(i)) return `hwy ${word(i + 1)}`;
       const n = (t.match(/^(\d+)(st|nd|rd|th)$/) || [])[1] || (/^\d+$/.test(t) && ST_TYPE.test(word(i + 1)) ? t : "");
       if (n) return n;
       if (ST_DIR.test(t)) return isType(i + 1) ? t : "";
-      return /^[a-z]{2}/.test(t) && !ST_TYPE.test(t) ? t : "";
+      return /^[a-z]{2}/.test(t) && !isType(i) ? t : "";
     }
     function streetKey(address) {
       const w = stWords(address), name = /^\d+$/.test(w[0] || "") ? stName(w, 1) : "";

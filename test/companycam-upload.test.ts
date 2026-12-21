@@ -74,6 +74,17 @@ describe("phone photos go on to CompanyCam", () => {
     expect((await sendFieldPhotos(t.hub, { now: t.t0 + 3 * 864e5 })).sent).toBe(1);
   });
 
+  it("photos that keep failing don't hold up the ones after them", async () => {
+    const t = await setup();
+    const add = t.cc.addPhoto.bind(t.cc);
+    for (const n of [1, 2, 3]) t.put(`field-photo-${n}.jpg`);
+    t.cc.addPhoto = async () => { throw new Error("CompanyCam add photo: 500 can't read it"); };
+    await sendFieldPhotos(t.hub, { now: t.t0 + 60e3 });
+    t.put("field-photo-9.jpg");
+    t.cc.addPhoto = async (id: string, p: any) => { if (!/9\.jpg/.test(p.uri)) throw new Error("CompanyCam add photo: 500 can't read it"); return add(id, p); };
+    expect((await sendFieldPhotos(t.hub, { now: t.t0 + 120e3 })).sent).toBe(1);
+  });
+
   it("gives up only on a photo CompanyCam refuses, and tries again to delete a copy that wouldn't go", async () => {
     const t = await setup();
     t.put("field-photo-1.jpg");

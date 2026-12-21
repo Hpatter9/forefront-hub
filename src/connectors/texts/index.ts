@@ -162,8 +162,9 @@ export class IphoneBackupTexts implements TextsClient {
         }
         for (const r of db.prepare("SELECT chat_id AS chat, message_id AS id FROM chat_message_join").all() as { chat: number | bigint; id: number | bigint }[]) chatOf.set(String(r.id), String(r.chat));
       }
-      // A thumbs-up on a message is stored as a message of its own (types 2000-3999): not a text anyone wrote.
-      const reactions = has("message", "associated_message_type") ? "AND NOT (COALESCE(m.associated_message_type, 0) BETWEEN 2000 AND 3999)" : "";
+      // A thumbs-up on a message is stored as a message of its own (types 2000-3999; 3000 and up take
+      // one back): not a text anyone wrote. Hunter's own stays: a thumbs-up from him is his answer.
+      const reactions = has("message", "associated_message_type") ? "AND NOT (COALESCE(m.associated_message_type, 0) BETWEEN 2000 AND 3999 AND (m.is_from_me = 0 OR m.associated_message_type >= 3000))" : "";
       // Dates are nanoseconds since 2001 on current iPhones (too big for a plain number, so SQLite turns them into
       // seconds), seconds on very old ones.
       const rows = db

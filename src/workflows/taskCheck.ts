@@ -196,10 +196,12 @@ export function readKeep(reply: string, changes: Pick<TaskVerdict, "title" | "jo
   const out = { keep: new Set<number>(), all: false, unknown: [] as string[], none: false };
   const said = reply.toLowerCase().match(/\bkeep\b([\s\S]*)$/)?.[1];
   if (said === undefined) return { ...out, none: true };
+  // "don't keep 2", "keep 2, close the rest except 3": not worth guessing at.
+  if (/\b(don'?t|do not|not) keep\b|\b(except|but not)\b/i.test(reply.replace(/’/g, "'"))) return { ...out, unknown: [reply.trim()] };
   const parts = said
     .replace(/[\s,;.]*(?:\b(?:and|but|then)\b\s*)?\b(?:close|tick|do|finish|clean|clear)(?: off| up)? (?:the )?(?:rest|others?|remaining|everything|all|them)\b[\s\S]*$/, "") // "...and close the rest"
     .replace(/\bkeep\b/g, ",")
-    .replace(/(\d+)\s*(?:-|–|to|through|thru)\s*(\d+)/g, (_m, a, b) => Array.from({ length: Math.min(200, Math.max(1, Number(b) - Number(a) + 1)) }, (_x, i) => Number(a) + i).join(","))
+    .replace(/(\d+)\s*(?:-|–|to|through|thru)\s*(\d+)/g, (_m, a, b) => Array.from({ length: Math.min(200, Math.abs(Number(b) - Number(a)) + 1) }, (_x, i) => Math.min(Number(a), Number(b)) + i).join(","))
     .split(/[,;&+\n]|\band\b|\bor\b/)
     .flatMap((p) => (/^[\s#\d]+$/.test(p) ? p.trim().split(/\s+/) : [p]))
     .map((p) => p.replace(/^\s*(?:the|tasks?|numbers?|items?|#|\s)+(?=\S)/, "").replace(/\s+(?:tasks?|ones?)\s*$/, "").replace(/[.!"“”]/g, "").trim())
@@ -232,8 +234,8 @@ export async function askAndApply(hub: Hub, changes: TaskVerdict[], o: { asked?:
     waitingCard.add(hub);
     try { ans = await asLater(ask); } finally { waitingCard.delete(hub); }
   }
-  // Never answered isn't a No: the same tasks are offered again at the next check.
-  if (ans.expired) return 0;
+  // Never answered isn't a No: the same tasks are offered again at the next check (and show again meanwhile).
+  if (ans.expired) { flaggedTasks.clear(); return 0; }
   const said = ans.reply ? readKeep(ans.reply, changes) : null;
   if (said && !said.all && (said.unknown.length || (said.none && !/^\s*(no|nope|leave|don'?t)\b/i.test(ans.reply!)))) {
     hub.say(said.none ? `Didn't follow "${ans.reply}", so no tasks were changed. Press Check my tasks to get the card back.` : `Nothing on the list matches "${said.unknown.join('", "')}", so no tasks were changed. Press Check my tasks to get the card back.`);

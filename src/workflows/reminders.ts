@@ -316,9 +316,11 @@ export function finishedNotSent(jobs: JobStore): { jobNumber: number; name: stri
     if (j.closedSince || AT_OR_PAST_PROPOSAL.has(j.stage)) continue;
     if (j.sendoff.sentAt || j.sendoff.homebaseLoggedAt || j.sendoff.drafts.some((d) => d.sentAt) || j.estimate.status === "sent") continue;
     if (j.pulse.proposalAmount || j.money.proposal || j.money.proposalAt) continue;
-    const files = estimateFiles(jobs, j);
-    if (!files.length || sentCopies(jobs, j)) continue;
-    out.push({ jobNumber: j.jobNumber, name: j.name, files: files.map(fileName), finishedAt: statSync(files[0]).mtime.toISOString() });
+    try {
+      const files = estimateFiles(jobs, j);
+      if (!files.length || sentCopies(jobs, j)) continue;
+      out.push({ jobNumber: j.jobNumber, name: j.name, files: files.map(fileName), finishedAt: statSync(files[0]).mtime.toISOString() });
+    } catch { /* a file being replaced or synced right now: there again next time */ }
   }
   return out.sort((a, b) => a.finishedAt.localeCompare(b.finishedAt));
 }
@@ -368,7 +370,7 @@ export async function pulse(hub: Hub, j: Job): Promise<Job["pulse"]> {
   }
   for (const e of emails) {
     if (e.direction === "in" && isAutomated(e.from, e.fromName ?? "", e.subject)) continue; // a receipt isn't a touch
-    touches.push({ at: e.sentAt, what: `${e.direction === "out" ? "emailed" : "email from"} ${e.direction === "out" ? e.to[0] ?? "" : e.fromName || e.from}`, ...(e.direction === "out" ? { mine: e.from.toLowerCase().includes(me), to: [...e.to, ...(e.cc ?? [])].map((x) => x.toLowerCase()) } : {}) });
+    touches.push({ at: e.sentAt, what: `${e.direction === "out" ? "emailed" : "email from"} ${e.direction === "out" ? e.to[0] ?? "" : e.fromName || e.from}`, ...(e.direction === "out" ? { mine: !!me && e.from.toLowerCase().includes(me), to: [...e.to, ...(e.cc ?? [])].map((x) => x.toLowerCase()) } : {}) });
   }
 
   let waiting: Job["pulse"]["waiting"] = null;
@@ -404,7 +406,7 @@ export async function pulse(hub: Hub, j: Job): Promise<Job["pulse"]> {
     }
   } else {
     // Without Gmail: the newest filed email from a person (not a system notice).
-    const [last] = emails.filter((e) => e.direction === "in" && !isAutomated(e.from, e.fromName ?? "", e.subject)).sort((a, b) => b.sentAt.localeCompare(a.sentAt));
+    const [last] = emails.filter((e) => e.direction === "in" && days(e.sentAt) <= REPLY_DAYS && !isAutomated(e.from, e.fromName ?? "", e.subject)).sort((a, b) => b.sentAt.localeCompare(a.sentAt));
     if (last) waiting = { from: last.fromName || last.from, subject: last.subject, at: last.sentAt, threadId: "", snippet: "", email: address(last.from) };
   }
   // A note, call or email from Hunter after it answers it, and so does a coworker's email to that same person. A

@@ -37,7 +37,9 @@ export function eventJob(e: Pick<CalEvent, "title" | "location" | "description" 
 
 /** Desk work about a job ("Call McCandless re scope", "Review the inspection report") isn't a visit to it. */
 const NOT_A_VISIT = /^\s*(call|phone|review|e-?mail|text|send|write)\b|\b(phone|call) (with|w\/|to|re|about)(?=\W|$)/i;
-export const isWalk = (title: string) => WALK.test(title) && !NOT_A_VISIT.test(title);
+/** "Scope McCandless", "Scope - 19 Foxtail": the visit itself. "Scope due", "Scope review" are desk work. */
+const SCOPE = /^\s*scope\b(?!.*\b(due|review|revisions?|revised?|call|meeting|email|changes?|questions?|draft)\b)/i;
+export const isWalk = (title: string) => (WALK.test(title) || SCOPE.test(title)) && !NOT_A_VISIT.test(title);
 
 /** Reads the calendar and updates each job's calendar facts. Returns how many jobs changed. */
 export async function readCalendar(hub: Hub, now = Date.now()): Promise<number> {
@@ -53,10 +55,18 @@ export async function readCalendar(hub: Hub, now = Date.now()): Promise<number> 
     const mine = failed.length ? await myCalendarIds(hub) : null;
     if (mine && failed.some((id) => mine.has(id))) return 0;
   } catch { return 0; }
+  // What's still on the calendar, by when it ended: a visit already on a job stays even when the event no longer says
+  // which job (a second job with that name came in since).
+  const past = new Set<string>(), pastWalks = new Set<string>();
   const per = new Map<number, { walkedAt: string; walkTitle: string; lastVisitAt: string; nextAt: string; nextTitle: string }>();
   for (const e of events) {
     const n = eventJob(e, jobs);
-    if (!n) continue;
+    if (!n) {
+      const end = new Date(e.allDay ? `${e.end}T00:00:00` : e.end).toISOString();
+      past.add(end);
+      if (isWalk(e.title)) pastWalks.add(end);
+      continue;
+    }
     const f = per.get(n) ?? { walkedAt: "", walkTitle: "", lastVisitAt: "", nextAt: "", nextTitle: "" };
     const startAt = new Date(e.allDay ? `${e.start}T12:00:00` : e.start).toISOString();
     const endAt = new Date(e.allDay ? `${e.end}T00:00:00` : e.end).toISOString();
@@ -72,18 +82,19 @@ export async function readCalendar(hub: Hub, now = Date.now()): Promise<number> 
   for (const j of jobs) {
     const f = per.get(j.jobNumber) ?? { walkedAt: "", walkTitle: "", lastVisitAt: "", nextAt: "", nextTitle: "" };
     const was = j.calendar;
-    if (failed.length && !per.has(j.jobNumber)) continue;
     // A walk stays known once it's older than the days read; within them the calendar decides, so one that was
     // moved or cancelled is taken back.
-    const before = (at: string) => (at && at < windowStart ? at : "");
-    const walkedAt = f.walkedAt || before(was.walkedAt);
-    const next = { walkedAt, lastVisitAt: f.lastVisitAt || before(was.lastVisitAt), nextAt: f.nextAt, nextTitle: f.nextTitle };
+    const kept = (at: string, still: Set<string>) => (at && (at < windowStart || failed.length || still.has(at)) ? at : "");
+    const newest = (a: string, b: string) => (a > b ? a : b);
+    const walkedAt = newest(f.walkedAt, kept(was.walkedAt, pastWalks));
+    const booked = !f.nextAt && failed.length ? was : f;
+    const next = { walkedAt, lastVisitAt: newest(f.lastVisitAt, kept(was.lastVisitAt, past)), nextAt: booked.nextAt, nextTitle: booked.nextTitle };
     if (JSON.stringify(next) === JSON.stringify({ walkedAt: was.walkedAt, lastVisitAt: was.lastVisitAt, nextAt: was.nextAt, nextTitle: was.nextTitle })) continue;
     hub.jobs.upsert(j.jobNumber, { calendar: { ...next, checkedAt: new Date(now).toISOString() } });
-    if (f.walkedAt && f.walkedAt !== was.walkedAt) {
+    if (f.walkedAt && walkedAt === f.walkedAt && f.walkedAt !== was.walkedAt) {
       const day = new Date(f.walkedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Denver" });
       hub.jobs.log(j.jobNumber, `Walked: ${f.walkTitle} (${day}, from your calendar)`);
-    } else if (was.walkedAt && !walkedAt) hub.jobs.log(j.jobNumber, "Not walked after all: that walk was moved or taken off your calendar");
+    } else if (was.walkedAt && !walkedAt) hub.jobs.log(j.jobNumber, "Not walked after all: your calendar no longer shows that walk");
     changed++;
   }
   return changed;

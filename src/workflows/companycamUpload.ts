@@ -33,6 +33,8 @@ interface State {
   relay: { fileId: string; photoId: string; at: string }[];
   /** How often CompanyCam refused a photo. (Files from before 2026-12-21 have `tries`, which counted outages too: let go.) */
   refused: Record<string, number>;
+  /** Photos that didn't go last time without being refused: tried after the others, so they can't hold those up. */
+  stuck: Record<string, string>;
   /** The day an outage was last mentioned. */
   troubleDay?: string;
   /** The day the relay folder was last checked for copies left behind. */
@@ -42,7 +44,7 @@ interface State {
 
 const file = (hub: Hub) => path.join(hub.cfg.stateDir, "companycam-uploads.json");
 function load(hub: Hub): State {
-  const none: State = { sent: {}, relay: [], refused: {}, noProject: {} };
+  const none: State = { sent: {}, relay: [], refused: {}, stuck: {}, noProject: {} };
   try {
     const { tries: _old, ...s } = JSON.parse(readFileSync(file(hub), "utf8"));
     return { ...none, ...s };
@@ -118,7 +120,7 @@ export async function sendFieldPhotos(hub: Hub, o: { now?: number } = {}): Promi
     await removeStrays(s, now);
 
     let relayId: string | undefined;
-    let trouble = "", inARow = 0;
+    let trouble = "";
     let budget = MAX_PER_RUN;
     for (const j of hub.jobs.active()) {
       const dir = hub.jobs.path(j.jobNumber, "photos", "field");
@@ -127,7 +129,7 @@ export async function sendFieldPhotos(hub: Hub, o: { now?: number } = {}): Promi
         .filter((n) => /^field-photo-.*\.jpe?g$/i.test(n))
         .map((n) => ({ n, key: `${j.jobNumber}/${n}`, p: path.join(dir, n), mtime: statSync(path.join(dir, n)).mtimeMs }))
         .filter((f) => !s.sent[f.key] && (s.refused[f.key] ?? 0) < MAX_TRIES && f.mtime >= since)
-        .sort((a, b) => a.n.localeCompare(b.n));
+        .sort((a, b) => (s.stuck[a.key] ?? "").localeCompare(s.stuck[b.key] ?? "") || a.n.localeCompare(b.n));
       if (!fresh.length) continue;
       const label = j.name || `#${j.jobNumber}`;
       if (!j.companycamProjectId) {
@@ -136,7 +138,7 @@ export async function sendFieldPhotos(hub: Hub, o: { now?: number } = {}): Promi
         continue;
       }
       delete s.noProject[j.jobNumber];
-      let sentHere = 0;
+      let sentHere = 0, inARow = 0;
       // What has already gone to this job's project. (Photos sent before their content was noted are read once now.)
       const known: Known[] = [];
       for (const [key, x] of Object.entries(s.sent)) {
@@ -169,6 +171,7 @@ export async function sendFieldPhotos(hub: Hub, o: { now?: number } = {}): Promi
           s.sent[f.key] = { photoId: id, at: new Date(now).toISOString(), sha: me.sha };
           known.push(me);
           delete s.refused[f.key];
+          delete s.stuck[f.key];
           inARow = 0;
           sentHere++;
         } catch (e) {
@@ -178,7 +181,7 @@ export async function sendFieldPhotos(hub: Hub, o: { now?: number } = {}): Promi
           if (refusal(why)) {
             s.refused[f.key] = (s.refused[f.key] ?? 0) + 1;
             if (s.refused[f.key] >= MAX_TRIES) out.failed.push(`${label}: ${f.n} (${why.slice(0, 120)})`);
-          } else { trouble = why; inARow++; }
+          } else { trouble = why; inARow++; s.stuck[f.key] = new Date(now).toISOString(); }
         }
         save(hub, s);
       }
