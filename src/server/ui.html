@@ -93,7 +93,9 @@
   :root[data-layout="top"] .navlabel, :root[data-layout="top"] .recent, :root[data-layout="top"] .side-nav > .zgrip, :root[data-layout="top"] .zmenu[data-zone-toggle="nav"] { display: none !important; }
   :root[data-layout="top"] .mini { margin: 0 !important; padding: 4px 8px; grid-template-columns: 30px minmax(0, 150px) auto; }
   :root[data-layout="top"] .mini img { width: 30px; height: 30px; }
-  :root[data-layout="top"] .side-search { padding: 0; width: 210px; }
+  :root[data-layout="top"] .side-search { padding: 0; flex: 1 1 130px; max-width: 240px; }
+  :root[data-layout="top"] .side-nav .side-search { margin-left: auto; }
+  :root[data-layout="top"] .topright > .chip { font-size: 12px !important; }
   :root[data-layout="top"] .side-search input { padding: 5px 10px; }
   /* Colors, menu place, text size and game mode sit behind one Settings button. */
   :root[data-layout="side"] #setbtn { display: none; }
@@ -103,7 +105,14 @@
   :root[data-layout="top"] .side-foot .tsize { margin-left: 0; }
   /* Not enough width for the menu's words: icons only (the name shows when the mouse rests on one). */
   :root[data-layout="top"] .side-nav.tight nav.tabs .nm { display: none; }
-  :root[data-layout="top"] .side-nav.tight nav.tabs button { padding: 14px 11px 11px; }
+  :root[data-layout="top"] .side-nav.tight { min-height: 0; }
+  :root[data-layout="top"] .side-nav.tight nav.tabs { flex: 0 1 auto; }
+  :root[data-layout="top"] .side-nav.tight nav.tabs button { padding: 12px 10px 9px; }
+  :root[data-layout="top"] .side-nav.tight + .mainc .crumbs { display: none; }
+  :root[data-layout="top"] .side-nav.tight + .mainc .topright { gap: 6px; padding: 4px 0; }
+  :root[data-layout="top"] .side-nav.tight + .mainc .topright .chip { font-size: 11px !important; padding: 1px 7px; }
+  :root[data-layout="top"] .side-nav.tight + .mainc .topright .row { gap: 6px; }
+  :root[data-layout="top"] .side-nav.tight + .mainc .topright .topbtn { padding: 3px 9px; font-size: 12px; }
   :root[data-layout="top"] .side-foot button { color: var(--muted); }
   :root[data-layout="top"] .side-foot .tsize button { color: var(--ink); border-color: var(--line); }
   :root[data-layout="top"] .topbar { min-height: 42px; padding-left: 28px; }
@@ -1120,7 +1129,7 @@
   <h4>Draft the send-off: <span id="so-job"></span></h4>
   <div class="banner">Creates Gmail <b>drafts</b>, BCC'd to <span id="so-bcc"></span>. You send them.</div>
   <label class="row"><input type="checkbox" id="so-home" checked> Homeowner: Reconstruction Estimate</label>
-  <label class="row"><input type="checkbox" id="so-adj"> Adjuster: <span id="so-adjfile">Itemized Estimate</span> + photo report</label>
+  <label class="row"><input type="checkbox" id="so-adj"> <span>Adjuster: <span id="so-adjfile">Itemized Estimate</span> + photo report</span></label>
   <p class="small muted" id="so-missing"></p>
   </div><div class="foot"><button class="btn" type="button" data-close="cancel">Cancel</button><button class="btn primary" value="go">Create drafts</button></div></form></dialog>
 
@@ -1246,13 +1255,15 @@ for (const t of ["pointerup", "pointercancel"]) document.addEventListener(t, () 
 const boxKey = (el) => el.id || [el.classList[0], el.name, el.dataset.key, el.dataset.addr, el.dataset.walk, el.dataset.thread, el.dataset.msg, el.closest("[data-cat]")?.dataset.cat].map((x) => x || "").join("|");
 const foldKey = (el) => (el.closest(".group") || el.closest(".card") || el.parentElement).querySelector("h3")?.firstChild?.textContent.trim() || "";
 /** Redraws part of the page and puts back what was typed there, where the cursor was, and the opened "Show more" lists. */
-function keepTyped(root, draw) {
+function keepTyped(root, draw) { const putBack = takeTyped(root); draw(); return putBack(); }
+/** The two halves of keepTyped, for a redraw that has to wait for its data. */
+function takeTyped(root) {
   const kept = [...root.querySelectorAll(TYPABLE)].filter((el) => isTyped(el) || el === document.activeElement).map((el) => {
     let sel = null; try { sel = el === document.activeElement ? [el.selectionStart, el.selectionEnd] : null; } catch { /* date boxes have no cursor position */ }
     return { key: boxKey(el), typed: isTyped(el), value: el.value, acct: el.dataset.accountId, focus: el === document.activeElement, sel };
   });
   const open = [...root.querySelectorAll(".more-rows:not([hidden])")].map(foldKey);
-  draw();
+  return () => {
   const now = kept.length ? [...root.querySelectorAll(TYPABLE)] : [];
   const back = [];
   for (const k of kept) {
@@ -1262,6 +1273,7 @@ function keepTyped(root, draw) {
   }
   for (const m of root.querySelectorAll(".more-rows")) if (open.includes(foldKey(m))) { m.hidden = false; m.nextElementSibling?.matches("[data-do=morerows]") && m.nextElementSibling.remove(); }
   return back;
+  };
 }
 function log(text, cls = "", quiet = false) {
   const c = $("#console"); const d = document.createElement("div"); if (cls) d.className = cls; d.textContent = text; c.appendChild(d); c.scrollTop = c.scrollHeight;
@@ -2503,7 +2515,7 @@ async function openBj(n, quiet) {
   $$("#bj-jobs .bj-job").forEach((b) => b.classList.toggle("on", Number(b.dataset.bjjob) === n));
   const j0 = bjList.find((j) => j.jobNumber === n);
   if (!quiet) { $("#bj-head").innerHTML = `<div><h2>#${n} ${esc(j0?.name || "")}</h2><div class="small muted">Loading the conversation…</div></div>`; $("#bj-stream").innerHTML = ""; $("#bj-bar").innerHTML = ""; }
-  let d; try { d = await api(`/api/jobs/${n}/conversation`); } catch (e) { $("#bj-stream").innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  let d; try { d = await api(`/api/jobs/${n}/conversation`); } catch (e) { if (!quiet) $("#bj-stream").innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
   if (bjJob !== n) return;
   bjData = d;
   const j = d.job;
@@ -2742,7 +2754,7 @@ function mkEditor(host, o, ui = {}) {
     if (st.dirty) putUnsaved(s, true);
     return save().then(() => { closingMail.delete(st.uid); if (!st.dirty) return; s.draftId = st.draftId; s.draftMsgId = st.draftMsgId; s.header = st.header; putUnsaved(s); return s; });
   };
-  const done = (why) => { st.gone = true; if (why === "sent" || why === "discarded") dropUnsaved(st.uid); if (why !== "closed") st.dead = true; clearTimeout(st.timer); editors.delete(ed); ui.onClose?.(why); };
+  const done = (why) => { st.gone = true; if (why === "sent" || why === "discarded") dropUnsaved(st.uid); if (why !== "closed") st.dead = true; clearTimeout(st.timer); clearTimeout(st.timer2); editors.delete(ed); ui.onClose?.(why); };
   const send = async () => {
     for (const f of ["to", "cc", "bcc"]) rows[f].commit();
     if (!rows.to.value() && !rows.cc.value() && !rows.bcc.value()) return snack("Please specify at least one recipient.");
@@ -2810,7 +2822,7 @@ function mkEditor(host, o, ui = {}) {
   q1(".ge-kind")?.addEventListener("click", (e) => gmMenu(e.currentTarget, [{ icon: "reply", label: "Reply", run: () => ui.onKind("reply") }, { icon: "reply_all", label: "Reply to all", run: () => ui.onKind("all") }, { icon: "forward", label: "Forward", run: () => ui.onKind("forward") }, "-", { icon: "open_in_new", label: "Pop out reply", run: () => ui.onPop?.() }]));
   q1(".ge-pop")?.addEventListener("click", () => ui.onPop?.());
   drawAtts();
-  const ed = { host, inline, uid: st.uid, isEmpty, empty: () => !bodyEl.innerText.trim() && !st.files.length, dirty: () => st.dirty, flush: () => { const p = leave(); st.gone = true; editors.delete(ed); return p.then((lost) => { if (lost) snack("Couldn't save your email to Gmail. It's kept here: click “Email not saved” at the top."); }); }, close, snapshot, detach: () => { st.gone = st.dead = true; clearTimeout(st.timer); clearTimeout(st.timer2); editors.delete(ed); }, focus: (where) => { const el = where === "to" || (!where && !rows.to.list().length && !inline) ? rows.to.inp : bodyEl; el.focus(); if (el === bodyEl) { const r = document.createRange(); r.selectNodeContents(bodyEl); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } } };
+  const ed = { host, inline, uid: st.uid, isEmpty, empty: () => !bodyEl.innerText.trim() && !st.files.length, dirty: () => st.dirty, flush: () => { const p = leave(); st.gone = true; clearTimeout(st.timer2); editors.delete(ed); return p.then((lost) => { if (lost) snack("Couldn't save your email to Gmail. It's kept here: click “Email not saved” at the top."); }); }, close, snapshot, detach: () => { st.gone = st.dead = true; clearTimeout(st.timer); clearTimeout(st.timer2); editors.delete(ed); }, focus: (where) => { const el = where === "to" || (!where && !rows.to.list().length && !inline) ? rows.to.inp : bodyEl; el.focus(); if (el === bodyEl) { const r = document.createRange(); r.selectNodeContents(bodyEl); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } } };
   editors.add(ed);
   return ed;
 }
@@ -3019,7 +3031,7 @@ function applyLayout(l) {
   // The small controls (colors, menu, text size) sit in the status row when the menu is on top, at the foot of the side menu otherwise.
   const foot = $(".side-foot"), search = $(".side-search");
   if (l === "side") { $(".side-nav").append(search, foot); foot.hidden = false; }
-  else { $("#crumbs").after(search); if (foot.parentElement !== $("#setwrap")) { $("#setwrap").append(foot); foot.hidden = true; } }
+  else { if (foot.parentElement !== $("#setwrap")) { $("#setwrap").append(foot); foot.hidden = true; } }
   fitMenu();
   try { zapply("nav"); } catch { /* the panels aren't set up yet on first load; they apply this themselves */ }
 }
@@ -3027,13 +3039,17 @@ function openSettings(on) { if (document.documentElement.dataset.layout === "sid
 $("#setbtn").addEventListener("click", () => openSettings($(".side-foot").hidden));
 document.addEventListener("click", (e) => { if (!e.target.closest("#setwrap")) openSettings(false); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") openSettings(false); });
-/** The top menu stays on one line: with too little width its words go and the icons stay. */
+/** The top menu stays on one line: with too little width its words go, the icons stay, and the search sits beside them. */
 function fitMenu() {
   const nav = $(".side-nav"), tabs = [...$("#tabs").children];
   nav.classList.remove("tight");
   if (document.documentElement.dataset.layout !== "top" || !tabs.length) return;
+  const search = $(".side-search"), typing = search.contains(document.activeElement), put = (where) => { if (search.previousElementSibling !== where) { where.after(search); if (typing) $("#globalq").focus(); } };
+  put($("#crumbs"));
   const logo = $("#logo").getBoundingClientRect(), first = tabs[0].getBoundingClientRect(), last = tabs[tabs.length - 1].getBoundingClientRect();
-  nav.classList.toggle("tight", last.top > first.top + 5 || first.top > logo.bottom);
+  const tight = last.top > first.top + 5 || first.top > logo.top + logo.height / 2 + 5;
+  nav.classList.toggle("tight", tight);
+  if (tight) put($("#mini"));
 }
 let fitW = 0;
 new ResizeObserver((es) => { const w = es[0].contentRect.width; if (Math.abs(w - fitW) > 1) { fitW = w; fitMenu(); } }).observe($(".side-nav"));
@@ -4486,7 +4502,7 @@ enhanceJobSelects();
 const usd0 = (n) => "$" + Math.round(Number(n) || 0).toLocaleString("en-US");
 const STATUS = [["needed", "Needs a pick"], ["selected", "Picked"], ["approved", "Approved"], ["ordered", "Ordered"]];
 async function renderSelections(el) {
-  const n = view.homebase.jobNumber;
+  const n = view.homebase.jobNumber, putBack = takeTyped(el);
   el.innerHTML = `<div class="empty">Loading selections…</div>`;
   let d; try { d = await api(`/api/jobs/${n}/selections`); } catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (jobTab !== "selections" || view.homebase.jobNumber !== n) return;
@@ -4517,6 +4533,7 @@ async function renderSelections(el) {
       <form class="addpick" data-sel="addpick"><input type="text" name="url" placeholder="Paste a product link, or type a product name"><input type="number" step="0.01" min="0" name="price" placeholder="$ per ${esc(c.unit)}"><button class="btn small">Add pick</button></form>
     </div>`).join("") : `<div class="card"><p class="muted" style="margin:0">${d.hasEstimate ? `No selections yet. Press <b>Set up from the estimate</b> (${AI()}) to list the finishes the owner has to pick, with quantities and material budgets.` : `No estimate in this job's folder yet. Once there is one, ${AI()} can set up the selections from it. You can also add categories by hand.`}</p></div>`;
   el.innerHTML = `<div class="sels">${head}${body}</div>`;
+  putBack(); // a pick half typed under another finish
 }
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-sel]"); if (!b || !view || b.tagName === "FORM" || b.tagName === "SELECT") return;
@@ -4545,7 +4562,7 @@ document.addEventListener("submit", async (e) => {
   const v = f.url.value.trim(); if (!v) return;
   const isUrl = /^https?:\/\//i.test(v);
   f.querySelector("button").disabled = true; f.querySelector("button").textContent = isUrl ? "Reading the page…" : "Adding…";
-  try { await api(`/api/jobs/${view.homebase.jobNumber}/selections/pick`, { method: "POST", body: { categoryId: f.closest("[data-cat]").dataset.cat, url: isUrl ? v : undefined, product: isUrl ? undefined : v, pricePerUnit: f.price.value } }); renderJobTab(); }
+  try { await api(`/api/jobs/${view.homebase.jobNumber}/selections/pick`, { method: "POST", body: { categoryId: f.closest("[data-cat]").dataset.cat, url: isUrl ? v : undefined, product: isUrl ? undefined : v, pricePerUnit: f.price.value } }); f.reset(); renderJobTab(); }
   catch (err) { log(err.message, "t-err"); f.querySelector("button").disabled = false; f.querySelector("button").textContent = "Add pick"; }
 });
 
@@ -4673,6 +4690,7 @@ let esLost = false;
 es.onerror = () => { esLost = true; };
 es.onopen = () => {
   if (!esLost) return; esLost = false;
+  $$("[data-asking]").forEach((ta) => delete ta.dataset.asking); // a note whose card went with the restart can be added again
   approvals.forEach((a) => (a.gone = true));
   setTimeout(() => {
     const gone = approvals.filter((a) => a.gone); if (!gone.length) return;
