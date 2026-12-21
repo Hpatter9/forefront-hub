@@ -1,7 +1,7 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { aiReady, complete } from "./llm.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { readJson, writeJson } from "../core/jsonFile.js";
+import { readJson, unreadable, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { Hub } from "../hub.js";
 import { allSigns, jobOfMail } from "../workflows/jobMail.js";
@@ -24,9 +24,10 @@ let cache: Record<string, Entry> | null = null;
 let cacheOf = "";
 function load(hub: Hub) {
   if (cache && cacheOf === file(hub)) return cache;
+  const c = readJson<Record<string, Entry>>(file(hub), {});
+  if (unreadable(file(hub))) return c; // out of reach just now: read again next time
   cacheOf = file(hub);
-  cache = readJson<Record<string, Entry>>(file(hub), {});
-  return cache!;
+  return (cache = c);
 }
 function save(hub: Hub) {
   const c = load(hub);

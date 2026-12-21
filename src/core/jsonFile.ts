@@ -15,7 +15,7 @@ export function onJsonProblem(fn: (msg: string) => void): void { tell = fn; }
 export const isKeptCopy = (name: string) => /\.json\.(bak|tmp|damaged-[\w-]+)$/i.test(name);
 
 /** Google Drive and virus scanners hold a file for a moment; so does another program that has it open. */
-const LOCKED = new Set(["EPERM", "EBUSY", "EACCES", "EAGAIN", "EMFILE", "ENFILE"]);
+const LOCKED = new Set(["EPERM", "EBUSY", "EACCES", "EAGAIN", "EMFILE", "ENFILE", "UNKNOWN"]);
 const code = (e: unknown) => (e as NodeJS.ErrnoException)?.code ?? "";
 const sleep = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 function retrying<T>(fn: () => T): T {
@@ -25,8 +25,13 @@ function retrying<T>(fn: () => T): T {
   return fn();
 }
 
-/** Files that were there but couldn't be read at all, and had no copy: kept aside before anything is saved over them. */
+/** Reads a file, waiting out a short lock. */
+export const readText = (file: string) => retrying(() => readFileSync(file, "utf8"));
+
+/** Files that were there but couldn't be read at all, and had no copy: nothing is saved over them until they can be. */
 const unread = new Set<string>();
+/** Whether the last read of this file failed, so what came back was only the fallback (don't remember it). */
+export const unreadable = (file: string) => unread.has(file);
 const stamp = () => new Date().toISOString().replace(/[:.]/g, "-");
 
 /** Moves a damaged file out of the way (nothing is deleted). Returns its new name. */
@@ -40,11 +45,11 @@ export function setAside(file: string): string {
 export function writeText(file: string, text: string): void {
   mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
-  retrying(() => writeFileSync(tmp, text));
   try {
+    retrying(() => writeFileSync(tmp, text));
     retrying(() => renameSync(tmp, file));
   } catch (e) {
-    // Something keeps the file open: it can still be written in place (the copy in .bak covers a crash).
+    // Something keeps one of them open: the file can still be written in place (the copy in .bak covers a crash).
     if (!LOCKED.has(code(e))) throw e;
     writeFileSync(file, text);
     try { unlinkSync(tmp); } catch { /* left behind */ }
@@ -57,7 +62,7 @@ const sameShape = (v: unknown, fallback: unknown) =>
 /** The file's contents. Missing: the fallback. Damaged: put back from its copy, or set aside and the fallback. */
 export function readJson<T>(file: string, fallback: T): T {
   const parse = (f: string): T => {
-    const v = JSON.parse(retrying(() => readFileSync(f, "utf8")).replace(/^\uFEFF/, ""));
+    const v = JSON.parse(readText(f).replace(/^\uFEFF/, ""));
     if (!sameShape(v, fallback)) throw new SyntaxError("not what Keystone keeps in it");
     return v as T;
   };
@@ -94,10 +99,14 @@ export function readJson<T>(file: string, fallback: T): T {
 
 /** Saves the value (and the copy it can be put back from). */
 export function writeJson(file: string, value: unknown, indent?: number): void {
-  if (unread.has(file)) {
-    if (existsSync(file)) setAside(file); // throws when it's still locked: better not saved than saved over
-    unread.delete(file);
+  if (unread.has(file) && existsSync(file)) {
+    // The value was built without what's in the file. Whole or still out of reach: leave it, the next read gets it.
+    let damaged = false;
+    try { JSON.parse(readText(file)); } catch (e) { damaged = e instanceof SyntaxError; }
+    if (!damaged) throw new Error(`Keystone couldn't read one of its own files (${path.basename(file)}) a moment ago, so that wasn't saved. Please try again.`);
+    setAside(file); // throws when it's still locked: better not saved than saved over
   }
+  unread.delete(file);
   const text = JSON.stringify(value, null, indent);
   writeText(file, text);
   try { writeFileSync(`${file}.bak`, text); } catch { /* the file itself is saved */ }

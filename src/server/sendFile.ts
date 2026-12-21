@@ -12,12 +12,14 @@ const SHOWN: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8", ".csv": "text/plain; charset=utf-8", ".json": "application/json; charset=utf-8",
   ".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".aac": "audio/aac", ".ogg": "audio/ogg", ".mp4": "video/mp4",
 };
-/** A file with no ending of its own (some Homebase documents): what Homebase says it is, for the safe kinds. */
+/** A name with no ending Keystone knows ("Estimate 3.2.26" in Homebase): what Homebase says it is, for the safe kinds. */
 const BY_TYPE = new Set(["application/pdf", "image/jpeg", "image/png", "image/gif", "image/webp"]);
+
+const PAGE = /^\.(x?html?|svgz?|xml|xsl|mht(ml)?|js)$/;
 
 export function fileHeaders(name: string, mimeType = ""): Record<string, string> {
   const ext = path.extname(name).toLowerCase();
-  const type = SHOWN[ext] ?? (!ext && BY_TYPE.has(mimeType) ? mimeType : "");
+  const type = SHOWN[ext] ?? (!PAGE.test(ext) && BY_TYPE.has(mimeType) ? mimeType : "");
   // A header only takes plain letters: those for old programs, the real name (long dashes, curly quotes) beside it.
   const plain = name.normalize("NFKD").replace(/[‘’]/g, "'").replace(/[–—]/g, "-").replace(/[\u0300-\u036f]/g, "").replace(/[^\x20-\x7e]|["\\%]/g, "_");
   // (toWellFormed: half an emoji would make encodeURIComponent throw.)

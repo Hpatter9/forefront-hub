@@ -1,9 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { JobStore } from "../src/core/job.js";
 import { onJsonProblem, readJson, writeJson } from "../src/core/jsonFile.js";
+import { fileHeaders } from "../src/server/sendFile.js";
+import { refused } from "../src/server/guard.js";
+import { allContacts, flushContacts } from "../src/workflows/contacts.js";
 import { dismiss, dismissed } from "../src/workflows/dismissed.js";
 import { inboxState } from "../src/workflows/inbox.js";
 import { testHub } from "./helpers.js";
@@ -49,9 +52,29 @@ describe("Keystone's memory files", () => {
     mkdirSync(f); // reading a folder fails the way a refused read does
     expect(readJson(f, {})).toEqual({});
     expect(existsSync(f)).toBe(true);
-    writeJson(f, { new: 1 });
-    expect(readJson(f, {})).toEqual({ new: 1 });
-    expect(readdirSync(path.dirname(f)).some((x) => x.includes(".damaged-"))).toBe(true);
+    expect(() => writeJson(f, { new: 1 })).toThrow(/wasn't saved/);
+    // Within reach again: what was in it is still there, and saving works.
+    rmdirSync(f);
+    writeFileSync(f, '{"old":1}');
+    expect(() => writeJson(f, { new: 1 })).toThrow(/wasn't saved/); // built without the old contents
+    expect(readJson(f, {})).toEqual({ old: 1 });
+    writeJson(f, { old: 1, new: 1 });
+    expect(readJson(f, {})).toEqual({ old: 1, new: 1 });
+    expect(readdirSync(path.dirname(f)).some((x) => x.includes(".damaged-"))).toBe(false);
+  });
+
+  it("contacts come back whole after contacts.json was out of reach for a while", () => {
+    onJsonProblem(() => {});
+    const { hub } = testHub();
+    const f = path.join(hub.cfg.stateDir, "contacts.json");
+    mkdirSync(f, { recursive: true });
+    expect(allContacts(hub)).toEqual([]);
+    expect(() => flushContacts(hub)).toThrow(/wasn't saved/);
+    rmdirSync(f);
+    writeFileSync(f, JSON.stringify({ people: { a: { key: "a", name: "Pat Sample", emails: ["pat@example.com"], phones: [], jobs: [], company: "", lastSeen: "2026-12-01", sources: [] } } }));
+    flushContacts(hub);
+    expect(allContacts(hub).map((c) => c.name)).toEqual(["Pat Sample"]);
+    expect(readFileSync(f, "utf8")).toContain("Pat Sample");
   });
 
   it("items taken off the dashboard stay off after dismissed.json is cut short", () => {
@@ -108,5 +131,45 @@ describe("one damaged job.json", () => {
     expect(JSON.parse(readFileSync(f, "utf8"))).toMatchObject({ name: "Bad", stage: "Job Won" });
     expect(store.problems()).toEqual([]);
     expect(readdirSync(path.dirname(f)).some((x) => x.startsWith("job.json.damaged-"))).toBe(true);
+  });
+
+  it("a job.json that's only locked for a moment keeps the job as it was, without a word", () => {
+    const store = new JobStore(dir()), said: string[] = [];
+    store.onProblem = (m) => said.push(m);
+    store.upsert(7001, { name: "Good", stage: "Estimating" });
+    const f = store.path(7001, "job.json");
+    rmSync(f);
+    mkdirSync(f); // reading a folder fails the way a locked file does
+    const later = Date.now() + 5000, now = Date.now;
+    Date.now = () => later;
+    try { expect(store.list()[0]).toMatchObject({ name: "Good" }); } finally { Date.now = now; }
+    expect(said).toEqual([]);
+    expect(statSync(f).isDirectory()).toBe(true);
+  });
+
+  it("a change can still put right a job.json with one bad value in it", () => {
+    const root = dir(), store = new JobStore(root);
+    store.onProblem = () => {};
+    mkdirSync(path.join(root, "7003 Odd"));
+    writeFileSync(path.join(root, "7003 Odd", "job.json"), JSON.stringify({ jobNumber: 7003, name: 5, stage: "Lead" }));
+    expect(() => store.upsert(7003, { stage: "Estimating" })).toThrow();
+    expect(store.upsert(7003, { name: "Odd" })).toMatchObject({ name: "Odd", stage: "Lead" });
+  });
+});
+
+describe("the address and file checks", () => {
+  it("shows a PDF from Homebase whose title has a date for an ending, never a web page", () => {
+    expect(fileHeaders("Estimate 3.2.26", "application/pdf")["Content-Type"]).toBe("application/pdf");
+    expect(fileHeaders("page.html", "application/pdf")["Content-Disposition"]).toMatch(/^attachment/);
+    expect(fileHeaders("Estimate 3.2.26", "text/html")["Content-Disposition"]).toMatch(/^attachment/);
+  });
+
+  it("lets the network in only when HUB_HOST was set to it", () => {
+    const from = (host: string) => ({ method: "GET", url: "/api/jobs", headers: { host } }) as any;
+    expect(refused(from("192.168.1.5:4317"), { host: "127.0.0.1", port: 4317 })).toBeTruthy();
+    expect(refused(from("192.168.1.5:4317"), { host: "192.168.1.5", port: 4317 })).toBeNull();
+    expect(refused(from("evil.example:4317"), { host: "0.0.0.0", port: 4317 })).toBeTruthy();
+    expect(refused(from("127.0.0.1:4317"), { host: "0.0.0.0", port: 4317 })).toBeNull();
+    expect(refused({ method: "GET", url: "/", headers: {} } as any, { host: "127.0.0.1", port: 4317 })).toBeTruthy();
   });
 });

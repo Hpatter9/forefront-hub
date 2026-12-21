@@ -32,9 +32,13 @@ export async function syncAll(hub: Hub, opts: { mine?: boolean; concurrency?: nu
   // as open is stamped closed; 30 days after that it's retired: no more syncing, and it leaves the brief and lists.
   const now = new Date().toISOString();
   for (const j of hub.jobs.list()) {
-    if (wanted.has(j.jobNumber)) { if (j.closedSince) hub.jobs.upsert(j.jobNumber, { closedSince: "" }); continue; }
-    if (!j.closedSince) hub.jobs.upsert(j.jobNumber, { closedSince: now });
-    if (!retired(hub.jobs.get(j.jobNumber))) wanted.add(j.jobNumber);
+    try {
+      if (wanted.has(j.jobNumber)) { if (j.closedSince) hub.jobs.upsert(j.jobNumber, { closedSince: "" }); continue; }
+      if (!j.closedSince) hub.jobs.upsert(j.jobNumber, { closedSince: now });
+      if (!retired(hub.jobs.get(j.jobNumber))) wanted.add(j.jobNumber);
+    } catch (e) {
+      out.errors.push({ jobNumber: j.jobNumber, error: (e as Error).message }); // one job's file never stops the sync
+    }
   }
   out.jobs = wanted.size;
 

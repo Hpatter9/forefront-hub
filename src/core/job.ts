@@ -1,6 +1,6 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { safeFileName } from "./fileName.js";
-import { isKeptCopy, setAside, writeText } from "./jsonFile.js";
+import { isKeptCopy, readText, setAside, writeText } from "./jsonFile.js";
 import path from "node:path";
 import { z } from "zod";
 
@@ -239,9 +239,12 @@ export class JobStore {
     if (hit && hit.mtimeMs === mtimeMs) { hit.checkedAt = now; return hit.job; }
     let job: Job;
     try {
-      job = JobSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+      const text = hit ? readFileSync(file, "utf8") : readText(file);
+      job = JobSchema.parse(JSON.parse(text));
       this.bad.delete(jobNumber);
-    } catch {
+    } catch (e) {
+      // Only locked for a moment (Drive): what was read last still stands, and there's nothing to say.
+      if (hit && (e as NodeJS.ErrnoException).code) { hit.checkedAt = now; return hit.job; }
       const good = hit?.job ?? this.backup(file);
       if (!good) {
         const msg = `The job file for #${jobNumber} can't be read, so that job is left out until it's fixed. The file is ${file}`;
@@ -264,13 +267,15 @@ export class JobStore {
   /** What's in job.json now, to merge a change into. A damaged one is set aside and its last good copy used. */
   private current(jobNumber: number, file: string): unknown {
     if (!existsSync(file)) return { jobNumber };
-    const text = readFileSync(file, "utf8"); // can't be read right now: the error says so, nothing is overwritten
+    const text = readText(file); // can't be read right now: the error says so, nothing is overwritten
+    let v: unknown;
     try {
-      const v = JSON.parse(text);
-      JobSchema.parse({ ...v, jobNumber });
+      v = JSON.parse(text);
+      JobSchema.parse({ ...(v as object), jobNumber });
       return v;
     } catch {
       const good = this.cache.get(jobNumber)?.job ?? this.backup(file);
+      if (!good && v && typeof v === "object" && !Array.isArray(v)) return v; // whole but odd: the change may put it right, else it isn't saved
       if (!good) throw new Error(`The job file for #${jobNumber} is damaged, so nothing was saved over it. The file is ${file}`);
       setAside(file);
       this.bad.delete(jobNumber);

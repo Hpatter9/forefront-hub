@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { readJson, writeJson } from "../core/jsonFile.js";
+import { readJson, unreadable, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { Contact, HbPerson } from "../connectors/homebase/types.js";
 import type { Message } from "../connectors/gmail/types.js";
@@ -38,7 +38,7 @@ let dirty: NodeJS.Timeout | null = null;
 function load(hub: Hub): Store {
   if (cache?.dir === hub.cfg.stateDir) return cache.s;
   const s: Store = readJson(file(hub), { people: {} });
-  cache = { dir: hub.cfg.stateDir, s };
+  if (!unreadable(file(hub))) cache = { dir: hub.cfg.stateDir, s }; // out of reach just now: read again next time
   mergeDuplicates(s);
   return s;
 }
