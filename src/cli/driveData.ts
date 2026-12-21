@@ -14,7 +14,7 @@ import { setEnv } from "./connect.js";
  */
 
 /** What isn't copied into Drive: tools built for this computer, and the record of this computer's updates. */
-const LOCAL_ONLY = new Set(["iphone-tools", "update.json", "keystone-in-use.json"]);
+const LOCAL_ONLY = new Set(["iphone-tools", "update.json", "libraries.json", "keystone-in-use.json"]);
 
 /** The "My Drive" folders Google Drive for desktop shows (one drive letter per Google account), plus shared drives. */
 export function driveFolders(letters = "DEFGHIJKLMNOPQRSTUVWXYZ"): string[] {

@@ -201,6 +201,40 @@ describe.skipIf(process.platform === "win32")("the updater installs Keystone's l
     expect(existsSync(path.join(w.pc, "package-lock.json"))).toBe(false);
   });
 
+  it("goes back even when npm had rewritten its own list, and keeps hand edits", () => {
+    const w = libWorld();
+    const lock = (top: string) => `${top}\n${"x\n".repeat(20)}end\n`;
+    w.publish("package-lock.json", lock("one"), "libraries");
+    w.run();
+    // npm on this PC changed a line of the list, somewhere the update doesn't touch: the update keeps that line.
+    writeFileSync(path.join(w.pc, "package-lock.json"), lock("one").replace("end", "end, as npm here writes it"));
+    w.publish("package-lock.json", lock("two"), "a new library");
+    w.publish("app.txt", "needs the new library\n", "uses it");
+    writeFileSync(path.join(w.pc, "start.bat"), "start my own way\n");
+    w.npmFails(true);
+    expect(w.run()).toMatch(/went back to the version it had/);
+    expect(w.read("app.txt")).toBe("v1\n");
+    expect(w.read("package-lock.json")).toMatch(/^one\n[^]*as npm here writes it/);
+    expect(w.read("start.bat")).toBe("start my own way\n");
+    expect(g(w.pc, "stash", "list")).toBe("");
+  });
+
+  it("an install cut off partway isn't taken for finished once the old version is back", () => {
+    const w = libWorld();
+    w.publish("package-lock.json", "{ \"v\": 1 }\n", "libraries");
+    w.run();
+    w.publish("package-lock.json", "{ \"v\": 2 }\n", "a new library");
+    w.npmFails(true);
+    w.run();
+    expect(JSON.parse(w.read(".hub/libraries.json")).hash).toBe(""); // not known to be right
+    w.offline();
+    w.npmFails(false);
+    const before = w.installs();
+    w.run(); // no GitHub: the old version's own libraries are checked again
+    expect(w.installs()).toBe(before + 1);
+    expect(JSON.parse(w.read(".hub/libraries.json")).hash).not.toBe("");
+  });
+
   it("finishes an install that was cut off, even when it's already up to date or offline", () => {
     const w = libWorld();
     w.publish("package-lock.json", "{ \"v\": 1 }\n", "libraries");

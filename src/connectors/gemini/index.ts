@@ -141,6 +141,9 @@ export class LiveGemini implements GeminiClient {
         ...(req.stream || !this.timeoutMs ? {} : { signal: AbortSignal.timeout(this.timeoutMs) }),
       }).catch((e: Error) => {
         if (/timeout|aborted/i.test(`${e.name} ${e.message}`)) throw new Error(`Gemini: ${req.model} is busy or unavailable (timed out after ${Math.round(this.timeoutMs / 1000)} seconds)`);
+        // Google was reached but this model never started its (streamed) answer: Node gives up after 5 minutes and
+        // calls that "fetch failed" too. That's a busy model, not a lost connection.
+        if ((e as any).cause?.code === "UND_ERR_HEADERS_TIMEOUT") throw new Error(`Gemini: ${req.model} is busy or unavailable (it never answered)`);
         throw e;
       });
       if (r.ok && req.stream) return toResult(joinStream(await r.text(), req.model));

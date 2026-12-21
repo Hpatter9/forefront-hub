@@ -74,6 +74,15 @@ describe("Gemini runs on the free key only, on the best model it answers on", ()
     expect(await gemini.generate(ask())).toMatchObject({ text: "back", model: "gemini-4-hydrogen" });
   });
 
+  it("a model that never starts its streamed answer counts as busy, not as no internet", async () => {
+    const { gemini } = keyWith({
+      "gemini-4-hydrogen": () => { throw Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("Headers Timeout Error"), { code: "UND_ERR_HEADERS_TIMEOUT" }) }); },
+      "gemini-3.5-flash": () => new Response('data: {"candidates":[{"content":{"parts":[{"text":"all of it"}]},"finishReason":"STOP"}]}\n\n'),
+    });
+    expect(await gemini.generate({ ...ask(), stream: true })).toMatchObject({ text: "all of it", model: "gemini-3.5-flash" });
+    expect(gemini.status().resting.map((x) => x.model)).toEqual(["gemini-4-hydrogen"]);
+  });
+
   it("a request Google won't take goes to the next model without setting this one aside", async () => {
     const blocked = () => new Response(JSON.stringify({ promptFeedback: { blockReason: "PROHIBITED_CONTENT" } }), { status: 200 });
     for (const refuse of [blocked, () => err(400, "The input token count exceeds the maximum number of tokens allowed"), () => err(403, "You do not have permission to access the File abc")]) {

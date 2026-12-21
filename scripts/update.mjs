@@ -115,6 +115,18 @@ function lastInstall() { try { return JSON.parse(readFileSync(librariesFile, "ut
 function saveInstall(o) { try { mkdirSync(path.dirname(librariesFile), { recursive: true }); writeFileSync(librariesFile, JSON.stringify(o, null, 1)); } catch { /* checked again next start */ } }
 const librariesDiffer = (tryGit, a, b) => { const d = tryGit(["diff", "--name-only", a, b, "--", "package.json", "package-lock.json"]); return d.ok && !!d.out; };
 
+/** Puts this folder back on `commit`, hand edits kept. Returns what to add to the message, or null when it couldn't. */
+function goBack(tryGit, commit) {
+  // --keep leaves hand edits alone, and refuses (changing nothing) when a file it must change was edited: often just
+  // package-lock.json, which npm itself rewrites. Then the edits step aside and go back on top.
+  if (tryGit(["reset", "--keep", commit]).ok) return "";
+  if (!tryGit(["stash", "push", "-m", `keystone-auto ${stamp} (going back)`]).ok) return null;
+  if (!tryGit(["reset", "--hard", "--quiet", commit]).ok) { tryGit(["stash", "pop"]); return null; }
+  if (tryGit(["stash", "pop"]).ok) return "";
+  tryGit(["reset", "--hard", "--quiet", "HEAD"]);
+  return ` Hand edits that didn't fit it were set aside (git stash, "keystone-auto ${stamp} (going back)").`;
+}
+
 /**
  * Makes sure the libraries this version needs are installed: does nothing when the last install that worked was for
  * the same list. `from` is the version before this start's update. Returns "" or what to tell Hunter. If they won't
@@ -127,15 +139,21 @@ function installLibraries({ tryGit, from = "", offline = false } = {}) {
   const commit = head.ok ? head.out : "";
   const had = lastInstall();
   if (had.hash === want) { if (commit && had.commit !== commit) saveInstall({ hash: want, commit }); return ""; }
-  // Remember the version to go back to before starting, in case the window is closed partway.
-  if (!had.commit && from && commit && librariesDiffer(tryGit, from, commit)) { had.commit = from; saveInstall({ hash: "", commit: from }); }
+  if (!had.commit && from && commit && librariesDiffer(tryGit, from, commit)) had.commit = from;
+  // From here until it works the libraries may be half changed (the window closed partway), so the stamp says "not
+  // known to be right" and keeps only the version to go back to.
+  saveInstall({ hash: "", commit: had.commit });
   say("Installing what this version needs (a minute or so)...");
-  const quick = offline ? ["--prefer-offline", "--fetch-retries=0"] : [];
-  const n = spawnSync("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error", ...quick], { cwd: root, stdio: "inherit", shell: true });
-  if (n.status === 0) { saveInstall({ hash: librariesHash(), commit }); return ""; }
-  // --keep leaves hand edits alone, and refuses (changing nothing) if it would have to touch one.
-  if (had.commit && commit && had.commit !== commit && librariesDiffer(tryGit, had.commit, commit) && tryGit(["reset", "--keep", had.commit]).ok) {
-    return "The new version needs parts that didn't download, so Keystone went back to the version it had. It tries again at the next start.";
+  // A connection that hangs is given up on after a minute, not npm's five (Keystone is waiting to start).
+  const install = (quick) => spawnSync("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error", "--fetch-timeout=60000", ...(quick ? ["--prefer-offline", "--fetch-retries=0"] : ["--fetch-retries=1"])], { cwd: root, stdio: "inherit", shell: true }).status === 0;
+  if (install(offline)) { saveInstall({ hash: librariesHash(), commit }); return ""; }
+  if (had.commit && commit && had.commit !== commit && librariesDiffer(tryGit, had.commit, commit)) {
+    const back = goBack(tryGit, had.commit);
+    if (back !== null) {
+      // An earlier install was cut off, so the old version's own libraries may be short too: put them right if it can.
+      if (!had.hash && install(true)) saveInstall({ hash: librariesHash(), commit: had.commit });
+      return `The new version needs parts that didn't download, so Keystone went back to the version it had. It tries again at the next start.${back}`;
+    }
   }
   return "Some of Keystone's parts didn't install. It tries again at the next start; if Keystone doesn't open, run Setup Forefront Hub.";
 }

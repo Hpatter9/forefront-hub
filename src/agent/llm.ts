@@ -196,7 +196,8 @@ export function slim(result: string, max = RESULT_MAX, strMax = 2_500): string {
   try {
     const plain = (v: unknown) => v === null || typeof v !== "object" || (Array.isArray(v) && v.length <= 5 && v.every((y) => y === null || typeof y !== "object"));
     const isRow = (x: unknown) => plain(x) || Object.values(x as object).every(plain);
-    const room = (list: unknown[]) => (list.every(isRow) ? ROWS_MAX : LIST_MAX);
+    let rowsMax = ROWS_MAX;
+    const room = (list: unknown[]) => (list.every(isRow) ? rowsMax : LIST_MAX);
     const walk = (x: any): any => {
       if (Array.isArray(x)) {
         const n = room(x);
@@ -211,6 +212,8 @@ export function slim(result: string, max = RESULT_MAX, strMax = 2_500): string {
     };
     const all = JSON.parse(result), small = walk(all);
     out = JSON.stringify(small);
+    // A long list inside something bigger (a job's timeline) mustn't push what comes after it out of the room.
+    if (!Array.isArray(all) && out.length > max) { rowsMax = LIST_MAX; out = JSON.stringify(walk(all)); }
     // A list too long for the room: drop whole entries off the end and say how many, instead of cutting mid-entry.
     if (Array.isArray(all) && out.length > max) {
       const rows = small.slice(0, Math.min(all.length, room(all))).map((x: unknown) => JSON.stringify(x));

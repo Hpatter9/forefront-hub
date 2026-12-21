@@ -38,6 +38,13 @@ describe("the AI's tools ask first and say what happened", () => {
     expect(t.asked).toHaveLength(1);
   });
 
+  it("an email that went to the wrong job can still be filed to the right one; the card says where it was", async () => {
+    const t = withMail(true);
+    await fileMessage(t.hub, "t1", "m1", 9001);
+    expect(await call(t.hub, "inbox_file_email", { threadId: "t1", messageId: "m1", jobNumber: 9002 })).toBe("Filed 1 email(s) to #9002.");
+    expect(t.asked[0].lines![0]).toMatch(/already filed to #9001$/);
+  });
+
   it("a No on a Homebase field or adjuster card reads as a No, not 'null'", async () => {
     const { hub } = testHub(false);
     expect(await call(hub, "homebase_update_fields", { jobNumber: 9001, changes: { lockboxCode: "1234" } })).toBe("Hunter declined; nothing changed.");
@@ -68,6 +75,8 @@ describe("a long list is never cut without saying so", () => {
     expect(out.length).toBeLessThanOrEqual(12_000);
     const byRoom = JSON.parse(out);
     expect(byRoom.at(-1)).toBe(`…${200 - (byRoom.length - 1)} more not shown (200 in all)`);
+    // A long list inside a bigger answer doesn't push out what comes after it.
+    expect(JSON.parse(slim(JSON.stringify({ timeline: jobs(140), notes: "gate code on file" }))).notes).toBe("gate code on file");
     const nested = JSON.parse(slim(JSON.stringify({ threads: Array.from({ length: 45 }, () => ({ messages: [{ a: 1 }] })) })));
     expect(nested.threads).toHaveLength(41);
     expect(nested.threads.at(-1)).toBe("…5 more not shown (45 in all)");

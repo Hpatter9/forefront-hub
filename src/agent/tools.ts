@@ -251,10 +251,10 @@ export function hubToolDefs(hub: Hub) {
         const picked = messageId ? t.messages.filter((m) => m.id === messageId) : t.messages.filter((m) => !m.from.toLowerCase().includes(me));
         if (!picked.length) return messageId ? "That email isn't in the thread any more; nothing was filed." : "No incoming email in that thread; nothing was filed.";
         const done = inboxState(hub).filed;
-        const todo = picked.filter((m) => !done[m.id] || done[m.id].jobNumber === 0);
-        if (!todo.length) return `Already filed to Homebase (${[...new Set(picked.map((m) => `#${done[m.id].jobNumber}`))].join(", ")}); nothing was filed again.`;
+        const todo = picked.filter((m) => done[m.id]?.jobNumber !== n);
+        if (!todo.length) return `Already filed to Homebase #${n}; nothing was filed again.`;
         const name = hub.jobs.exists(n) ? ` ${hub.jobs.get(n).name}` : "";
-        if (!(await hub.approver.confirm(`File ${todo.length === 1 ? "this email" : `these ${todo.length} emails`} to Homebase #${n}${name}?`, todo.map((m) => `${m.from}: ${m.subject || "(no subject)"}${m.attachments.length ? ` (${m.attachments.length} attachment${m.attachments.length === 1 ? "" : "s"})` : ""}`)))) return "Hunter declined; nothing was filed.";
+        if (!(await hub.approver.confirm(`File ${todo.length === 1 ? "this email" : `these ${todo.length} emails`} to Homebase #${n}${name}?`, todo.map((m) => `${m.from}: ${m.subject || "(no subject)"}${m.attachments.length ? ` (${m.attachments.length} attachment${m.attachments.length === 1 ? "" : "s"})` : ""}${done[m.id]?.jobNumber ? ` - already filed to #${done[m.id].jobNumber}` : ""}`)))) return "Hunter declined; nothing was filed.";
         for (const m of todo) await fileMessage(hub, threadId, m.id, n);
         return `Filed ${todo.length} email(s) to #${n}.`;
       }),
