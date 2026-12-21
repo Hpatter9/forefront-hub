@@ -35,6 +35,11 @@ function save(hub: Hub, s: State) {
   writeFileSync(file(hub), JSON.stringify(s, null, 2));
 }
 
+/** This job's field photos already in CompanyCam: file name -> CompanyCam photo id (so nothing shows the same picture twice). */
+export function fieldPhotoIds(hub: Hub, n: number): Map<string, string> {
+  return new Map(Object.entries(load(hub).sent).filter(([k]) => k.startsWith(`${n}/`)).map(([k, v]) => [k.slice(`${n}/`.length), v.photoId]));
+}
+
 /** "field-photo-scan-3249-1765862400-Main-Bedroom-3.jpg" -> the time it was taken and "Main Bedroom". */
 export function scanPhotoInfo(name: string): { capturedAt?: number; room?: string; scan: boolean; important?: boolean } {
   const m = name.match(/^field-photo-scan-\d+-(\d{9,11})-(.*?)(?:-\d+)?\.jpe?g$/i);

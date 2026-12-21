@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import path from "node:path";
 import { asLater } from "../core/approval.js";
 import type { Hub } from "../hub.js";
+import { askCard } from "./askCard.js";
 
 /**
  * Keeping the estimator's prices current, using the Estimator's own commands (no pricing rules here):
@@ -12,7 +13,7 @@ import type { Hub } from "../hub.js";
  *    offered on a card and, on Yes, loaded with `python -m estimator import-pricelist`.
  */
 const stateFile = (hub: Hub) => path.join(hub.cfg.localDir, "price-upkeep.json");
-interface State { refreshedAt?: string; imported: Record<string, string> }
+interface State { refreshedAt?: string; imported: Record<string, string>; /** Sheets that wouldn't load, and when: offered again a day later. */ failed?: Record<string, string> }
 function load(hub: Hub): State {
   try { return { imported: {}, ...JSON.parse(readFileSync(stateFile(hub), "utf8")) }; } catch { return { imported: {} }; }
 }
@@ -52,22 +53,43 @@ export async function refreshPriceHistory(hub: Hub, o: { force?: boolean; now?: 
   return r.out;
 }
 
-/** Xactimate rate sheets in Downloads not loaded yet: each market's items PDF with its components PDF, if there is one. */
-export function newRateSheets(hub: Hub): { items: string; components?: string; trade?: string; key: string }[] {
+/** "PRICELIST_DENVER_DEC26.pdf" -> 2026*12+11; null when the name has no month. */
+function monthIn(f: string): number | null {
+  const m = f.match(/(?:^|[^A-Z])(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*[ _-]?(?:20)?(\d{2})(?!\d)/i);
+  return m ? (2000 + Number(m[2])) * 12 + ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"].indexOf(m[1].toUpperCase()) : null;
+}
+
+/**
+ * The newest Xactimate rate sheet of each market in Downloads, when it isn't loaded yet, with its components and trade
+ * summary PDFs. An older month is never offered: loading it would replace the newer one.
+ */
+export function newRateSheets(hub: Hub, now = Date.now()): { items: string; components?: string; trade?: string; key: string }[] {
   const dir = hub.cfg.docusketch.downloadsDir;
   if (!existsSync(dir)) return [];
   const s = load(hub);
   const pdfs = readdirSync(dir).filter((f) => /^PRICELIST.*\.pdf$/i.test(f));
   const market = (f: string) => f.replace(/^PRICELIST[_ -]*/i, "").split(/[_ .-]/)[0].toUpperCase();
+  const saved = (f: string) => statSync(path.join(dir, f)).mtimeMs;
+  // The one that belongs with a price list: the same month in its name, else (no month in the names) the one saved
+  // closest to it. One named for another month isn't paired.
+  const partner = (f: string, rx: RegExp) => {
+    const month = monthIn(f);
+    const all = pdfs.filter((x) => rx.test(x) && market(x) === market(f));
+    const same = month === null ? [] : all.filter((x) => monthIn(x) === month);
+    const pool = same.length ? same : month === null ? all : all.filter((x) => monthIn(x) === null);
+    const best = pool.sort((a, b) => Math.abs(saved(a) - saved(f)) - Math.abs(saved(b) - saved(f)))[0];
+    return best ? path.join(dir, best) : undefined;
+  };
   const out: { items: string; components?: string; trade?: string; key: string }[] = [];
   // (The components and the trade summary go with their market's price list, not on their own.)
-  for (const f of pdfs.filter((x) => !/COMPONENT|TRADE|SUMMARY/i.test(x))) {
-    const file = path.join(dir, f);
-    const key = `${f}|${Math.round(statSync(file).mtimeMs)}`;
+  const lists = pdfs.filter((x) => !/COMPONENT|TRADE|SUMMARY/i.test(x));
+  const newer = (a: string, b: string) => { const x = monthIn(a), y = monthIn(b); return x !== null && y !== null && x !== y ? x - y : saved(a) - saved(b); };
+  for (const m of new Set(lists.map(market))) {
+    const f = lists.filter((x) => market(x) === m).sort(newer).at(-1)!;
+    const key = `${f}|${Math.round(saved(f))}`;
     if (s.imported[key]) continue;
-    const comp = pdfs.find((x) => /COMPONENT/i.test(x) && market(x) === market(f));
-    const trade = pdfs.find((x) => /TRADE|SUMMARY/i.test(x) && market(x) === market(f));
-    out.push({ items: file, components: comp ? path.join(dir, comp) : undefined, trade: trade ? path.join(dir, trade) : undefined, key });
+    if (s.failed?.[key] && now - Date.parse(s.failed[key]) < 864e5) continue; // it wouldn't load: tomorrow
+    out.push({ items: path.join(dir, f), components: partner(f, /COMPONENT/i), trade: partner(f, /TRADE|SUMMARY/i), key });
   }
   return out;
 }
@@ -79,20 +101,27 @@ export async function offerRateSheets(hub: Hub): Promise<number> {
   for (const sheet of newRateSheets(hub)) {
     if (offering.has(sheet.key)) continue; // its card is still waiting
     offering.add(sheet.key);
-    const yes = await asLater(() => hub.approver.confirm("Load this Xactimate price list into the estimator?", [
+    const { answer } = await asLater(() => askCard(hub, "Load this Xactimate price list into the estimator?", [
       `Found in Downloads: ${path.basename(sheet.items)}`,
       sheet.components ? `With its components: ${path.basename(sheet.components)}` : "No components PDF beside it",
       sheet.trade ? `With its trade summary: ${path.basename(sheet.trade)}` : "No trade summary beside it",
       "The estimator prices from it from now on; the same market's older month is removed.",
-    ]));
+    ])).finally(() => offering.delete(sheet.key));
+    if (answer === "expired") continue; // nobody answered: offered again
+    if (answer === "no") {
+      const s = load(hub);
+      s.imported[sheet.key] = "skipped";
+      save(hub, s);
+      continue;
+    }
+    offering.add(sheet.key); // (not offered again while it loads)
+    const r = await estimator(hub, ["import-pricelist", sheet.items, ...(sheet.components ? ["--components", sheet.components] : []), ...(sheet.trade ? ["--trade-summary", sheet.trade] : [])]);
     offering.delete(sheet.key);
     const s = load(hub);
-    s.imported[sheet.key] = yes ? new Date().toISOString() : "skipped";
+    if (r.ok) { s.imported[sheet.key] = new Date().toISOString(); delete s.failed?.[sheet.key]; loaded++; } else s.failed = { ...(s.failed ?? {}), [sheet.key]: new Date().toISOString() };
     save(hub, s);
-    if (!yes) continue;
-    const r = await estimator(hub, ["import-pricelist", sheet.items, ...(sheet.components ? ["--components", sheet.components] : []), ...(sheet.trade ? ["--trade-summary", sheet.trade] : [])]);
     hub.say(r.ok ? `Price list loaded: ${r.out.split("\n")[0]}` : `Couldn't load ${path.basename(sheet.items)}: ${r.out.split("\n").slice(-2).join(" ")}`);
-    if (r.ok) loaded++;
+    if (!r.ok) hub.notice?.(`The new price list ${path.basename(sheet.items)} didn't load, so estimates still use the last one. Keystone offers it again tomorrow; if it fails again, tell Claude.`);
   }
   return loaded;
 }

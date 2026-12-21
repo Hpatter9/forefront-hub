@@ -4322,6 +4322,11 @@ function renderHandoff(d) {
   $("#ho-add").addEventListener("click", () => $("#est-pick").click());
   $("#ho-folder").addEventListener("click", async () => { try { const r = await api(`/api/jobs/${d.job.jobNumber}/open-folder`, { method: "POST", body: {} }); snack(`Opened ${r.folder}`); } catch (e) { log(e.message, "t-err"); } });
   $("#ho-drive").addEventListener("click", async () => {
+    // Nothing for the AI to work from: said before anything is sent.
+    const cur = estData?.job?.jobNumber === d.job.jobNumber ? estData : d;
+    const has = (rx) => (cur.otherPdfs || []).some((x) => rx.test(x.path));
+    const lacks = ["revise", "add", "agreement", "selections"].includes(handoffAct) && !cur.estimateJson && !(cur.docs || []).some((x) => x.file && /estimate|agreement/i.test(x.file.name)) && !has(/^estimate\//) ? "There's no estimate on this job yet for the AI to work from." : handoffAct === "convert" && !has(/^files\//) ? "There's no Xactimate PDF in this job's files to convert." : "";
+    if (lacks && !confirm(`${lacks} Drop the PDF on this page first, or send it anyway?`)) return;
     try { await api(`/api/jobs/${d.job.jobNumber}/drive-send`, { method: "POST", body: { action: handoffAct, note: $("#ho-note")?.value || "" } }); snack("Getting the job's files together for your AI. This takes a minute or two; you'll see a message when it's ready."); }
     catch (e) { snack(e.message); }
   });

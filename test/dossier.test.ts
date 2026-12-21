@@ -101,3 +101,66 @@ describe("reading done ahead by the free AI", () => {
     expect(d.texts.length).toBe(40);
   });
 });
+
+describe("the photo contact sheets", async () => {
+  async function photoJob() {
+    const { ESTIMATOR_DIR } = await import("./helpers.js");
+    const { execFileSync } = await import("node:child_process");
+    const t = testHub();
+    t.hub.cfg.skillDir = path.join(ESTIMATOR_DIR, "skill", "forefront-estimate");
+    t.hub.jobs.upsert(6200, { name: "Sample", address: "9 Nowhere Rd, Pueblo, CO" });
+    const photos = t.hub.jobs.path(6200, "photos");
+    const make = (names: string[]) => {
+      for (const n of names) mkdirSync(path.dirname(path.join(photos, n)), { recursive: true });
+      execFileSync("python3", ["-c", "import sys\nfrom PIL import Image\nfor p in sys.argv[1:]: Image.new('RGB',(40,30),(90,120,150)).save(p)", ...names.map((n) => path.join(photos, n))]);
+    };
+    const previews = (n: number) => Array.from({ length: n }, (_, i) => ({ file: `cc_${String(i + 1).padStart(3, "0")}.jpg`, id: `p${i + 1}`, description: i ? "" : "Kitchen before" }));
+    const index = (list: object[]) => writeFileSync(path.join(photos, "previews", "index.json"), JSON.stringify(list));
+    return { ...t, photos, make, previews, index };
+  }
+  const { photoNotes } = await import("../src/workflows/jobDigest.js");
+
+  it("puts his IMPORTANT and phone photos first and says how many didn't fit", async () => {
+    const t = await photoJob();
+    const p = t.previews(100);
+    t.make([...p.map((x) => `previews/${x.file}`), "field/field-photo-scan-6200-1795000000-Bath-IMPORTANT-2.jpg", "field/field-photo-scan-6200-1795000000-Bath-1.jpg"]);
+    t.index(p);
+    const r = (await photoNotes(t.hub, 6200))!;
+    expect(r.photos.slice(0, 2).map((x) => x.file)).toEqual(["photos/field/field-photo-scan-6200-1795000000-Bath-IMPORTANT-2.jpg", "photos/field/field-photo-scan-6200-1795000000-Bath-1.jpg"]);
+    expect(r.photos).toHaveLength(96);
+    expect(r.leftOut).toBe(6);
+    expect((await jobDossier(t.hub, 6200)).missing.join(" ")).toMatch(/6 photos aren't on the contact sheets/);
+  });
+
+  it("still makes the sheets when Gemini is used up, and writes the lines the next time", async () => {
+    const { MockGemini } = await import("../src/connectors/gemini/index.js");
+    const t = await photoJob();
+    t.hub.cfg.ai = { provider: "gemini", geminiKey: "k", geminiModel: "main", geminiFastModel: "fast" };
+    const p = t.previews(2);
+    t.make(p.map((x) => `previews/${x.file}`));
+    t.index(p);
+    t.hub.gemini = new MockGemini(() => { throw new Error("Gemini: main hit its limit for the day"); });
+    const r = (await photoNotes(t.hub, 6200))!;
+    expect(r.described).toBe(false);
+    expect(r.sheets).toEqual(["photos/sheets/sheet_01.jpg"]);
+    expect(r.photos[0].shows).toBe("Kitchen before");
+    t.hub.gemini = new MockGemini(() => JSON.stringify({ photos: [{ number: 1, room: "Kitchen", shows: "stained ceiling" }] }));
+    const again = (await photoNotes(t.hub, 6200))!;
+    expect(again.described).toBeUndefined();
+    expect(again.photos[0].shows).toBe("stained ceiling");
+    // A bad batch later on: the last good sheets stay.
+    writeFileSync(path.join(t.photos, "previews", "cc_003.jpg"), "not a photo");
+    t.hub.skill.run = async () => ({ code: 1, stdout: "", stderr: "" });
+    expect((await photoNotes(t.hub, 6200))!).toMatchObject({ sheets: ["photos/sheets/sheet_01.jpg"], leftOut: 1 });
+  });
+
+  it("shows a phone photo that's also in CompanyCam once", async () => {
+    const t = await photoJob();
+    const p = t.previews(3);
+    t.make([...p.map((x) => `previews/${x.file}`), "field/field-photo-scan-6200-1795000000-Hall-1.jpg"]);
+    t.index(p);
+    mkdirSync(t.hub.cfg.stateDir, { recursive: true });
+    writeFileSync(path.join(t.hub.cfg.stateDir, "companycam-uploads.json"), JSON.stringify({ sent: { "6200/field-photo-scan-6200-1795000000-Hall-1.jpg": { photoId: "p2", at: "" } } }));
+    expect((await photoNotes(t.hub, 6200))!.photos.map((x) => x.file)).toEqual(["photos/field/field-photo-scan-6200-1795000000-Hall-1.jpg", "photos/previews/cc_001.jpg", "photos/previews/cc_003.jpg"]);
+  });
+});

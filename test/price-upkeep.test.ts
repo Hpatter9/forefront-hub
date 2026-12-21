@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { newRateSheets, offerRateSheets, refreshPriceHistory } from "../src/workflows/priceUpkeep.js";
@@ -6,7 +6,7 @@ import { testHub } from "./helpers.js";
 
 describe("keeping prices current", () => {
   it("finds a new Xactimate rate sheet in Downloads with its components PDF, and asks before loading it", async () => {
-    const { hub } = testHub();
+    const { hub } = testHub(false); // Hunter says no
     const dl = path.join(hub.cfg.localDir, "dl");
     mkdirSync(dl, { recursive: true });
     hub.cfg.docusketch.downloadsDir = dl;
@@ -16,7 +16,7 @@ describe("keeping prices current", () => {
     writeFileSync(path.join(dl, "PRICELIST_DENVER_TRADE_SUMMARY.pdf"), "%PDF");
     const found = newRateSheets(hub);
     expect(found.map((x) => [path.basename(x.items), path.basename(x.components ?? ""), path.basename(x.trade ?? "")])).toEqual([["PRICELIST_DENVER_FINAL_DRAFT_CON.pdf", "PRICELIST_DENVER_COMPONENTS_CON.pdf", "PRICELIST_DENVER_TRADE_SUMMARY.pdf"]]);
-    hub.approver.confirm = async () => false; // Hunter says no: nothing loaded, and it isn't asked again
+    // Nothing loaded, and it isn't asked again.
     expect(await offerRateSheets(hub)).toBe(0);
     expect(newRateSheets(hub)).toEqual([]);
   });
@@ -25,5 +25,49 @@ describe("keeping prices current", () => {
     const { hub } = testHub();
     hub.cfg.estimatorDir = path.join(hub.cfg.localDir, "no-estimator");
     expect(await refreshPriceHistory(hub)).toBeNull();
+  });
+});
+
+describe("a rate sheet that's a problem", () => {
+  function downloads(answer = true) {
+    const t = testHub(answer);
+    const dl = path.join(t.hub.cfg.localDir, "dl");
+    mkdirSync(dl, { recursive: true });
+    t.hub.cfg.docusketch.downloadsDir = dl;
+    const put = (name: string, daysAgo = 0) => { const f = path.join(dl, name); writeFileSync(f, "%PDF"); const at = new Date(Date.now() - daysAgo * 864e5); utimesSync(f, at, at); };
+    return { ...t, put };
+  }
+  const names = (x: { items: string; components?: string; trade?: string }) => [x.items, x.components, x.trade].map((f) => (f ? path.basename(f) : ""));
+
+  it("that wouldn't load is said on screen and offered again the next day, not forgotten", async () => {
+    const { hub, put } = downloads();
+    hub.cfg.python = process.execPath; // "node -m estimator ..." fails
+    hub.cfg.estimatorDir = hub.cfg.localDir;
+    const notices: string[] = [];
+    hub.notice = (m) => void notices.push(m);
+    put("PRICELIST_DENVER_DEC26.pdf");
+    expect(await offerRateSheets(hub)).toBe(0);
+    expect(notices.join(" ")).toMatch(/PRICELIST_DENVER_DEC26\.pdf didn't load/);
+    expect(newRateSheets(hub)).toEqual([]); // not at every sync
+    expect(newRateSheets(hub, Date.now() + 25 * 3600e3)).toHaveLength(1);
+  });
+
+  it("is only the newest month, with that month's own components", () => {
+    const { hub, put } = downloads();
+    put("PRICELIST_DENVER_NOV26.pdf", 30); put("PRICELIST_DENVER_COMPONENTS_NOV26.pdf", 30);
+    put("PRICELIST_DENVER_DEC26.pdf"); put("PRICELIST_DENVER_COMPONENTS_DEC26.pdf");
+    put("PRICELIST_BOULDER_DEC26.pdf"); put("PRICELIST_BOULDER_COMPONENTS_NOV26.pdf", 30);
+    expect(newRateSheets(hub).map(names).sort()).toEqual([
+      ["PRICELIST_BOULDER_DEC26.pdf", "", ""], // last month's components aren't its own
+      ["PRICELIST_DENVER_DEC26.pdf", "PRICELIST_DENVER_COMPONENTS_DEC26.pdf", ""],
+    ]);
+  });
+
+  it("whose card nobody answered is offered again", async () => {
+    const { hub, put } = downloads();
+    put("PRICELIST_DENVER_DEC26.pdf");
+    hub.approver = { confirm: async () => false, confirmOrReply: async () => ({ yes: false, expired: true }) as { yes: boolean } };
+    expect(await offerRateSheets(hub)).toBe(0);
+    expect(newRateSheets(hub)).toHaveLength(1);
   });
 });

@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { complete } from "../agent/llm.js";
 import type { Hub } from "../hub.js";
+import { fieldPhotoIds, scanPhotoInfo } from "./companycamUpload.js";
 
 /**
  * Reading done ahead of time by the free AI (Gemini), so the paid one doesn't have to: the job's emails and texts
@@ -28,6 +30,10 @@ export interface PhotoNotes {
   /** Contact sheets, relative to the job folder ("photos/sheets/sheet_01.jpg"), 12 numbered photos each. */
   sheets: string[];
   photos: { number: number; file: string; sheet: string; room: string; shows: string }[];
+  /** Photos on the job that didn't fit on the sheets. */
+  leftOut?: number;
+  /** False when the free AI couldn't write the lines (the sheets and CompanyCam's own descriptions are there). */
+  described?: boolean;
 }
 
 const hash = (x: unknown) => createHash("sha1").update(JSON.stringify(x)).digest("hex").slice(0, 16);
@@ -110,46 +116,97 @@ function photoFiles(dir: string, base = "", out: string[] = []): string[] {
   return out;
 }
 
-/** Numbered contact sheets for the job's photos, with a line about each photo. Redone only when the photos change. */
-export async function photoNotes(hub: Hub, n: number, o: { cachedOnly?: boolean } = {}): Promise<PhotoNotes | null> {
-  if (!hub.gemini || !hub.cfg.ai.geminiKey) return null;
-  const photosDir = hub.jobs.path(n, "photos");
+/** The sheets hold 96 photos (8 sheets of 12). */
+export const MAX_SHEET_PHOTOS = 96;
+
+/**
+ * The photos for the sheets, most telling first: the ones Hunter marked IMPORTANT, his other phone photos, then
+ * CompanyCam's previews, then anything else in the folder. A phone photo that Keystone also sent to CompanyCam goes
+ * once, as the phone's own file (its name has the room and the IMPORTANT mark); `about` has CompanyCam's words on each.
+ */
+function sheetPhotos(hub: Hub, n: number, photosDir: string): { files: string[]; about: Map<string, string> } {
   const all = photoFiles(photosDir);
+  let index: { file: string; id?: string; description?: string }[] = [];
+  try { index = JSON.parse(readFileSync(path.join(photosDir, "previews", "index.json"), "utf8")); } catch { index = []; }
+  const about = new Map(index.map((p) => [`previews/${p.file}`, p.description || ""]));
+  const ids = fieldPhotoIds(hub, n);
+  const previewOf = new Map(index.filter((p) => p.id).map((p) => [String(p.id), `previews/${p.file}`]));
+  const doubles = new Set<string>();
+  for (const f of all.filter((x) => x.startsWith("field/"))) {
+    const preview = previewOf.get(ids.get(path.basename(f)) ?? "");
+    if (!preview) continue;
+    doubles.add(preview);
+    about.set(f, about.get(preview) ?? "");
+  }
+  const rank = (f: string) => (f.startsWith("field/") ? (scanPhotoInfo(path.basename(f)).important ? 0 : 1) : f.startsWith("previews/") ? (/^IMPORTANT\b/.test(about.get(f) ?? "") ? 0 : 2) : 3);
+  return { files: all.filter((f) => !doubles.has(f)).map((f, i) => ({ f, i })).sort((a, b) => rank(a.f) - rank(b.f) || a.i - b.i).map((x) => x.f), about };
+}
+
+/**
+ * Numbered contact sheets for the job's photos, with a line about each photo. Redone only when the photos change.
+ * The sheets need no AI: when Gemini is off, busy or used up they still come back, with CompanyCam's descriptions
+ * where there are any, and the lines are written the next time.
+ */
+export async function photoNotes(hub: Hub, n: number, o: { cachedOnly?: boolean } = {}): Promise<PhotoNotes | null> {
+  const photosDir = hub.jobs.path(n, "photos");
+  const { files: all, about } = sheetPhotos(hub, n, photosDir);
   if (!all.length) return null;
-  // CompanyCam's previews first (they carry descriptions), then anything else; 96 photos (8 sheets) at most.
-  const files = [...all.filter((f) => f.startsWith("previews/")), ...all.filter((f) => !f.startsWith("previews/"))].slice(0, 96);
-  const sheetsDir = path.join(photosDir, "sheets"), file = path.join(sheetsDir, "photo-notes.json");
+  const files = all.slice(0, MAX_SHEET_PHOTOS), leftOut = all.length - files.length;
+  const sheetsDir = path.join(photosDir, "sheets"), file = path.join(sheetsDir, "photo-notes.json"), madeFile = path.join(sheetsDir, "made.json");
   const key = hash(files.map((f) => [f, statSync(path.join(photosDir, f)).size]));
+  const there = (v: { sheets: string[] }) => v.sheets.every((s) => existsSync(path.join(hub.jobs.folder(n), s)));
   const hit = cached<PhotoNotes>(file, key);
-  if (hit && hit.sheets.every((s) => existsSync(path.join(hub.jobs.folder(n), s)))) return hit;
+  if (hit && there(hit)) return { ...hit, ...(leftOut ? { leftOut } : {}) };
   if (o.cachedOnly) return null;
+  // The sheets themselves (kept, so a second try at the lines doesn't make them again).
+  let made = cached<{ sheets: string[]; numbered: string[] }>(madeFile, key);
+  if (!made || !there(made)) {
+    made = await makeSheets(hub, n, photosDir, sheetsDir, files).catch(() => null);
+    if (!made) {
+      // The last good sheets still show most of the photos.
+      let last: PhotoNotes | null = null;
+      try { last = JSON.parse(readFileSync(file, "utf8")).value; } catch { /* never made */ }
+      if (!last?.sheets?.length || !there(last)) return null;
+      const on = new Set(last.photos.map((p) => p.file));
+      return { ...last, leftOut: all.filter((f) => !on.has(`photos/${f}`)).length };
+    }
+    keep(madeFile, key, made);
+  }
+  const { numbered } = made, sheets = made.sheets.map((s) => path.basename(s));
+  const value = (said: Map<number, { room: string; shows: string }>): PhotoNotes => ({
+    sheets: made!.sheets,
+    photos: numbered.map((f, i) => ({ number: i + 1, file: `photos/${f}`, sheet: `photos/sheets/${sheets[Math.floor(i / 12)] ?? sheets.at(-1)}`, room: said.get(i + 1)?.room ?? scanPhotoInfo(path.basename(f)).room ?? "unknown", shows: said.get(i + 1)?.shows ?? about.get(f) ?? "" })),
+  });
+  let said = new Map<number, { room: string; shows: string }>();
+  if (hub.gemini && hub.cfg.ai.geminiKey) {
+    try {
+      const out = await complete<{ photos: { number: number; room: string; shows: string }[] }>(hub, {
+        system: `You look at job-site photos for a reconstruction estimator (water, fire and mold repairs) and write one plain line about each, so the estimator knows which photos to open. Say only what is visible: the room or area if you can tell (else "unknown"), and what the photo shows that matters for repairs (damage, what was removed, materials and finishes, a reading on a meter, a measurement, a label). No guesses about cause, no recommendations.`,
+        prompt: `Job #${n}. The attached contact sheets show ${numbered.length} photos numbered #1 to #${numbered.length}, 12 to a sheet, in order. What CompanyCam says about some of them: ${JSON.stringify(numbered.map((f, i) => ({ number: i + 1, description: about.get(f) || undefined })).filter((x) => x.description))}\nGive every photo's number, room and what it shows.`,
+        images: sheets.map((f) => ({ mimeType: "image/jpeg", data: readFileSync(path.join(sheetsDir, f)).toString("base64") })),
+        schema: { type: "object", properties: { photos: { type: "array", items: { type: "object", properties: { number: { type: "integer" }, room: { type: "string" }, shows: { type: "string" } }, required: ["number", "room", "shows"] } } }, required: ["photos"] },
+      });
+      said = new Map((out?.photos ?? []).map((p) => [p.number, p]));
+    } catch { /* the sheets go without the lines; they're written next time */ }
+  }
+  if (said.size) keep(file, key, value(said));
+  return { ...value(said), ...(leftOut ? { leftOut } : {}), ...(said.size ? {} : { described: false }) };
+}
+
+/** Makes the sheets in a temp folder first, so the last good ones stay until the new ones exist. */
+async function makeSheets(hub: Hub, n: number, photosDir: string, sheetsDir: string, files: string[]): Promise<{ sheets: string[]; numbered: string[] } | null> {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "keystone-sheets-"));
   try {
+    const r = await hub.skill.run("photo_sheets.py", [...files.map((f) => path.join(photosDir, f)), "--out", tmp]);
+    const names = readdirSync(tmp);
+    const sheets = names.filter((f) => /^sheet_\d+\.jpg$/.test(f)).sort();
+    if (r.code !== 0 || !sheets.length) return null;
+    const skipped = new Set([...r.stderr.matchAll(/^! skipped (.+?):/gm)].map((m) => m[1]));
     rmSync(sheetsDir, { recursive: true, force: true });
     mkdirSync(sheetsDir, { recursive: true });
-    const r = await hub.skill.run("photo_sheets.py", [...files.map((f) => path.join(photosDir, f)), "--out", sheetsDir]);
-    if (r.code !== 0) return null;
-    const skipped = new Set([...r.stderr.matchAll(/^! skipped (.+?):/gm)].map((m) => m[1]));
-    const numbered = files.filter((f) => !skipped.has(path.basename(f)));
-    const sheets = readdirSync(sheetsDir).filter((f) => /^sheet_\d+\.jpg$/.test(f)).sort();
-    if (!sheets.length) return null;
-    let index: { file: string; description?: string }[] = [];
-    try { index = JSON.parse(readFileSync(path.join(photosDir, "previews", "index.json"), "utf8")); } catch { index = []; }
-    const about = new Map(index.map((p) => [`previews/${p.file}`, p.description || ""]));
-    const out = await complete<{ photos: { number: number; room: string; shows: string }[] }>(hub, {
-      system: `You look at job-site photos for a reconstruction estimator (water, fire and mold repairs) and write one plain line about each, so the estimator knows which photos to open. Say only what is visible: the room or area if you can tell (else "unknown"), and what the photo shows that matters for repairs (damage, what was removed, materials and finishes, a reading on a meter, a measurement, a label). No guesses about cause, no recommendations.`,
-      prompt: `Job #${n}. The attached contact sheets show ${numbered.length} photos numbered #1 to #${numbered.length}, 12 to a sheet, in order. What CompanyCam says about some of them: ${JSON.stringify(numbered.map((f, i) => ({ number: i + 1, description: about.get(f) || undefined })).filter((x) => x.description))}\nGive every photo's number, room and what it shows.`,
-      images: sheets.map((f) => ({ mimeType: "image/jpeg", data: readFileSync(path.join(sheetsDir, f)).toString("base64") })),
-      schema: { type: "object", properties: { photos: { type: "array", items: { type: "object", properties: { number: { type: "integer" }, room: { type: "string" }, shows: { type: "string" } }, required: ["number", "room", "shows"] } } }, required: ["photos"] },
-    });
-    const said = new Map((out?.photos ?? []).map((p) => [p.number, p]));
-    const value: PhotoNotes = {
-      sheets: sheets.map((f) => `photos/sheets/${f}`),
-      photos: numbered.map((f, i) => ({ number: i + 1, file: `photos/${f}`, sheet: `photos/sheets/${sheets[Math.floor(i / 12)] ?? sheets.at(-1)}`, room: said.get(i + 1)?.room ?? "unknown", shows: said.get(i + 1)?.shows ?? about.get(f) ?? "" })),
-    };
-    if (!said.size) return null;
-    keep(file, key, value);
-    return value;
-  } catch {
-    return null;
+    for (const f of names) copyFileSync(path.join(tmp, f), path.join(sheetsDir, f));
+    return { sheets: sheets.map((f) => `photos/sheets/${f}`), numbered: files.filter((f) => !skipped.has(path.basename(f))) };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
 }

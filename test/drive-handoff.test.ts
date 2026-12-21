@@ -6,6 +6,9 @@ import type { FixedApprover } from "../src/core/approval.js";
 import { DRIVE_ROOT, pullFromDrive, sendToDrive } from "../src/workflows/driveHandoff.js";
 import { testHub } from "./helpers.js";
 
+// The background check waits until the AI has stopped saving files (5 minutes): this is "a while later".
+const LATER = () => ({ now: Date.now() + 6 * 60_000 });
+
 function setup(answer = true) {
   const t = testHub(answer);
   const root = path.join(t.hub.cfg.stateDir, "drive");
@@ -48,17 +51,17 @@ describe("writing estimates in a Claude chat through Google Drive", () => {
     claude("estimate.json", '{"v":1}');
     claude("Sample - Xactimate Estimate.pdf", "%PDF one");
     claude("notes.exe", "nope"); // only documents come in
-    expect(await pullFromDrive(hub)).toEqual([{ jobNumber: 9001, files: ["Sample - Xactimate Estimate.pdf", "estimate.json"] }]);
+    expect(await pullFromDrive(hub, undefined, LATER())).toEqual([{ jobNumber: 9001, files: ["Sample - Xactimate Estimate.pdf", "estimate.json"] }]);
     const est = (f: string) => path.join(hub.jobs.folder(9001), "estimate", f);
     expect(readFileSync(est("estimate.json"), "utf8")).toBe('{"v":1}');
     expect(existsSync(est("notes.exe"))).toBe(false);
     expect((hub.approver as FixedApprover).asked).toHaveLength(0); // nothing was there to replace
-    expect(await pullFromDrive(hub)).toEqual([]); // not twice
+    expect(await pullFromDrive(hub, undefined, LATER())).toEqual([]); // not twice
     // A revision: asks, keeps the old one.
     await new Promise((r) => setTimeout(r, 20));
     claude("estimate.json", '{"v":2}');
     void put;
-    expect((await pullFromDrive(hub))[0].files).toEqual(["estimate.json"]);
+    expect((await pullFromDrive(hub, undefined, LATER()))[0].files).toEqual(["estimate.json"]);
     expect((hub.approver as FixedApprover).asked.at(-1)!.action).toMatch(/Claude finished #9001 Sample\. Bring it into the job\?/);
     expect(readFileSync(est("estimate.json"), "utf8")).toBe('{"v":2}');
     expect(readFileSync(path.join(hub.jobs.folder(9001), "estimate", "revisions", "v1", "estimate.json"), "utf8")).toBe('{"v":1}');
@@ -69,9 +72,9 @@ describe("writing estimates in a Claude chat through Google Drive", () => {
     put("estimate/estimate.json", '{"mine":true}');
     await sendToDrive(hub, 9001);
     claude("estimate.json", '{"v":9}');
-    expect(await pullFromDrive(hub)).toEqual([]);
+    expect(await pullFromDrive(hub, undefined, LATER())).toEqual([]);
     const asked = (hub.approver as FixedApprover).asked.length;
-    expect(await pullFromDrive(hub)).toEqual([]); // the 2-minute check doesn't nag
+    expect(await pullFromDrive(hub, undefined, LATER())).toEqual([]); // the 2-minute check doesn't nag
     expect((hub.approver as FixedApprover).asked.length).toBe(asked);
     await pullFromDrive(hub, 9001); // the button asks again
     expect((hub.approver as FixedApprover).asked.length).toBe(asked + 1);
@@ -108,10 +111,10 @@ describe("hand-off when the job folders are already in Google Drive", () => {
       // Claude saves its work in from-claude (it syncs down to the PC).
       writeFileSync(hub.jobs.path(9001, "from-claude", "Sample - Reconstruction Estimate.pdf"), "pdf");
       writeFileSync(hub.jobs.path(9001, "from-claude", "estimate.json"), "{}");
-      const got = await pullFromDrive(hub);
+      const got = await pullFromDrive(hub, undefined, LATER());
       expect(got).toEqual([{ jobNumber: 9001, files: expect.arrayContaining(["estimate.json", "Sample - Reconstruction Estimate.pdf"]) }]);
       expect(existsSync(hub.jobs.path(9001, "estimate", "estimate.json"))).toBe(true);
-      expect(await pullFromDrive(hub)).toEqual([]); // nothing new the second time
+      expect(await pullFromDrive(hub, undefined, LATER())).toEqual([]); // nothing new the second time
       expect(driveLabel("G:\\My Drive\\Keystone\\Jobs\\3212 Gorrell\\for-claude")).toBe("Keystone/Jobs/3212 Gorrell/for-claude");
     } finally {
       delete process.env.JOBS_IN_DRIVE;
@@ -147,5 +150,135 @@ describe("adding to an estimate that's already there", () => {
     } finally {
       delete process.env.JOBS_IN_DRIVE;
     }
+  });
+});
+
+describe("a hand-off when the job folders are in Google Drive", () => {
+  /** Runs with the jobs "in Drive" and gives back handy ways to act as Hunter and as the AI. */
+  async function inDrive(fn: (t: ReturnType<typeof testHub> & { put: (n: number, rel: string, text: string) => void; read: (n: number, rel: string) => string }) => Promise<void>, answer = true) {
+    const t = testHub(answer);
+    process.env.JOBS_IN_DRIVE = "on";
+    try {
+      t.hub.jobs.upsert(9001, { name: "Sample", address: "123 Main St, Denver, CO 80211" });
+      t.hub.jobs.upsert(9002, { name: "Example", address: "45 Pine Ave, Boulder, CO 80302" });
+      const at = (n: number, rel: string) => path.join(t.hub.jobs.folder(n), rel);
+      await fn({ ...t, put: (n, rel, text) => { mkdirSync(path.dirname(at(n, rel)), { recursive: true }); writeFileSync(at(n, rel), text); }, read: (n, rel) => readFileSync(at(n, rel), "utf8") });
+    } finally { delete process.env.JOBS_IN_DRIVE; }
+  }
+  /** A card that waits until the test answers it. */
+  function waitingCard(hub: ReturnType<typeof testHub>["hub"]) {
+    const asked: string[] = [];
+    let answer!: (r: { yes: boolean; expired?: boolean }) => void;
+    hub.approver = { confirm: async () => false, confirmOrReply: (a: string) => { asked.push(a); return new Promise((r) => { answer = r; }); } };
+    return { asked, answer: (r: { yes: boolean; expired?: boolean }) => answer(r) };
+  }
+  const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 10)); expect(ok()).toBe(true); };
+
+  it("keeps sending what's new until an estimate comes back, and only then calls it part of the estimate", async () => {
+    await inDrive(async ({ hub, put, read }) => {
+      put(9001, "sketch/Main floor plan.pdf", "%PDF main");
+      await sendToDrive(hub, 9001, "estimate");
+      put(9001, "estimate/estimate.json", '{"v":1}');
+      put(9001, "sketch/Basement floor plan.pdf", "%PDF basement");
+      expect((await sendToDrive(hub, 9001, "add", "the basement")).files).toContain("Basement floor plan.pdf");
+      // Pressed again before anything came back: the basement plan still goes, and isn't said to be priced.
+      expect((await sendToDrive(hub, 9001, "add", "the basement, LVP")).files).toContain("Basement floor plan.pdf");
+      expect(read(9001, "for-claude/Request.md")).not.toMatch(/- sketch\/Basement floor plan/);
+      expect(read(9001, "for-claude/Request.md")).toMatch(/Sent before[\s\S]*sketch\/Main floor plan/);
+      // The estimate changed (here by hand): now it has the basement.
+      put(9001, "estimate/estimate.json", '{"v":2}');
+      expect((await sendToDrive(hub, 9001, "revise", "carpet instead")).files).not.toContain("Basement floor plan.pdf");
+      expect(read(9001, "for-claude/Request.md")).toMatch(/- sketch\/Basement floor plan/);
+    });
+  });
+
+  it("still works with the record an older version wrote", async () => {
+    await inDrive(async ({ hub, put }) => {
+      const { createHash } = await import("node:crypto");
+      const print = (x: string) => createHash("sha1").update(x).digest("hex").slice(0, 16);
+      put(9001, "sketch/Main floor plan.pdf", "%PDF main");
+      put(9001, "estimate/estimate.json", "{}");
+      const old = (sentAt: string) => writeFileSync(path.join(hub.cfg.stateDir, "drive-handoff.json"), JSON.stringify({ jobs: { 9001: { name: "Sample", mode: "local", folderId: "", forId: "", fromId: "", sentAt, pulled: {}, declined: {}, sent: { "sketch/Main floor plan.pdf": print("%PDF main") } } } }));
+      mkdirSync(hub.cfg.stateDir, { recursive: true });
+      old(new Date(Date.now() - 3600e3).toISOString()); // the estimate came back after it
+      expect((await sendToDrive(hub, 9001, "add")).files).not.toContain("Main floor plan.pdf");
+      old(new Date(Date.now() + 3600e3).toISOString()); // nothing came back since
+      expect((await sendToDrive(hub, 9001, "add")).files).toContain("Main floor plan.pdf");
+    });
+  });
+
+  it("a waiting card holds up no other job, and answering it forgets nothing sent meanwhile", async () => {
+    await inDrive(async ({ hub, put, read }) => {
+      put(9001, "estimate/estimate.json", '{"v":1}');
+      await sendToDrive(hub, 9001, "revise", "x");
+      put(9001, "from-claude/estimate.json", '{"v":2}');
+      const card = waitingCard(hub);
+      const came: number[] = [];
+      const first = pullFromDrive(hub, undefined, { ...LATER(), onIn: (r) => void came.push(r.jobNumber) });
+      await until(() => card.asked.length === 1);
+      // Meanwhile another job is sent and finished, and the next look brings it in without asking about the first again.
+      await sendToDrive(hub, 9002, "estimate");
+      put(9002, "from-claude/estimate.json", '{"b":1}');
+      expect(await pullFromDrive(hub, undefined, LATER())).toEqual([{ jobNumber: 9002, files: ["estimate.json"] }]);
+      expect(await pullFromDrive(hub, 9001)).toEqual([]); // the button doesn't raise a second card
+      expect(card.asked).toHaveLength(1);
+      put(9002, "from-claude/Example - Reconstruction Agreement.pdf", "%PDF");
+      card.answer({ yes: true });
+      await first;
+      expect(came).toEqual([9001]);
+      expect(read(9001, "estimate/estimate.json")).toBe('{"v":2}');
+      const jobs = JSON.parse(readFileSync(path.join(hub.cfg.stateDir, "drive-handoff.json"), "utf8")).jobs;
+      expect(jobs[9002].sentAt).toBeTruthy();
+      expect(jobs[9002].pulled["estimate.json"]).toBeTruthy();
+    });
+  });
+
+  it("a card nobody answered isn't a no: it's asked again", async () => {
+    await inDrive(async ({ hub, put }) => {
+      put(9001, "estimate/estimate.json", '{"v":1}');
+      await sendToDrive(hub, 9001, "revise", "x");
+      put(9001, "from-claude/estimate.json", '{"v":2}');
+      for (const _ of [1, 2]) {
+        const card = waitingCard(hub);
+        const p = pullFromDrive(hub, undefined, LATER());
+        await until(() => card.asked.length === 1);
+        card.answer({ yes: false, expired: true });
+        expect(await p).toEqual([]);
+      }
+    });
+  });
+
+  it("waits until the AI has stopped saving, says when the PDFs are missing, and takes what arrived while the card waited", async () => {
+    await inDrive(async ({ hub, put, read }) => {
+      put(9001, "estimate/estimate.json", '{"v":1}');
+      put(9001, "estimate/Sample - Reconstruction Estimate.pdf", "old");
+      await sendToDrive(hub, 9001, "revise", "x");
+      put(9001, "from-claude/estimate.json", '{"v":2}');
+      let details: string[] = [];
+      let answer!: (r: { yes: boolean }) => void;
+      hub.approver = { confirm: async () => false, confirmOrReply: (_a, d) => { details = d; return new Promise((r) => { answer = r; }); } };
+      expect(await pullFromDrive(hub)).toEqual([]); // saved a moment ago
+      expect(details).toEqual([]);
+      const p = pullFromDrive(hub, undefined, LATER());
+      await until(() => details.length > 0);
+      expect(details.join(" ")).toMatch(/came without its PDFs/);
+      put(9001, "from-claude/Sample - Reconstruction Estimate.pdf", "new");
+      answer({ yes: true });
+      expect((await p)[0].files.sort()).toEqual(["Sample - Reconstruction Estimate.pdf", "estimate.json"]);
+      expect(read(9001, "estimate/Sample - Reconstruction Estimate.pdf")).toBe("new");
+      expect(read(9001, "estimate/revisions/v1/Sample - Reconstruction Estimate.pdf")).toBe("old");
+      expect(existsSync(hub.jobs.path(9001, "estimate", "revisions", "v2"))).toBe(false);
+    });
+  });
+
+  it("finds an estimate on a job never sent from Keystone, without asking about old leftovers", async () => {
+    await inDrive(async ({ hub, put, read }) => {
+      put(9002, "from-claude/estimate.json", '{"old":1}'); // there before Keystone started watching every job
+      expect(await pullFromDrive(hub, undefined, LATER())).toEqual([]);
+      put(9001, "from-claude/estimate.json", '{"field":1}');
+      expect(await pullFromDrive(hub, undefined, LATER())).toEqual([{ jobNumber: 9001, files: ["estimate.json"] }]);
+      expect(await pullFromDrive(hub, 9002)).toEqual([{ jobNumber: 9002, files: ["estimate.json"] }]); // the button still brings it in
+      expect(read(9002, "estimate/estimate.json")).toBe('{"old":1}');
+    });
   });
 });

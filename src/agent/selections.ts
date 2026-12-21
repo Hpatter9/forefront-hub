@@ -190,6 +190,8 @@ export function looksLikePick(m: Message): boolean {
 /** Reads one email for picks and files them on the job. Returns how many were added. */
 export async function picksFromMessage(hub: Hub, n: number, m: Message, threadId: string): Promise<number> {
   let sel = loadSelections(hub, n);
+  // Phones often name every photo "image0.jpeg": a second one of a name is told apart as "image0.jpeg (2)".
+  const labels = m.attachments.map((a, i) => { const same = m.attachments.slice(0, i).filter((x) => x.filename === a.filename).length; return same ? `${a.filename} (${same + 1})` : a.filename; });
   const cats = sel.categories.map((c) => `- ${c.id}: ${c.name}${c.room ? ` (${c.room})` : ""}, ${c.quantity} ${c.unit}, budget $${c.budgetPerUnit.toFixed(2)}/${c.unit}`).join("\n") || "(none set up yet)";
   const prompt = `A customer on reconstruction job #${n} emailed about their material selections. Find each product they picked (or are asking about as a choice) and match it to one of the job's selection categories.
 
@@ -201,7 +203,7 @@ Rules: one entry per product. Use the exact product link from the email when the
 From: ${m.from}
 Date: ${m.date}
 Subject: ${m.subject}
-Attachments: ${m.attachments.map((a) => a.filename).join(", ") || "(none)"}
+Attachments: ${labels.join(", ") || "(none)"}
 
 ${m.body.slice(0, 6000)}`;
   let picks: any[] = [];
@@ -214,9 +216,10 @@ ${m.body.slice(0, 6000)}`;
     if (!cat) cat = addCategory(hub, n, { name: p.newCategory || p.product, quantity: 0, unit: "EA", budgetPerUnit: 0, budgetTotal: 0, basis: "Not in the estimate: added from the customer's email" });
     // A photo: the attachment they sent, else the product page's own photo.
     let image: string | undefined;
-    const att = p.attachment ? m.attachments.find((a) => a.filename === p.attachment) : m.attachments.find((a) => /^image\//i.test(a.mimeType));
+    const at = p.attachment ? labels.indexOf(p.attachment) : m.attachments.findIndex((a) => /^image\//i.test(a.mimeType));
+    const att = m.attachments[at];
     if (att && hub.gmail.attachment) {
-      const rel = path.join("selections", safeFileName(`${m.date.slice(0, 10)} ${att.filename}`));
+      const rel = path.join("selections", safeFileName(`${m.date.slice(0, 10)} ${m.id.slice(-10)}-${at + 1} ${att.filename}`));
       const f = hub.jobs.path(n, rel);
       mkdirSync(path.dirname(f), { recursive: true });
       if (!existsSync(f)) writeFileSync(f, await hub.gmail.attachment(m.id, att.id));

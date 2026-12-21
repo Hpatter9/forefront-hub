@@ -84,3 +84,51 @@ describe("Keystone's free check of an estimate", () => {
     expect(studio.view(6700).turns.filter((t) => t.role === "check")).toHaveLength(1);
   });
 });
+
+describe("the check knows the skill's own rules", () => {
+  /** "Electrical - Labor Minimum" on the first price list that has it. */
+  function minimum() {
+    const l = readFileSync(path.join(SKILL, "references", "xactimate_prices.csv"), "utf8").split("\n").find((x) => x.includes("Electrical - Labor Minimum,EA"))!;
+    const list = l.match(/[A-Z0-9]+_[A-Z]{3}\d{2}/)![0], price = Number(l.match(/Electrical - Labor Minimum,EA,([\d.]+)/)![1]);
+    return { list, price };
+  }
+  const check = (item: object, itel: Parameters<typeof checkFacts>[2] = [], room: object = {}) => {
+    const { hub } = setup();
+    const { list } = minimum();
+    return checkFacts(hub, { price_list: list, rooms: [{ name: "Kitchen", floor_sf: 153.36, wall_sf: 362.91, ...room }], sections: [{ name: "Kitchen", items: [item] }] }, itel);
+  };
+  const line = (o: object) => ({ description: "Electrical - Labor Minimum", quantity: 1, unit: "EA", price_source: "price_list", ...o });
+
+  it("a labor minimum less the labor already there is right when its note adds up", () => {
+    const { price } = minimum();
+    const less = Math.round((price - 53.02) * 100) / 100;
+    expect(check(line({ unit_price: less, note: `Labor minimum $${price} less $53.02 electrical labor in the line items above` }))).toMatchObject({ pricesOk: 1, findings: [] });
+    expect(check(line({ unit_price: price }))).toMatchObject({ pricesOk: 1, findings: [] });
+    expect(check(line({ unit_price: less })).findings).toEqual([expect.objectContaining({ level: "look", what: expect.stringMatching(/note doesn't show the labor taken off/) })]);
+    expect(check(line({ unit_price: less - 20, note: `Labor minimum $${price} less $53.02` })).findings).toEqual([expect.objectContaining({ level: "wrong", what: expect.stringMatching(/less \$53\.02, which is/) })]);
+    expect(check(line({ unit_price: price + 5 })).findings[0].level).toBe("wrong");
+  });
+
+  it("points out the price book's old labor minimum when the list has one", () => {
+    const f = check(line({ description: "Electrical labor minimum", unit_price: 163.13, price_source: "price_book" })).findings;
+    expect(f).toEqual([expect.objectContaining({ level: "look", what: expect.stringMatching(/old labor minimum.*electrical - labor minimum/) })]);
+  });
+
+  it("an ITEL report that hasn't been read yet isn't called missing", async () => {
+    const itel = { description: "Carpet", quantity: 10, unit: "SF", unit_price: 4, price_source: "itel" };
+    expect(check(itel).findings[0]).toMatchObject({ level: "wrong", what: expect.stringMatching(/no ITEL report/) });
+    const { hub, put } = setup();
+    put("files/ITEL/ITEL report.pdf", "%PDF");
+    put("estimate/estimate.json", JSON.stringify(estimate([itel])));
+    const c = (await checkEstimate(hub, 6700, { review: false }))!;
+    expect(c.findings.map((x) => `${x.level} ${x.what}`).join()).toMatch(/look .*hasn't read ITEL report\.pdf yet/);
+    expect(c.findings.some((x) => /no ITEL report/.test(x.what))).toBe(false);
+  });
+
+  it("takes a room's ceiling as its floor when the ceiling isn't given", () => {
+    const paint = (quantity: number) => ({ description: "Paint the walls and ceiling - two coats", quantity, unit: "SF", unit_price: 1, price_source: "estimated" });
+    const over = (r: ReturnType<typeof check>) => r.findings.some((x) => /more than the room's/.test(x.what));
+    expect(over(check(paint(516.27)))).toBe(false);
+    expect(over(check(paint(700)))).toBe(true);
+  });
+});

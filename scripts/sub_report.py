@@ -157,8 +157,9 @@ def build(order: dict, photo_dir: Path | None, assets: Path | None, out_dir: Pat
         story += [P("For everyone on site", H), *bullets(order["general"]), Spacer(1, 8)]
     questions = [q for q in order.get("questions") or [] if str(q).strip()]
     if questions:
-        box = Table([[[P("NOT SETTLED YET: check with Forefront before starting these", WARN_S), *bullets(questions)]]], colWidths=[BODY_W])
-        box.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 1, colors.HexColor(WARN)), ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+        # One row each, so a long list carries on over the page (a single cell can't be split).
+        box = Table([[P("NOT SETTLED YET: check with Forefront before starting these", WARN_S)], *[[b] for b in bullets(questions)]], colWidths=[BODY_W])
+        box.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 1, colors.HexColor(WARN)), ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, 0), 6), ("BOTTOMPADDING", (0, -1), (-1, -1), 6)]))
         story += [box, Spacer(1, 10)]
 
     for room in order.get("rooms") or []:

@@ -34,3 +34,38 @@ describe("selections", () => {
     expect(looksLikePick(m("Thanks, see you Tuesday"))).toBe(false);
   });
 });
+
+describe("picks stay with their own category and photo", () => {
+  it("carries one old category over to one new one only, the same room first", () => {
+    const { hub } = testHub();
+    hub.jobs.upsert(3227, { name: "Sample" });
+    const tile = (room: string) => ({ name: "Tile", room, quantity: 10, unit: "SF", budgetPerUnit: 5, budgetTotal: 0 });
+    const [old] = setCategories(hub, 3227, [tile("Primary Bath")], "estimate.json").categories;
+    addPick(hub, 3227, old.id, { product: "White hex", source: "email" } as never);
+    const same = setCategories(hub, 3227, [tile("Hall Bath"), tile("Primary Bath")], "estimate.json").categories;
+    expect(same.map((c) => [c.room, c.picks.length])).toEqual([["Hall Bath", 0], ["Primary Bath", 1]]);
+    expect(new Set(same.map((c) => c.id)).size).toBe(2);
+    const renamed = setCategories(hub, 3227, [tile("Bath A"), tile("Bath B"), tile("Bath C")], "estimate.json").categories;
+    expect(new Set(renamed.map((c) => c.id)).size).toBe(renamed.length);
+    expect(renamed.reduce((t, c) => t + c.picks.length, 0)).toBe(1);
+  });
+
+  it("keeps every photo a customer sends, even when they share a name", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { MockGemini } = await import("../src/connectors/gemini/index.js");
+    const { picksFromMessage } = await import("../src/agent/selections.js");
+    const { hub } = testHub();
+    hub.cfg.ai = { provider: "gemini", geminiKey: "k", geminiModel: "m", geminiFastModel: "f" };
+    hub.jobs.upsert(3228, { name: "Sample" });
+    (hub.gmail as { attachment: unknown }).attachment = async (m: string, a: string) => Buffer.from(`${m}/${a}`);
+    const att = (id: string) => ({ id, filename: "image0.jpeg", mimeType: "image/jpeg" });
+    const mail = (id: string, n: number) => ({ id, from: "Pat <pat@example.com>", to: [], cc: [], date: "2026-12-21T17:00:00Z", subject: "Picks", body: "We like these", attachments: Array.from({ length: n }, (_, i) => att(`a${i + 1}`)) });
+    const answer = (...picks: [string, string][]) => { hub.gemini = new MockGemini(() => JSON.stringify({ picks: picks.map(([product, attachment]) => ({ categoryId: "", newCategory: product, product, attachment })) })); };
+    answer(["Oak LVP", "image0.jpeg"]);
+    await picksFromMessage(hub, 3228, mail("m1", 1), "t1");
+    answer(["White faucet", "image0.jpeg"], ["Towel bar", "image0.jpeg (2)"]);
+    await picksFromMessage(hub, 3228, mail("m2", 2), "t2");
+    const shown = loadSelections(hub, 3228).categories.map((c) => readFileSync(hub.jobs.path(3228, c.picks[0].image!), "utf8"));
+    expect(shown).toEqual(["m1/a1", "m2/a1", "m2/a2"]);
+  });
+});

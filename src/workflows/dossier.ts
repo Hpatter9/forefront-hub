@@ -7,6 +7,7 @@ import { stockForJob, stockLine } from "./inventory.js";
 import { itelReports, fetchItelReports, type ItelReport } from "./itel.js";
 import { conversationDigest, photoNotes, type ConversationDigest, type PhotoNotes } from "./jobDigest.js";
 import { downloadPhotos, savedNotes } from "./pull.js";
+import { jobTexts } from "./texts.js";
 import { jobWalks } from "./walks.js";
 
 /**
@@ -23,7 +24,7 @@ export interface JobDossier {
   files: Record<string, { path: string; kb: number }[]>;
   /** The DocuSketch files wherever they are (its PDFs, floor plan and room images). Its .ESX is encrypted and not used. */
   docusketch: string[];
-  photos: { inFolder: number; companycam: { linked: boolean; project?: string; total?: number; previews?: string; problem?: string }; howTo: string; /** Numbered contact sheets already made, and a line about each photo (by the free AI). */ sheets?: string[]; notes?: PhotoNotes["photos"] };
+  photos: { inFolder: number; companycam: { linked: boolean; project?: string; total?: number; previews?: string; problem?: string }; howTo: string; /** Numbered contact sheets already made, and a line about each photo (by the free AI). */ sheets?: string[]; notes?: PhotoNotes["photos"]; /** False when the free AI couldn't write the lines this time. */ described?: boolean };
   notes: { jobNotes: string; teamNotes: { at: string; author: string; body: string }[]; walks: { file: string; at: string; summary: string }[] };
   /** Each email. `body` is left out when `conversation` (the digest) is there: read a whole thread with gmail_read_thread when a point matters. */
   emails: { at: string; who: string; subject: string; body?: string; attachments: string[]; threadId?: string }[];
@@ -36,6 +37,8 @@ export interface JobDossier {
   itel: ItelReport[];
   /** What couldn't be checked or isn't there, in plain words. Tell Hunter about these. */
   missing: string[];
+  /** Only when asked for: every message in full, so a follow-up hand-off can tell what's new. */
+  originals?: { emails: { at: string; who: string; subject: string; body: string; attachments: string[] }[]; texts: { at: string; who: string; text: string }[]; calls: { at: string; who: string; body: string }[] };
 }
 
 const IMAGE = /\.(jpe?g|png|heic|webp|gif)$/i;
@@ -64,7 +67,7 @@ function tree(dir: string, base = "", out: { path: string; kb: number }[] = []):
   return out;
 }
 
-export async function jobDossier(hub: Hub, n: number, o: { /** Don't wait for the free AI's digest: use it only if it's already saved. */ cachedOnly?: boolean } = {}): Promise<JobDossier> {
+export async function jobDossier(hub: Hub, n: number, o: { /** Don't wait for the free AI's digest: use it only if it's already saved. */ cachedOnly?: boolean; /** Also hand back every email, text and call in full. */ originals?: boolean } = {}): Promise<JobDossier> {
   const missing: string[] = [];
   let j = hub.jobs.get(n);
 
@@ -117,6 +120,8 @@ export async function jobDossier(hub: Hub, n: number, o: { /** Don't wait for th
     photoNotes(hub, n, o),
   ]);
 
+  if (pnotes?.leftOut) missing.push(`${pnotes.leftOut} photo${pnotes.leftOut === 1 ? " isn't" : "s aren't"} on the contact sheets (they hold ${pnotes.photos.length}, the ones marked IMPORTANT and taken by Hunter first): the rest are in the job's photos folder and CompanyCam.`);
+
   // ITEL reports: looked for in the job's email every time (new ones are saved into files/ITEL), then summarised.
   if (!o.cachedOnly) await fetchItelReports(hub, n).catch((e) => missing.push(`The email couldn't be checked for ITEL reports: ${(e as Error).message}`));
   const itel = await itelReports(hub, n, o).catch(() => [] as ItelReport[]);
@@ -131,7 +136,7 @@ export async function jobDossier(hub: Hub, n: number, o: { /** Don't wait for th
     files,
     docusketch: sketch.slice(0, 200),
     itel,
-    photos: pnotes ? { inFolder, companycam: cc, sheets: pnotes.sheets, notes: pnotes.photos, howTo: "The photos are already on numbered contact sheets (`sheets`), with a line about each in `notes` written by a free assistant from those sheets. Use the notes to find the rooms in the scope, then look at the sheets that cover those rooms yourself before you scope them; you can skip sheets that only show rooms outside the scope. Open a full-size photo only when a sheet isn't clear enough. Don't run photo_sheets.py again." } : { inFolder, companycam: cc, howTo: "Look at every photo before scoping: run the skill's photo_sheets.py on photos/ (and photos/previews for CompanyCam) and read the contact sheets. Photos in subfolders of photos/ came from zips Hunter added." },
+    photos: pnotes ? { inFolder, companycam: cc, sheets: pnotes.sheets, notes: pnotes.photos, ...(pnotes.described === false ? { described: false } : {}), howTo: pnotes.described === false ? "The photos are already on numbered contact sheets (`sheets`), but the free assistant couldn't describe them this time: look at every sheet before scoping. Open a full-size photo only when a sheet isn't clear enough. Don't run photo_sheets.py again." : "The photos are already on numbered contact sheets (`sheets`), with a line about each in `notes` written by a free assistant from those sheets. Use the notes to find the rooms in the scope, then look at the sheets that cover those rooms yourself before you scope them; you can skip sheets that only show rooms outside the scope. Open a full-size photo only when a sheet isn't clear enough. Don't run photo_sheets.py again." } : { inFolder, companycam: cc, howTo: "Look at every photo before scoping: run the skill's photo_sheets.py on photos/ (and photos/previews for CompanyCam) and read the contact sheets. Photos in subfolders of photos/ came from zips Hunter added." },
     notes: {
       jobNotes: read(hub.jobs.path(n, "notes", "notes.txt")).slice(0, 12_000),
       teamNotes: savedNotes(hub, n).flatMap((x) => [x, ...x.replies]).map((x) => ({ at: x.postedAt, author: x.author, body: x.body.slice(0, 1200) })).slice(0, 60),
@@ -143,5 +148,6 @@ export async function jobDossier(hub: Hub, n: number, o: { /** Don't wait for th
     calls: calls.slice(-30),
     shopStock: [...stock.named.map((x) => `Noted for this job: ${stockLine(x)}. ${x.notes}`), ...stock.kinds.flatMap((k) => k.items.map(stockLine))].slice(0, 40),
     missing,
+    ...(o.originals ? { originals: { emails, texts: jobTexts(hub, n).map((t) => ({ at: t.at, who: t.fromMe ? `Hunter to ${t.who}` : t.who, text: t.text.slice(0, 600) })), calls } } : {}),
   };
 }

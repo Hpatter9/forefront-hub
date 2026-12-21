@@ -49,6 +49,7 @@ hub.say = (text) => {
   console.log(text);
   bus.emit({ type: "log", text, job: currentJob });
 };
+hub.notice = (text) => bus.emit({ type: "notice", text });
 hub.onDraft = (d) => bus.emit({ type: "draft-open", ...d });
 
 const MIME: Record<string, string> = { ".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".json": "application/json", ".txt": "text/plain; charset=utf-8", ".eml": "message/rfc822", ".html": "text/html; charset=utf-8", ".esx": "application/octet-stream" };
@@ -757,7 +758,7 @@ const server = http.createServer(async (req, res) => {
           // The job's package to Google Drive, for a Claude chat that can't see this PC (workflows/driveHandoff.ts).
           if (!hub.jobs.exists(n)) await pullJob(hub, n, { quiet: true, lookups: false }).catch(() => {});
           return send(res, 202, task(`Send #${n} to the AI (Google Drive)`, n, async () => {
-            try { await (await import("../workflows/driveHandoff.js")).sendToDrive(hub, n, b.action, b.note ?? ""); bus.emit({ type: "notice", text: `#${n} is in Google Drive for the AI. In your AI chat (Claude, ChatGPT or Antigravity), say what you want done on job ${n}.` }); }
+            try { const r = await (await import("../workflows/driveHandoff.js")).sendToDrive(hub, n, b.action, b.note ?? ""); bus.emit({ type: "notice", text: `#${n} is in Google Drive for the AI. In your AI chat (Claude, ChatGPT or Antigravity), say what you want done on job ${n}.${r.warning ? ` ${r.warning}` : ""}` }); }
             catch (e) { bus.emit({ type: "notice", text: `Couldn't send #${n} to Drive: ${(e as Error).message}` }); throw e; }
           }, "job"));
         }
@@ -765,7 +766,7 @@ const server = http.createServer(async (req, res) => {
           return send(res, 202, task(`Get what the AI made for #${n}`, n, async () => {
             try {
               const got = await checkDriveResults(n);
-              if (!got) bus.emit({ type: "notice", text: `Nothing new from the AI for #${n} in Google Drive yet.` });
+              if (!got) bus.emit({ type: "notice", text: (await import("../workflows/driveHandoff.js")).driveCardOpen(hub, n) ? `The AI's files for #${n} are waiting for your answer: press "To review".` : `Nothing new from the AI for #${n} in Google Drive yet.` });
             } catch (e) { bus.emit({ type: "notice", text: `Couldn't check Drive for #${n}: ${(e as Error).message}` }); throw e; }
           }, "job"));
         case "claude-package": {
@@ -1086,8 +1087,8 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       const w = await import("../workflows/walks.js");
       const filed = w.refileWalk(hub, String(b.id), Number(b.job));
-      const trimmed = w.trimWalkAudio(hub, filed.id);
-      if (trimmed) hub.say(`${filed.name}: ${trimmed}`);
+      // (Trimming an hour of audio takes a minute: it goes on behind the page.)
+      w.trimWalkAudio(hub, filed.id).then((trimmed) => { if (trimmed) { hub.say(`${filed.name}: ${trimmed}`); bus.emit({ type: "changed", what: "job" }); } }).catch((e) => hub.say(`${filed.name}: the audio copy couldn't be trimmed (${(e as Error).message})`));
       bus.emit({ type: "changed", what: "job" });
       w.offerWalkFollowups(hub, filed).catch((e) => hub.say(`Walk follow-ups: ${(e as Error).message}`));
       return send(res, 200, filed);
@@ -1101,7 +1102,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === "/api/walks/trim" && req.method === "POST") {
       const b = await body(req);
-      const said = (await import("../workflows/walks.js")).trimWalkAudio(hub, String(b.id ?? ""));
+      const said = await (await import("../workflows/walks.js")).trimWalkAudio(hub, String(b.id ?? ""));
       return send(res, 200, { said: said || "Nothing to trim." });
     }
     if (p === "/api/walks/dismiss" && req.method === "POST") {
@@ -1587,21 +1588,20 @@ setInterval(statusUpdatesDaily, 30 * 60_000);
 // ---- Claude hand-off through Google Drive: bring in what Claude made, then run the free check on it.
 async function checkDriveResults(n?: number): Promise<number> {
   const { pullFromDrive } = await import("../workflows/driveHandoff.js");
-  const got = await pullFromDrive(hub, n);
-  for (const g of got) {
+  // (Each job as soon as it's in: another job's card can wait for days.)
+  const onIn = async (g: { jobNumber: number; files: string[] }) => {
     bus.emit({ type: "notice", text: `Claude's work on #${g.jobNumber} is in the job: ${g.files.join(", ")}` });
-    if (g.files.some((f) => f.toLowerCase() === "estimate.json")) await studio.check(g.jobNumber).catch(() => {});
     bus.emit({ type: "changed", job: g.jobNumber, what: "job" });
-  }
-  return got.length;
+    if (g.files.some((f) => f.toLowerCase() === "estimate.json")) { await studio.check(g.jobNumber).catch(() => {}); bus.emit({ type: "changed", job: g.jobNumber, what: "job" }); }
+  };
+  return (await pullFromDrive(hub, n, { onIn })).length;
 }
-let driveBusy = false;
 setInterval(() => {
   // Job folders in Google Drive need no Drive permission: Claude's results arrive in the synced folder.
   const local = hub.cfg.mode === "live" && /[\\/](My Drive|Shared drives)([\\/]|$)/i.test(cfg.jobsRoot);
-  if (driveBusy || (!local && (!hub.drive?.connected() || hub.drive.kind === "mock"))) return;
-  driveBusy = true;
-  asLater(() => checkDriveResults()).catch(() => {}).finally(() => { driveBusy = false; });
+  if (!local && (!hub.drive?.connected() || hub.drive.kind === "mock")) return;
+  // (pullFromDrive itself never works on one job twice at a time, so an open card holds up only its own job.)
+  asLater(() => checkDriveResults()).catch(() => {});
 }, 2 * 60_000);
 
 // ---- iPhone texts: when the phone is plugged in and its backup is old, back it up (workflows/autoBackup.ts).
