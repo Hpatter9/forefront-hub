@@ -391,7 +391,7 @@ export function guessAdjuster(j: Job, people: { addr: string; name: string; text
   const customer = j.customer.email.toLowerCase();
   const score = new Map<string, { name: string; email: string; s: number; why: Set<string> }>();
   for (const p of people) {
-    const email = p.addr.match(/[\w.+-]+@[\w.-]+\.\w+/)?.[0]?.toLowerCase() ?? "";
+    const email = p.addr.match(/[\w+][\w.+'-]*@[\w.-]+\.\w+/)?.[0]?.toLowerCase() ?? "";
     if (!email || email === me || email === customer || email.endsWith("@forefrontteam.com") || isAutomated(p.addr, p.name, p.text)) continue;
     const name = p.name || p.addr.replace(/<.*>/, "").replace(/"/g, "").trim();
     const x = score.get(email) ?? { name: name.includes("@") ? "" : name, email, s: 0, why: new Set<string>() };

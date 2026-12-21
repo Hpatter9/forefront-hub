@@ -1,3 +1,4 @@
+import { emailOf } from "../connectors/gmail/mime.js";
 import { intakeAddress } from "../connectors/homebase/types.js";
 import type { Job } from "../core/job.js";
 import type { Hub } from "../hub.js";
@@ -12,7 +13,7 @@ import type { Hub } from "../hub.js";
  *   Shared, it also needs the customer's name or the job's name in the text.
  */
 const norm = (s: string) => s.replace(/[\s-]/g, "").toLowerCase();
-const email = (s: string) => s.match(/[\w.+-]+@[\w.-]+/)?.[0]?.toLowerCase() ?? "";
+const email = emailOf;
 
 export interface JobSigns {
   jobNumber: number;
@@ -71,7 +72,8 @@ export function sureSign(s: JobSigns, text: string): string {
   if (t.includes(s.intake)) return "its Homebase address";
   if (new RegExp(`(#|\\bjob\\s*#?\\s*)${s.jobNumber}\\b`, "i").test(text)) return "its job number";
   if (s.claim && norm(t).includes(s.claim)) return "its claim number";
-  if (s.street && t.replace(/\s+/g, " ").includes(s.street)) return "its street";
+  // As whole words: 19 Foxtail isn't 219 Foxtail.
+  if (s.street && new RegExp(`(?<![a-z0-9])${s.street.replace(/\s+/g, " ").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`).test(t.replace(/\s+/g, " "))) return "its street";
   return "";
 }
 

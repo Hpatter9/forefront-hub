@@ -94,6 +94,8 @@ export function blanks(hub: Hub, j: Job): Record<string, string> {
   };
 }
 
+/** A management company with no person's name on file isn't "Hi Westward,": the email opens with "Hello,". */
+const greet = (j: Job, body: string) => (j.customer.company && !j.customer.attention ? body.replace(/^(?:hi|hello|hey|dear)\s+[^,\n]{1,60},/i, "Hello,") : body);
 const fill = (s: string, b: Record<string, string>) => s.replace(/\{(\w+)\}/g, (m, k) => (k in b ? b[k] : m));
 
 export interface TemplateDraft { to: string[]; cc: string[]; subject: string; body: string; attach: string[]; note: string }
@@ -108,7 +110,7 @@ export function templateDraft(hub: Hub, n: number, id: string): TemplateDraft {
       to: [mailbox(j.customer.attention || j.customer.name, j.customer.email)].filter(Boolean),
       cc: [mailbox(pm.name, pm.email)].filter(Boolean),
       subject: HANDOFF_SUBJECT,
-      body: handoffBody(firstName(j.customer.attention || j.customer.name), pm.first, pm.usual ? { she: "She", her: "her" } : null),
+      body: greet(j, handoffBody(firstName(j.customer.attention || j.customer.name), pm.first, pm.usual ? { she: "She", her: "her" } : null)),
       attach: [],
       note: j.customer.email ? "" : "There's no homeowner email in Homebase: add who it goes to.",
     };
@@ -120,7 +122,7 @@ export function templateDraft(hub: Hub, n: number, id: string): TemplateDraft {
     to: [t.to === "customer" ? mailbox(j.customer.attention || j.customer.name, j.customer.email) : mailbox(j.adjuster.name, j.adjuster.email)].filter(Boolean),
     cc: [] as string[],
     subject: fill(own.subject ?? t.subject, b),
-    body: fill(own.body ?? t.body, b),
+    body: t.to === "customer" ? greet(j, fill(own.body ?? t.body, b)) : fill(own.body ?? t.body, b),
   };
   const notes: string[] = [];
   // Carriers that want email at one claims address, with the claim number as the subject, get it that way.

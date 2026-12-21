@@ -2,9 +2,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readJson, writeJson } from "../core/jsonFile.js";
 import { safeFileName } from "../core/fileName.js";
 import path from "node:path";
+import { emailOf, uniqueNames } from "../connectors/gmail/mime.js";
 import { intakeAddress } from "../connectors/homebase/types.js";
-import type { Message } from "../connectors/gmail/types.js";
+import type { Message, ThreadSummary } from "../connectors/gmail/types.js";
 import type { Hub } from "../hub.js";
+import { stripQuoted } from "./conversation.js";
 import { isAutomated } from "./reminders.js";
 import { noteMessages } from "./contacts.js";
 
@@ -28,6 +30,8 @@ export interface Unfiled {
   /** Its attachments' names. */
   files?: string[];
   candidates: { jobNumber: number; name: string }[];
+  /** Why it's here when the job was known: Gmail refused to forward it. */
+  why?: string;
 }
 
 /** The first few lines someone actually wrote: no quoted earlier emails, no signature, spaces tidied. */
@@ -46,6 +50,10 @@ interface State {
   filed: Record<string, { jobNumber: number; at: string }>;
   unfiled: Unfiled[];
   since?: string;
+  /** When the inbox was last looked at all the way through; the next look goes back at least that far. */
+  lastChecked?: string;
+  /** Emails that couldn't be filed: how often it was tried. */
+  failed?: Record<string, number>;
 }
 
 const FILED_LABEL = "Filed in Homebase";
@@ -62,7 +70,32 @@ function save(hub: Hub, s: State) {
   writeJson(stateFile(hub), s, 2);
 }
 
-const addr = (s: string) => s.match(/[\w.+-]+@[\w.-]+/)?.[0]?.toLowerCase() ?? "";
+/** Changes inbox.json as it is right now: the inbox check takes a while, and Hunter files and dismisses meanwhile. */
+function change(hub: Hub, f: (s: State) => void) {
+  const s = inboxState(hub);
+  f(s);
+  save(hub, s);
+}
+
+const addr = emailOf;
+
+/**
+ * Every conversation matching a search since the last complete look: 3 days normally, further back (up to 30 days)
+ * when Keystone has been closed longer, and every page of the results, not just the first.
+ */
+export async function threadsSince(hub: Hub, q: string, lastChecked: string | undefined, now = Date.now()): Promise<ThreadSummary[]> {
+  const away = lastChecked ? (now - Date.parse(lastChecked)) / 864e5 : 0;
+  const days = Math.min(30, Math.max(3, Math.ceil((away || 0) + 0.25)));
+  const out: ThreadSummary[] = [];
+  let pageToken: string | undefined;
+  for (let page = 0; page < 25; page++) {
+    const r = await hub.gmail.listThreads!({ q: `newer_than:${days}d ${q}`, max: 40, pageToken });
+    out.push(...r.threads);
+    pageToken = r.nextPageToken;
+    if (!pageToken) break;
+  }
+  return out;
+}
 
 /** Which job a message is about: a sure match, or the candidates when it isn't sure. */
 export async function matchJob(hub: Hub, m: Message): Promise<{ jobNumber?: number; candidates: { jobNumber: number; name: string }[] }> {
@@ -70,7 +103,13 @@ export async function matchJob(hub: Hub, m: Message): Promise<{ jobNumber?: numb
   const open = new Map(hub.jobs.active().map((j) => [j.jobNumber, j]));
   // 1. A job number written in the email ("#3226", "job 3226", "3226 - Augustine").
   // (A bare number at the start of a line only counts as "3226 - Augustine": "6924 Sierra Meadows Dr" is an address.)
-  for (const x of text.matchAll(/(?:#|\bjob\s*#?\s*)(\d{4})\b|^(\d{4})\s*[-–—]\s*[A-Za-z]/gim)) { const n = Number(x[1] ?? x[2]); if (open.has(n)) return { jobNumber: n, candidates: [] }; }
+  // Several different ones ("estimates for #3226 and #3212"): Hunter picks.
+  // (What the sender wrote comes first: another job's number in the earlier emails quoted below it doesn't count.)
+  const numbers = (s: string) => [...new Set([...s.matchAll(/(?:#|\bjob\s*#?\s*)(\d{4})\b|^(\d{4})\s*[-–—]\s*[A-Za-z]/gim)].map((x) => Number(x[1] ?? x[2])))].filter((n) => open.has(n));
+  const fresh = numbers(`${m.subject}\n${stripQuoted(m.body)}`);
+  const named = fresh.length ? fresh : numbers(text);
+  if (named.length === 1) return { jobNumber: named[0], candidates: [] };
+  if (named.length > 1) return { candidates: named.map((n) => ({ jobNumber: n, name: open.get(n)!.name })) };
   // 2. A claim number on exactly one job.
   const norm = (s: string) => s.replace(/[\s-]/g, "").toLowerCase();
   const t = norm(text);
@@ -110,12 +149,14 @@ export async function fileMessage(hub: Hub, threadId: string, messageId: string,
   const t = await hub.gmail.getThread(threadId);
   const m = t.messages.find((x) => x.id === messageId);
   if (!m) throw new Error("That email isn't in the thread any more.");
-  const dir = hub.jobs.path(jobNumber, "email", "attachments", safeFileName(`${m.date.slice(0, 10)} ${m.subject.replace(/[<>:"/\\|?*]/g, "").slice(0, 60)}`, "email"));
+  const dir = hub.jobs.path(jobNumber, "email", "attachments", safeFileName(`${m.date.slice(0, 10)} ${m.subject.replace(/[<>:"/\\|?*]/g, "").slice(0, 60)} (${m.id.slice(-6)})`, "email"));
+  // (Its own folder: a second email the same day with the same subject has pictures by the same names.)
   const files: string[] = [];
   if (m.attachments.length && hub.gmail.attachment) {
     mkdirSync(dir, { recursive: true });
-    for (const a of m.attachments) {
-      const f = path.join(dir, safeFileName(a.filename));
+    const names = uniqueNames(m.attachments.map((a) => safeFileName(a.filename)));
+    for (const [i, a] of m.attachments.entries()) {
+      const f = path.join(dir, names[i]);
       if (!existsSync(f)) writeFileSync(f, await hub.gmail.attachment(m.id, a.id));
       files.push(f);
     }
@@ -127,59 +168,90 @@ export async function fileMessage(hub: Hub, threadId: string, messageId: string,
   await hub.gmail.send({ to: [intakeAddress(jobNumber)], bcc: [], subject: `Fwd: ${m.subject}`, body, attachments: files });
   const label = await hub.gmail.ensureLabel?.(FILED_LABEL).catch(() => undefined);
   if (label) await hub.gmail.modifyThread?.(threadId, { add: [label] }).catch(() => {});
-  const s = inboxState(hub);
-  s.filed[messageId] = { jobNumber, at: new Date().toISOString() };
-  s.unfiled = s.unfiled.filter((u) => u.messageId !== messageId);
-  save(hub, s);
+  change(hub, (s) => {
+    s.filed[messageId] = { jobNumber, at: new Date().toISOString() };
+    s.unfiled = s.unfiled.filter((u) => u.messageId !== messageId);
+    if (s.failed) delete s.failed[messageId];
+  });
   if (hub.jobs.exists(jobNumber)) hub.jobs.log(jobNumber, `Filed email from ${m.from}: ${m.subject}${files.length ? ` (${files.length} attachment${files.length === 1 ? "" : "s"})` : ""}`);
   return files;
 }
 
-/** Looks at the last few days of incoming mail and files what it can. Run by the background sync. */
-export async function autoFile(hub: Hub): Promise<{ filed: { jobNumber: number; subject: string }[]; unfiled: number }> {
-  const out = { filed: [] as { jobNumber: number; subject: string }[], unfiled: 0 };
+/** Tries at filing one email before it's handed to Hunter instead. */
+const FILE_TRIES = 3;
+
+/**
+ * Looks at incoming mail since the last complete look and files what it can. Run by the background sync. An email
+ * that can't be filed never holds up the others: it's tried again at the next checks, then listed to file by hand
+ * (`stuck` names the ones listed this time).
+ */
+export async function autoFile(hub: Hub): Promise<{ filed: { jobNumber: number; subject: string }[]; unfiled: number; stuck: { subject: string; why: string }[] }> {
+  const out = { filed: [] as { jobNumber: number; subject: string }[], unfiled: 0, stuck: [] as { subject: string; why: string }[] };
   if (hub.gmail.kind !== "google" || !hub.gmail.listThreads || !(hub.gmail.fullAccess?.() ?? false)) return out;
-  const s = inboxState(hub);
+  const started = new Date().toISOString();
   // Start from when auto-filing was first switched on, so old mail isn't forwarded in bulk.
-  s.since ??= new Date().toISOString();
+  if (!inboxState(hub).since) change(hub, (s) => { s.since ??= started; });
+  const { since, lastChecked, unfiled: listed } = inboxState(hub);
   // Emails listed before the list showed what they say: read their start once so they can be filed at a glance.
-  for (const u of s.unfiled.filter((x) => x.snippet === undefined).slice(0, 25)) {
-    const m = (await hub.gmail.getThread(u.threadId).catch(() => null))?.messages.find((x) => x.id === u.messageId);
-    u.snippet = m ? emailSnippet(m.body) : "";
-    u.files = m ? (m.attachments ?? []).map((a) => a.filename).filter(Boolean).slice(0, 6) : [];
+  for (const old of listed.filter((x) => x.snippet === undefined).slice(0, 25)) {
+    const m = (await hub.gmail.getThread(old.threadId).catch(() => null))?.messages.find((x) => x.id === old.messageId);
+    change(hub, (s) => {
+      const u = s.unfiled.find((x) => x.messageId === old.messageId);
+      if (!u) return;
+      u.snippet = m ? emailSnippet(m.body) : "";
+      u.files = m ? (m.attachments ?? []).map((a) => a.filename).filter(Boolean).slice(0, 6) : [];
+    });
   }
-  save(hub, s);
   const me = hub.cfg.gmail.address.toLowerCase();
-  const { threads } = await hub.gmail.listThreads({ q: "newer_than:3d -from:me -in:sent -in:chats", max: 40 });
-  for (const th of threads) {
+  const list = (m: Message, threadId: string, candidates: Unfiled["candidates"], why?: string) => change(hub, (s) => {
+    // Hunter may have dealt with it while this was running.
+    if (s.filed[m.id] || s.unfiled.some((u) => u.messageId === m.id)) return;
+    s.unfiled.push({ messageId: m.id, threadId, from: m.from, subject: m.subject, at: m.date, snippet: emailSnippet(m.body), files: (m.attachments ?? []).map((a) => a.filename).filter(Boolean).slice(0, 6), candidates: candidates.slice(0, 4), ...(why ? { why } : {}) });
+    if (s.failed) delete s.failed[m.id];
+  });
+  let complete = true;
+  for (const th of await threadsSince(hub, "-from:me -in:sent -in:chats", lastChecked)) {
     const t = await hub.gmail.getThread(th.id, th.historyId).catch(() => null);
+    if (!t) complete = false; // couldn't be read: the next look still covers it
     if (t) noteMessages(hub, t.messages);
     for (const m of t?.messages ?? []) {
+      const s = inboxState(hub);
       if (s.filed[m.id] || s.unfiled.some((u) => u.messageId === m.id)) continue;
-      if (new Date(m.date) < new Date(s.since!)) continue;
+      if (new Date(m.date) < new Date(since!)) continue;
       if (addr(m.from) === me || isAutomated(m.from, "", m.subject)) continue;
       if ([...m.to, ...m.cc].some((a) => /office\+\d+@forefrontteam\.com/i.test(a))) {
-        s.filed[m.id] = { jobNumber: Number([...m.to, ...m.cc].join(" ").match(/office\+(\d+)@/i)?.[1] ?? 0), at: new Date().toISOString() };
+        change(hub, (x) => { x.filed[m.id] = { jobNumber: Number([...m.to, ...m.cc].join(" ").match(/office\+(\d+)@/i)?.[1] ?? 0), at: new Date().toISOString() }; });
         continue; // Homebase already has it
       }
-      const match = await matchJob(hub, m);
-      if (match.jobNumber) {
-        await fileMessage(hub, th.id, m.id, match.jobNumber);
-        out.filed.push({ jobNumber: match.jobNumber, subject: m.subject });
-        Object.assign(s, inboxState(hub));
-      } else if (match.candidates.length) {
-        s.unfiled.push({ messageId: m.id, threadId: th.id, from: m.from, subject: m.subject, at: m.date, snippet: emailSnippet(m.body), files: (m.attachments ?? []).map((a) => a.filename).filter(Boolean).slice(0, 6), candidates: match.candidates.slice(0, 4) });
+      let match: Awaited<ReturnType<typeof matchJob>> = { candidates: [] };
+      try {
+        match = await matchJob(hub, m);
+        if (match.jobNumber) {
+          // (Filed or dismissed by hand while the job was being looked up.)
+          if (inboxState(hub).filed[m.id]) continue;
+          await fileMessage(hub, th.id, m.id, match.jobNumber);
+          out.filed.push({ jobNumber: match.jobNumber, subject: m.subject });
+        } else if (match.candidates.length) list(m, th.id, match.candidates);
+      } catch (e) {
+        const why = (e as Error).message;
+        console.error(`auto-file "${m.subject}":`, why);
+        let tries = 0;
+        change(hub, (x) => { x.failed = { ...x.failed, [m.id]: (tries = (x.failed?.[m.id] ?? 0) + 1) }; });
+        if (tries < FILE_TRIES) { complete = false; continue; }
+        const n = match.jobNumber;
+        list(m, th.id, n ? [{ jobNumber: n, name: hub.jobs.exists(n) ? hub.jobs.get(n).name : `#${n}` }] : match.candidates, `Couldn't be filed on its own: ${why}`);
+        out.stuck.push({ subject: m.subject, why });
       }
     }
   }
-  save(hub, s);
-  out.unfiled = s.unfiled.length;
+  if (complete) change(hub, (s) => { s.lastChecked = started; });
+  out.unfiled = inboxState(hub).unfiled.length;
   return out;
 }
 
 export function dismissUnfiled(hub: Hub, messageId: string) {
-  const s = inboxState(hub);
-  s.unfiled = s.unfiled.filter((u) => u.messageId !== messageId);
-  s.filed[messageId] = { jobNumber: 0, at: new Date().toISOString() };
-  save(hub, s);
+  change(hub, (s) => {
+    s.unfiled = s.unfiled.filter((u) => u.messageId !== messageId);
+    s.filed[messageId] = { jobNumber: 0, at: new Date().toISOString() };
+  });
 }

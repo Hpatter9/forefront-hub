@@ -123,7 +123,7 @@ export function flushContacts(hub: Hub) {
   save(hub, true);
 }
 
-const addr = (s: string) => s.match(/[\w.+-]+@[\w.-]+\.\w+/)?.[0]?.toLowerCase() ?? "";
+const addr = (s: string) => s.match(/[\w+][\w.+'-]*@[\w.-]+\.\w+/)?.[0]?.toLowerCase() ?? "";
 const nameOf = (s: string) => s.replace(/<.*>/, "").replace(/["']/g, "").trim();
 const digits = (p: string) => p.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
 export const fmtPhone = (p: string) => {
