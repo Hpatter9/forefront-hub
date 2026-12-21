@@ -23,7 +23,7 @@ import { briefItems, REMINDER_GROUPS, reminders, waitingOn, waitingWhy } from ".
 import { checkEmailButtons } from "../workflows/briefEmails.js";
 import { replyReferences } from "../workflows/conversation.js";
 import { huddleAdd, huddleClearDone, huddleList, huddleRemove, huddleUpdate } from "../workflows/huddle.js";
-import { STAGES } from "../core/job.js";
+import { STAGES, type Job } from "../core/job.js";
 import { TemplateWriter, type Recipient } from "../workflows/writer.js";
 import { autoFile, dismissUnfiled, fileMessage, inboxState } from "../workflows/inbox.js";
 import { addFile } from "../workflows/uploads.js";
@@ -105,8 +105,9 @@ function task(label: string, job: number | undefined, fn: () => Promise<unknown>
   bus.emit({ type: "task", id, state: "running", label, job });
   currentJob = job;
   fn()
-    .then(() => {
-      bus.emit({ type: "task", id, state: "done", label, job });
+    .then((r) => {
+      // false = he said No on its card: the page keeps what he typed.
+      bus.emit({ type: "task", id, state: "done", label, job, ...(r === false ? { declined: true } : {}) });
       if (after) bus.emit({ type: "changed", job, what: after });
     })
     .catch((e) => {
@@ -513,7 +514,9 @@ const server = http.createServer(async (req, res) => {
       const named = jobs.map((j) => ({ ...j, name: local.get(j.jobNumber)?.customer.company ? local.get(j.jobNumber)!.name : j.name, company: local.get(j.jobNumber)?.customer.company || "" }));
       // "LCP Development: 5925 E Evans", "McCandless: 19 Foxtail": PM jobs and repeat customers told apart by street.
       const labels = jobLabels(named);
-      return send(res, 200, named.map((j) => ({ ...j, label: labels.get(j.jobNumber) ?? j.name, flags: [...new Set(rem.filter((r) => r.jobNumber === j.jobNumber).map((r) => r.kind))], lastTouchAt: local.get(j.jobNumber)?.pulse.lastTouchAt || null })));
+      // Who's on each job (names, emails, phones), so the page's search finds a job by its people.
+      const people = (j?: Job) => (j ? [j.customer, j.adjuster, j.occupant].flatMap((p) => [p?.name, p?.attention, p?.company, p?.email, p?.phone]).filter((x): x is string => !!x) : []);
+      return send(res, 200, named.map((j) => ({ ...j, label: labels.get(j.jobNumber) ?? j.name, flags: [...new Set(rem.filter((r) => r.jobNumber === j.jobNumber).map((r) => r.kind))], lastTouchAt: local.get(j.jobNumber)?.pulse.lastTouchAt || null, find: people(local.get(j.jobNumber)) })));
     }
     if (p === "/api/accounts") return send(res, 200, (await hub.homebase.searchAccounts?.(q("q"), q("kind") || undefined)) ?? []);
 
@@ -669,7 +672,7 @@ const server = http.createServer(async (req, res) => {
         if (!text) return send(res, 400, { error: "Write the reply first." });
         if (!hub.homebase.replyNote) return send(res, 400, { error: "This Homebase connection can't reply to notes." });
         return send(res, 202, task(`Reply to a note on #${n}`, n, async () => {
-          if (!(await approver.confirm(`Post this reply on the Notes tab of Homebase #${n}?`, [text]))) return hub.say("Not posted.");
+          if (!(await approver.confirm(`Post this reply on the Notes tab of Homebase #${n}?`, [text]))) { hub.say("Not posted."); return false; }
           await hub.homebase.replyNote!(n, rn[1], text);
           hub.jobs.log(n, `Homebase note reply: ${text.slice(0, 80)}`);
           hub.say(`Replied on Homebase #${n}.`);
@@ -703,14 +706,15 @@ const server = http.createServer(async (req, res) => {
           return send(res, 202, task(`Update ${b.name ?? "contact"}`, n, () => editContact(hub, n, b.contactId, b.name ?? "contact", { first: b.first || undefined, last: b.last || undefined, email: b.email || undefined, phone: b.phone || undefined }), "job"));
         case "note":
           return send(res, 202, task(`Add a note to #${n}`, n, async () => {
-            if (!(await approver.confirm(`Add this note to Homebase #${n}?`, [b.body]))) return hub.say("Not added.");
-            await hub.homebase.addNote(n, { kind: "note", body: b.body });
-            hub.jobs.log(n, `Homebase note: ${String(b.body).slice(0, 80)}`);
+            const text = await approver.confirmText(`Add this note to Homebase #${n}?`, [], String(b.body ?? "")); // he can fix a typo on the card
+            if (!text) { hub.say("Not added."); return false; }
+            await hub.homebase.addNote(n, { kind: "note", body: text });
+            hub.jobs.log(n, `Homebase note: ${text.slice(0, 80)}`);
             hub.say(`Added the note to Homebase #${n}.`);
           }, "timeline"));
         case "log":
           return send(res, 202, task(`Log a ${b.kind} on #${n}`, n, async () => {
-            if (!(await approver.confirm(`Add this ${b.kind} to Homebase #${n}?`, [b.body, b.who ? `with ${b.who}` : ""].filter(Boolean)))) return hub.say("Not logged.");
+            if (!(await approver.confirm(`Add this ${b.kind} to Homebase #${n}?`, [b.body, b.who ? `with ${b.who}` : ""].filter(Boolean)))) { hub.say("Not logged."); return false; }
             await hub.homebase.addNote(n, { kind: b.kind, body: b.body, who: b.who || undefined, direction: b.direction });
             hub.jobs.log(n, `Homebase ${b.kind}: ${String(b.body).slice(0, 80)}`);
             hub.say(`Logged the ${b.kind} on Homebase #${n}.`);
@@ -965,7 +969,7 @@ const server = http.createServer(async (req, res) => {
       const saving = b.unchanged && b.draftId ? Promise.resolve({ draftId: String(b.draftId) }) : saveCompose(hub, b);
       saving.catch(() => {}); // a failed save is reported below, after the card
       const names = [...(b.keep ?? []), ...(b.attachments ?? []).map((a: { path?: string; upload?: string; name?: string }) => path.basename(String(a.name ?? a.path ?? a.upload ?? "")))];
-      task(`Send "${b.subject ?? ""}"`, job, async () => {
+      const sending = task(`Send "${b.subject ?? ""}"`, job, async () => {
         const lines = [to.length ? `To: ${to.join(", ")}` : "", cc.length ? `Cc: ${cc.join(", ")}` : "", bcc.length ? `Bcc: ${bcc.join(", ")}` : "", `Subject: ${b.subject ?? ""}`, names.length ? `Attached: ${names.join(", ")}` : ""].filter(Boolean);
         const yes = await approver.confirm("Send this email now?", lines);
         const saved = await saving.catch((e: Error) => { throw new Error(`The email couldn't be saved to Gmail, so it wasn't sent: ${e.message}`); });
@@ -981,7 +985,7 @@ const server = http.createServer(async (req, res) => {
           await noteAfter(job, "email", `To ${to.join(", ")}${cc.length ? `, cc ${cc.join(", ")}` : ""}\nSubject: ${b.subject ?? ""}\n\n${b.body ?? ""}`);
         }
       }, "mail");
-      return send(res, 202, { ok: true });
+      return send(res, 202, { ok: true, ...sending }); // the page keeps the text until this task is over
     }
     if (p === "/api/mail/send" && req.method === "POST") {
       const b = await body(req);

@@ -93,8 +93,17 @@
   :root[data-layout="top"] .navlabel, :root[data-layout="top"] .recent, :root[data-layout="top"] .side-nav > .zgrip, :root[data-layout="top"] .zmenu[data-zone-toggle="nav"] { display: none !important; }
   :root[data-layout="top"] .mini { margin: 0 !important; padding: 4px 8px; grid-template-columns: 30px minmax(0, 150px) auto; }
   :root[data-layout="top"] .mini img { width: 30px; height: 30px; }
-  :root[data-layout="top"] .side-search { padding: 0; width: 190px; }
-  :root[data-layout="top"] .side-foot { padding: 0 6px 0 0; align-items: center; gap: 10px; }
+  :root[data-layout="top"] .side-search { padding: 0; width: 210px; }
+  :root[data-layout="top"] .side-search input { padding: 5px 10px; }
+  /* Colors, menu place, text size and game mode sit behind one Settings button. */
+  :root[data-layout="side"] #setbtn { display: none; }
+  .setwrap { position: relative; }
+  :root[data-layout="top"] .side-foot { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; display: grid; justify-items: start; gap: 10px; width: 210px; padding: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+  :root[data-layout="top"] .side-foot[hidden] { display: none; }
+  :root[data-layout="top"] .side-foot .tsize { margin-left: 0; }
+  /* Not enough width for the menu's words: icons only (the name shows when the mouse rests on one). */
+  :root[data-layout="top"] .side-nav.tight nav.tabs .nm { display: none; }
+  :root[data-layout="top"] .side-nav.tight nav.tabs button { padding: 14px 11px 11px; }
   :root[data-layout="top"] .side-foot button { color: var(--muted); }
   :root[data-layout="top"] .side-foot .tsize button { color: var(--ink); border-color: var(--line); }
   :root[data-layout="top"] .topbar { min-height: 42px; padding-left: 28px; }
@@ -492,6 +501,7 @@
   .conlast { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
   .conwrap.open .conlast { visibility: hidden; }
   .conwrap:not(.open) .console, .conwrap:not(.open) .congrip { display: none; }
+  .conlast.t-err { color: var(--bad); }
   .console .t-run { color: var(--link); } .console .t-ok { color: var(--ok); } .console .t-err { color: var(--bad); }
   .attached { display: flex; gap: 6px; flex-wrap: wrap; }
 
@@ -968,6 +978,7 @@
       <span class="small muted" id="syncstate"></span>
       <button class="topbtn" id="syncnow" type="button" title="Refresh every job folder from Homebase (also runs every 15 minutes)">Sync now</button>
       <button class="topbtn" id="playerbtn" type="button" title="Quick player: Spotify links and Audible">♪ Player</button>
+      <span class="setwrap" id="setwrap"><button class="topbtn" id="setbtn" type="button" aria-expanded="false" title="Colors, menu, text size and game mode">Settings</button></span>
     </div>
   </div>
 
@@ -987,7 +998,7 @@
     <div class="split">
       <aside>
         <div class="pad">
-          <input type="search" id="q" placeholder="Search name, street or job #">
+          <input type="search" id="q" placeholder="Search name, street, claim, job #">
           <div class="row">
             <select id="stage" style="flex:1"><option value="">All stages</option></select>
             <select id="sort" style="width:auto"><option value="days">Days in stage</option><option value="touch">Last touched</option><option value="num">Job #</option><option value="amt">Proposal $</option></select>
@@ -1106,38 +1117,38 @@
   <div class="foot"><button class="btn" id="ap-later" hidden title="Keep it in To review and answer it later">Later</button><span style="flex:1"></span><button class="btn" id="ap-no">No</button><button class="btn" id="ap-send" hidden>Send my answer</button><button class="btn primary" id="ap-yes">Yes, go ahead</button></div></dialog>
 
 <dialog id="sendoff"><form method="dialog"><div class="in">
-  <h4>Draft the send-off</h4>
+  <h4>Draft the send-off: <span id="so-job"></span></h4>
   <div class="banner">Creates Gmail <b>drafts</b>, BCC'd to <span id="so-bcc"></span>. You send them.</div>
   <label class="row"><input type="checkbox" id="so-home" checked> Homeowner: Reconstruction Estimate</label>
-  <label class="row"><input type="checkbox" id="so-adj"> Adjuster: Xactimate Estimate + photo report</label>
+  <label class="row"><input type="checkbox" id="so-adj"> Adjuster: <span id="so-adjfile">Itemized Estimate</span> + photo report</label>
   <p class="small muted" id="so-missing"></p>
-  </div><div class="foot"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="go">Create drafts</button></div></form></dialog>
+  </div><div class="foot"><button class="btn" type="button" data-close="cancel">Cancel</button><button class="btn primary" value="go">Create drafts</button></div></form></dialog>
 
 <dialog id="budgetdlg"><form method="dialog"><div class="in" style="min-width:min(520px,90vw)">
   <h4>API budget this month</h4>
   <div id="bd-lines"></div>
   <details id="bd-rates" class="small" style="margin-top:10px"><summary>Gemini prices Keystone uses</summary><div id="bd-models" style="margin-top:6px"></div></details>
   <p class="small muted" id="bd-note"></p>
-  </div><div class="foot"><button class="btn" value="cancel">Close</button><button class="btn primary" value="go" id="bd-save">Save budgets</button></div></form></dialog>
+  </div><div class="foot"><button class="btn" type="button" data-close="cancel">Close</button><button class="btn primary" value="go" id="bd-save">Save budgets</button></div></form></dialog>
 <dialog id="logdlg"><form method="dialog"><div class="in">
   <h4>Log a call</h4>
   <div class="row"><select id="lg-dir" style="width:auto"><option>Outbound</option><option>Inbound</option></select><input type="text" id="lg-who" placeholder="With (e.g. Eileen Brandt)" style="flex:1"></div>
-  <textarea id="lg-body" rows="4" placeholder="First line is the subject on Homebase's Activity tab"></textarea>
+  <textarea id="lg-body" rows="4" required placeholder="First line is the subject on Homebase's Activity tab"></textarea>
   <p class="small muted">The AI will offer a one-line note for the job's feed afterwards.</p>
-  </div><div class="foot"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="go">Log it</button></div></form></dialog>
+  </div><div class="foot"><button class="btn" type="button" data-close="cancel">Cancel</button><button class="btn primary" value="go">Log it</button></div></form></dialog>
 
 <dialog id="adjdlg"><form method="dialog"><div class="in">
   <h4>Adjuster <span id="adj-slot"></span></h4>
   <div class="fgrid"><label>First name<input type="text" id="adj-first"></label><label>Last name<input type="text" id="adj-last"></label><label>Email<input type="email" id="adj-email"></label><label>Phone<input type="text" id="adj-phone"></label></div>
   <p class="small muted">Adds them in Homebase (or uses the person Homebase already has by that name) and puts them on the job.</p>
-  </div><div class="foot"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="go">Save to Homebase</button></div></form></dialog>
+  </div><div class="foot"><button class="btn" type="button" data-close="cancel">Cancel</button><button class="btn primary" value="go">Save to Homebase</button></div></form></dialog>
 
 <dialog id="filedlg"><form method="dialog"><div class="in">
   <h4>Add <span id="fd-count"></span> to a job</h4>
   <div class="small muted" id="fd-names"></div>
   <select id="fd-job"></select>
   <label class="row"><input type="checkbox" id="fd-hb" checked> Also add to the job's Documents in Homebase (you'll OK each one)</label>
-  </div><div class="foot"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="go">Add</button></div></form></dialog>
+  </div><div class="foot"><button class="btn" type="button" data-close="cancel">Cancel</button><button class="btn primary" value="go">Add</button></div></form></dialog>
 <div class="player" id="player" hidden>
   <div class="bar"><b>Player</b><button class="btn small" id="pl-min" type="button">Hide</button><button class="btn small" id="pl-close" type="button" aria-label="Close player">✕</button></div>
   <iframe id="pl-spotify" title="Spotify" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy" hidden></iframe>
@@ -1150,12 +1161,13 @@
 </div>
 <div class="dropzone" id="dropzone" hidden><div>Drop to add to <span id="dz-target">a job</span></div></div>
 
-<dialog id="evdlg"><form method="dialog" id="evform"><div class="in">
+<dialog id="evdlg"><form method="dialog" id="evform" novalidate><div class="in">
   <h4 id="ev-h">New event</h4>
   <input type="text" id="ev-title" placeholder="Title (e.g. Scope walk #3226 Augustine)">
   <div class="fgrid">
     <label>Date<input type="date" id="ev-date"></label>
     <label>Start<input type="time" id="ev-start" step="900"></label>
+    <label>End date<input type="date" id="ev-date2"></label>
     <label>End<input type="time" id="ev-end" step="900"></label>
     <label style="align-self:end"><span class="row"><input type="checkbox" id="ev-allday" style="width:auto"> All day</span></label>
     <label>Job<select id="ev-job"><option value="">(none)</option></select></label>
@@ -1167,7 +1179,7 @@
   </div>
   <div class="small muted" id="ev-meta"></div>
   <input type="hidden" id="ev-id"><input type="hidden" id="ev-calid">
-  </div><div class="foot"><button class="btn" value="delete" id="ev-del">Delete</button><button class="btn" type="button" id="ev-hide" style="margin-right:auto" title="Hide it in Keystone only. Google Calendar and everyone who looks at your calendar still see it.">Hide on my screen</button><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="save">Save</button></div></form></dialog>
+  </div><div class="foot"><button class="btn" type="button" data-close="delete" id="ev-del">Delete</button><button class="btn" type="button" id="ev-hide" style="margin-right:auto" title="Hide it in Keystone only. Google Calendar and everyone who looks at your calendar still see it.">Hide on my screen</button><button class="btn" type="button" data-close="cancel">Cancel</button><button class="btn primary" value="save">Save</button></div></form></dialog>
 
 <dialog id="taskdlg"><form method="dialog"><div class="in">
   <h4 id="tk-h">Task</h4>
@@ -1175,7 +1187,7 @@
   <div class="fgrid"><label>Due<input type="date" id="tk-ddue"></label><label>List<select id="tk-lists"></select></label><label style="align-self:end"><span class="row"><input type="checkbox" id="tk-done" style="width:auto"> Done</span></label><label class="wide">Notes<textarea id="tk-notes" rows="3"></textarea></label></div>
   <div class="small muted" id="tk-meta"></div><span class="small muted">Saved straight to Google Tasks, so it's on your phone too.</span>
   <input type="hidden" id="tk-id"><input type="hidden" id="tk-list">
-  </div><div class="foot"><button class="btn" value="delete" id="tk-del" style="margin-right:auto">Delete</button><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="save">Save</button></div></form></dialog>
+  </div><div class="foot"><button class="btn" type="button" data-close="delete" id="tk-del" style="margin-right:auto">Delete</button><button class="btn" type="button" data-close="cancel">Cancel</button><button class="btn primary" value="save">Save</button></div></form></dialog>
 
 <dialog id="composedlg" class="gcomp"><div class="gc-form">
   <div class="gc-grip" id="cp-grip" title="Drag to resize"></div>
@@ -1195,28 +1207,78 @@ const fmtWhen = (d) => { if (!d) return ""; const t = new Date(d); const today =
 const ZOOM = () => parseFloat(document.documentElement.style.zoom) || 1;
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem("hub:" + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem("hub:" + k, JSON.stringify(v)); } catch {} } };
 
+// Enter in a box presses the dialog's one real button (Save, Log it...); Cancel and Delete only work when clicked.
+// Esc closes as a Cancel (a dialog otherwise remembers how it was closed last time, and would save again).
+document.addEventListener("click", (e) => { const b = e.target.closest("dialog [data-close]"); if (b) b.closest("dialog").close(b.dataset.close); });
+$$("dialog").forEach((d) => d.addEventListener("cancel", () => { d.returnValue = "cancel"; }));
+
+/** A box whose save didn't go through comes back with everything still typed in it. */
+function reopenBox(sel, how, err) {
+  log(err.message, "t-err", true); snack(`That didn't save: ${err.message}`);
+  if (how !== "cancel" && !$(sel).open) $(sel).showModal();
+}
+
 let status = {}, meta = { fields: [], sections: [], vocab: {}, reminderGroups: [] }, jobs = [], selected = store.get("job", null), view = null, jobTab = store.get("jobtab", "overview");
 
 async function api(path, opts = {}) {
   const r = await fetch(path, { ...opts, headers: { "Content-Type": "application/json" }, body: opts.body ? JSON.stringify(opts.body) : undefined });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || r.statusText);
+  if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { status: r.status, said: j.error });
   return j;
 }
-function log(text, cls = "") {
+// ---- typed text survives redraws. The page redraws parts of itself on its own (the sync, a timer, a change on the
+// phone); anything typed but not saved has to still be there afterwards.
+const TYPABLE = "input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]), textarea, select";
+/** A box whose content differs from what the page put in it. */
+function isTyped(el) {
+  if (el.tagName !== "SELECT") return el.value !== el.defaultValue;
+  if (el.dataset.sel === "status") return false; // a selection's status saves itself the moment it's picked
+  const d = [...el.options].find((o) => o.defaultSelected) || el.options[0];
+  return el.value !== (d?.value ?? "");
+}
+/** Something is being typed in this part of the page: the cursor is in a box, or a box holds unsaved text (a note's
+ *  text is kept on its own, see keepNote, so it doesn't hold up a redraw once the cursor has left it). */
+const typingIn = (root) => !!root && [...root.querySelectorAll(TYPABLE)].some((el) => (isTyped(el) && !el.dataset.note2) || (el === document.activeElement && el.tagName !== "SELECT"));
+// When he last pressed, typed or left a box: a put-off redraw doesn't land in the middle of a click.
+let handsOn = 0, pressing = false;
+for (const t of ["pointerdown", "keydown", "focusout"]) document.addEventListener(t, () => { handsOn = Date.now(); if (t === "pointerdown") pressing = true; }, true);
+for (const t of ["pointerup", "pointercancel"]) document.addEventListener(t, () => { pressing = false; }, true);
+const boxKey = (el) => el.id || [el.classList[0], el.name, el.dataset.key, el.dataset.addr, el.dataset.walk, el.dataset.thread, el.dataset.msg, el.closest("[data-cat]")?.dataset.cat].map((x) => x || "").join("|");
+const foldKey = (el) => (el.closest(".group") || el.closest(".card") || el.parentElement).querySelector("h3")?.firstChild?.textContent.trim() || "";
+/** Redraws part of the page and puts back what was typed there, where the cursor was, and the opened "Show more" lists. */
+function keepTyped(root, draw) {
+  const kept = [...root.querySelectorAll(TYPABLE)].filter((el) => isTyped(el) || el === document.activeElement).map((el) => {
+    let sel = null; try { sel = el === document.activeElement ? [el.selectionStart, el.selectionEnd] : null; } catch { /* date boxes have no cursor position */ }
+    return { key: boxKey(el), typed: isTyped(el), value: el.value, acct: el.dataset.accountId, focus: el === document.activeElement, sel };
+  });
+  const open = [...root.querySelectorAll(".more-rows:not([hidden])")].map(foldKey);
+  draw();
+  const now = kept.length ? [...root.querySelectorAll(TYPABLE)] : [];
+  const back = [];
+  for (const k of kept) {
+    const el = now.find((x) => boxKey(x) === k.key); if (!el) continue;
+    if (k.typed) { el.value = k.value; if (k.acct !== undefined) el.dataset.accountId = k.acct; back.push(el); }
+    if (k.focus) { el.focus({ preventScroll: true }); if (k.sel && k.sel[0] !== null) try { el.setSelectionRange(...k.sel); } catch { /* no cursor in this kind of box */ } }
+  }
+  for (const m of root.querySelectorAll(".more-rows")) if (open.includes(foldKey(m))) { m.hidden = false; m.nextElementSibling?.matches("[data-do=morerows]") && m.nextElementSibling.remove(); }
+  return back;
+}
+function log(text, cls = "", quiet = false) {
   const c = $("#console"); const d = document.createElement("div"); if (cls) d.className = cls; d.textContent = text; c.appendChild(d); c.scrollTop = c.scrollHeight;
   while (c.childElementCount > 500) c.firstElementChild.remove();
   $("#conwrap").hidden = false; const last = $("#conlast"); last.textContent = text; last.className = "conlast " + cls;
+  // Folded, the box shows only its last line: a problem with something he just pressed also shows as a notice.
+  if (cls === "t-err" && !quiet && !store.get("conOpen", false)) snack(text);
 }
 // Claude's activity box: fold it to one line, drag its top edge to resize, or clear it (remembered).
 function conApply() {
-  const open = store.get("conOpen", true), w = $("#conwrap");
+  const open = store.get("conOpen", false), w = $("#conwrap");
   w.classList.toggle("open", open);
   $("#contoggle").textContent = (open ? "▾" : "▸") + " Activity";
   w.style.setProperty("--con-h", store.get("conH", 150) + "px");
 }
-$("#contoggle").addEventListener("click", () => { store.set("conOpen", !store.get("conOpen", true)); conApply(); $("#console").scrollTop = $("#console").scrollHeight; });
-$("#conclear").addEventListener("click", () => { $("#console").innerHTML = ""; $("#conwrap").hidden = true; });
+$("#contoggle").addEventListener("click", () => { store.set("conOpen", !store.get("conOpen", false)); conApply(); $("#console").scrollTop = $("#console").scrollHeight; });
+$("#conclear").addEventListener("click", () => { $("#console").innerHTML = ""; $("#conwrap").hidden = true; store.set("conOpen", false); conApply(); }); // cleared stays out of the way: the next line comes back folded
 $("#congrip").addEventListener("pointerdown", (e) => {
   e.preventDefault(); const g = e.currentTarget; g.setPointerCapture(e.pointerId); g.classList.add("drag");
   const y0 = e.clientY, h0 = $("#console").getBoundingClientRect().height;
@@ -1252,7 +1314,9 @@ function rememberJob(n, name) {
 function renderRecent() {
   $("#recent").innerHTML = store.get("recent", []).map((x) => `<button type="button" data-do="open" data-n="${x.n}" title="${esc(jobLabel(x.n, x.name))}">⌂ ${esc(jobLabel(x.n, x.name))}</button>`).join("");
 }
-$("#globalq").addEventListener("keydown", (e) => { if (e.key !== "Enter") return; const q = $("#globalq").value.trim(); if (!q) return; if (/^#?\d{4}$/.test(q)) { showTab("jobs"); openJob(Number(q.replace("#", ""))); } else { showTab("jobs"); $("#q").value = q; renderList(); } $("#globalq").value = ""; });
+$("#globalq").addEventListener("keydown", (e) => { if (e.key !== "Enter") return; const q = $("#globalq").value.trim(); if (!q) return; const n = /^#?\d{4}$/.test(q) ? Number(q.replace("#", "")) : 0;
+  // A bare number that isn't a job can be a house number: it's searched for like any other words.
+  if (n && (q.startsWith("#") || !jobs.length || jobs.some((j) => j.jobNumber === n))) { showTab("jobs"); openJob(n); } else { showTab("jobs"); $("#stage").value = ""; $("#q").value = q; renderList(); } $("#globalq").value = ""; });
 $("#logo").addEventListener("click", (e) => { e.preventDefault(); showTab("today"); });
 
 // ============================================================= API budget
@@ -1373,8 +1437,9 @@ const ACTIONS = {
   walk: (r) => `<button class="btn small primary" data-do="bookwalk" data-n="${r.jobNumber}" data-name="${esc(r.name)}" data-addr="${esc(r.detail || "")}">Book the walk</button>`,
   handoff: (r) => r.threadId ? `<button class="btn small primary" data-do="reviewdraft" data-thread="${esc(r.threadId)}" data-n="${r.jobNumber}">Review &amp; send</button>` : `<button class="btn small primary" data-do="handoffcheck">Draft it now</button>`,
   estimate: (r) => `<button class="btn small" data-do="claude" data-p="Start the estimate for job #${r.jobNumber}: check what's in the job folder (DocuSketch files, photos, walk notes, emails and texts) and tell me what's missing before you price it.">Start estimate with Claude</button>`,
-  adjuster: (r) => `<button class="btn small primary" data-do="claude" data-p="Draft a short check-in email to the adjuster on job #${r.jobNumber}, in my voice, asking where they are on their review of our estimate and whether they need anything else from us (photos, measurements, a call). Reply in the existing thread with them if there is one. Gmail draft only.">Draft check-in with ${AI()}</button>`,
-  followup: (r) => `<button class="btn small" data-do="claude" data-p="Draft a short follow-up email for job #${r.jobNumber}'s proposal in my voice (Gmail draft only), to whoever is waiting on it.">Draft follow-up</button>`,
+  // His own wording for these (emailTemplates.ts), opened in the compose window at once: no AI involved.
+  adjuster: (r) => `<button class="btn small primary" data-do="template" data-n="${r.jobNumber}" data-t="adjusterFollowup" title="Opens your check-in email to the adjuster, filled in, to read and send">Write check-in</button>`,
+  followup: (r) => `<button class="btn small primary" data-do="template" data-n="${r.jobNumber}" data-t="homeownerFollowup" title="Opens your follow-up email to the homeowner, filled in, to read and send">Write follow-up</button>`,
   draft: () => `<button class="btn small" data-do="aidrafts">Open drafts</button>`,
   upload: (r) => `<button class="btn small primary" data-do="upload" data-n="${r.jobNumber}">Upload</button>`,
   fix: (r) => r.toStage ? `<button class="btn small primary" data-do="tostage" data-n="${r.jobNumber}" data-stage="${esc(r.toStage)}" title="Moves the job to ${esc(r.toStage)} in Homebase (asks first)">Fix it</button>` : r.fix === "adjuster" ? `<button class="btn small primary" data-do="fixadjuster" data-n="${r.jobNumber}" title="Finds the adjuster in this job's emails and adds them in Homebase (asks first)">Fix it</button>` : `<button class="btn small" data-do="open" data-n="${r.jobNumber}">Open job</button>`,
@@ -1383,11 +1448,16 @@ const ACTIONS = {
 function remRow(r) {
   return `<div class="rem"><div class="l"><div class="ttl"><a href="#" data-do="open" data-n="${r.jobNumber}">${esc(jobLabel(r.jobNumber, r.name))}</a> · ${esc(r.title)}</div><div class="small muted">${esc(r.detail)}${r.detail ? " · " : ""}<span class="stage">${esc(r.stage)}</span>${r.days && r.days < 999 ? ` · ${r.days} day${r.days === 1 ? "" : "s"}` : ""}</div>${r.why ? `<div class="small" style="margin-top:4px"><b>Why:</b> ${esc(r.why)}</div>` : ""}</div><div class="r">${ACTIONS[r.kind]?.(r) ?? ""}${r.key ? `<button class="btn small ghost" data-do="dismiss" data-key="${esc(r.key)}" title="Done, or not for me: take it off the dashboard and the brief (it comes back only if something new happens)">✕</button>` : ""}</div></div>`;
 }
+/** An estimate that's done and hasn't gone out: Send opens the send-off for that job. */
+function finishedRow(x) {
+  const d = daysSince(x.finishedAt);
+  return `<div class="rem"><div class="l"><div class="ttl"><a href="#" data-do="open" data-n="${x.jobNumber}">${esc(jobLabel(x.jobNumber, x.name))}</a> · Finished ${d === null ? "" : d === 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`}</div><div class="small muted">${(x.files || []).map(esc).join(", ")}</div></div><div class="r"><button class="btn small primary" data-do="sendoff" data-n="${x.jobNumber}">Send</button></div></div>`;
+}
 /** At most five rows a group; the rest behind "Show more". */
 const SHOW = 5;
-function groupRows(list) {
-  if (list.length <= SHOW) return list.map(remRow).join("");
-  return list.slice(0, SHOW).map(remRow).join("") + `<div class="more-rows" hidden>${list.slice(SHOW).map(remRow).join("")}</div><button class="linkbtn small" data-do="morerows">Show ${list.length - SHOW} more</button>`;
+function groupRows(list, row = remRow) {
+  if (list.length <= SHOW) return list.map(row).join("");
+  return list.slice(0, SHOW).map(row).join("") + `<div class="more-rows" hidden>${list.slice(SHOW).map(row).join("")}</div><button class="linkbtn small" data-do="morerows">Show ${list.length - SHOW} more</button>`;
 }
 /** Opens a draft (a hand-off, a reply...) in the compose window: change it, Send (asks first) or delete it. */
 async function reviewDraft(threadId, jobN) {
@@ -1403,10 +1473,11 @@ function bookWalk(n, name = "", address = "") {
   const s = new Date(); s.setDate(s.getDate() + (s.getDay() === 5 ? 3 : s.getDay() === 6 ? 2 : 1)); s.setHours(9, 0, 0, 0);
   openEvent({ title: `Scope walk #${n} ${j ? jobLabel(n, j.name) : ""}`.trim(), location: j?.address || "", job: n, start: s.toISOString(), end: new Date(s.getTime() + 3600e3).toISOString() });
 }
-let dashFilter = null;
+let dashFilter = null, todaySeq = 0;
 async function loadToday() {
-  let d;
-  try { d = await api("/api/dashboard"); } catch (e) { $("#today").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  let d; const my = ++todaySeq;
+  // A refresh that fails leaves the dashboard as it was.
+  try { d = await api("/api/dashboard"); } catch (e) { if (my === todaySeq && !$("#today .todayhead")) $("#today").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const t = d.totals;
   const urgent = t.waiting + (d.unfiled?.length || 0);
   $("#todaycount").textContent = urgent; $("#todaycount").hidden = !urgent;
@@ -1416,9 +1487,11 @@ async function loadToday() {
   const max = Math.max(1, ...d.byStage.map((x) => x.count));
   const tile = (k, v, label, hot) => `<button class="tile ${hot && v ? "hot" : ""} ${k && dashFilter === k ? "on" : ""}" data-filter="${k}" type="button"><span class="v">${v}</span><span class="k">${label}</span></button>`;
   const groups = d.groups.filter((g) => by[g.kind]?.length && (!dashFilter || g.kind === dashFilter));
+  const finished = dashFilter ? [] : d.finishedNotSent || [];
   const longDate = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
   const notesCard = await teamNotesCard();
-  $("#today").innerHTML = `
+  if (my !== todaySeq) return; // a newer refresh is on its way
+  keepTyped($("#today"), () => { $("#today").innerHTML = `
     <div class="todayhead"><div style="flex:1;min-width:240px"><h2>Dashboard</h2><div class="dateline">${esc(longDate)} · ${t.open} open jobs${d.lastSync ? ` · synced ${fmtWhen(d.lastSync)}` : ""}</div></div>
       <button class="btn" id="hbnotes" title="Write each Proposal Submitted job's current status into its Proposal Submitted Notes on Homebase (you OK them first)">Update Homebase notes</button>
       <button class="btn primary" id="plan" ${status.agent ? "" : `disabled title='${AI()} is off on this machine'`}>Plan my day with ${AI()}</button></div>
@@ -1439,9 +1512,10 @@ async function loadToday() {
         ${d.walks?.length && !dashFilter ? `<div class="group"><h3>Walk recordings <span class="muted">${d.walks.length} · pick the job, or try again</span></h3><datalist id="dl-jobs">${jobs.map((j) => `<option value="#${j.jobNumber} ${esc(jobLabel(j.jobNumber, j.name))}">`).join("")}</datalist>
           ${d.walks.map((w) => `<div class="rem"><div class="l"><div class="ttl">${esc(w.name)} <span class="muted small">${fmtDate(w.recordedAt)}</span></div><div class="small muted">${w.status === "error" ? `<span style="color:var(--bad)">${esc(w.error || "Couldn't process it")}</span>` : esc((w.summary || "").slice(0, 220))}</div></div><div class="r">${w.status === "needs-job" ? `${(w.candidates || []).map((c) => `<button class="btn small primary" data-walk="${esc(w.id)}" data-walkjob="${c.jobNumber}">${esc(jobLabel(c.jobNumber, c.name))}</button>`).join("")}<input type="text" class="walkpick" data-walk="${esc(w.id)}" list="dl-jobs" placeholder="Job # or name…" style="width:150px"><button class="btn small" data-walk="${esc(w.id)}" data-walkgo="1">File</button>` : `<button class="btn small" data-walk="${esc(w.id)}" data-walkretry="1">Try again</button>`}<button class="btn small" data-walk="${esc(w.id)}" data-walkdrop="1" title="Leave this recording out">Dismiss</button></div></div>`).join("")}</div>` : ""}
         ${d.teamChanges && !dashFilter ? `<div class="group"><h3>Homebase team <span class="muted">${d.teamChanges} job${d.teamChanges === 1 ? "" : "s"} don't have you as Estimator and Shannon as PM</span></h3><div class="rem"><div class="l"><div class="ttl">Set the team on ${d.teamChanges} job${d.teamChanges === 1 ? "" : "s"}</div><div class="small muted">One card lists every change; nothing is written until you say Yes.</div></div><div class="r"><button class="btn small primary" data-do="teamfix">Set the team</button></div></div></div>` : ""}
+        ${finished.length ? `<div class="group"><h3>Finished, not sent <span class="muted">${finished.length} · the estimate is done and hasn't gone out</span></h3>${groupRows(finished, finishedRow)}</div>` : ""}
         ${d.unfiled?.length && (!dashFilter || dashFilter === "reply") ? `<div class="group"><h3>Emails to file <span class="muted">${d.unfiled.length} · couldn't tell which job; pick one</span></h3>
           ${d.unfiled.map((u) => { const who = String(u.from || "").replace(/<.*>/, "").replace(/"/g, "").trim(), em = (String(u.from || "").match(/[\w.+'-]+@[\w.-]+\.\w+/) || [""])[0]; return `<div class="fileme"><div class="fm-top"><b>${esc(who || em)}</b>${who && em ? ` <span class="small muted">${esc(em)}</span>` : ""}<span class="small muted" style="margin-left:auto">${fmtDate(u.at)}</span></div><div class="fm-subj">${esc(u.subject || "(no subject)")}</div>${u.snippet ? `<div class="fm-snip">${esc(u.snippet)}</div>` : `<div class="fm-snip muted">Open it to read the email.</div>`}${u.files?.length ? `<div class="small muted">📎 ${u.files.map(esc).join(", ")}</div>` : ""}<div class="fm-acts"><span class="small muted">File it to:</span>${u.candidates.map((c) => `<button class="btn small primary" data-do="fileto" data-thread="${esc(u.threadId)}" data-msg="${esc(u.messageId)}" data-n="${c.jobNumber}" title="#${c.jobNumber} ${esc(c.name)}">${esc(jobLabel(c.jobNumber, c.name))}</button>`).join("")}<select class="fm-other" data-thread="${esc(u.threadId)}" data-msg="${esc(u.messageId)}"><option value="">${u.candidates.length ? "Another job…" : "Pick the job…"}</option>${jobs.slice().sort((a, b) => jobLabel(a.jobNumber, a.name).localeCompare(jobLabel(b.jobNumber, b.name))).map((j) => `<option value="${j.jobNumber}">${esc(jobLabel(j.jobNumber, j.name))}${j.address ? ` · ${esc(String(j.address).split(",")[0])}` : ""}</option>`).join("")}</select><span style="flex:1"></span><button class="btn small" data-do="thread" data-thread="${esc(u.threadId)}">Open</button><button class="btn small" data-do="notjob" data-msg="${esc(u.messageId)}">Not a job email</button></div></div>`; }).join("")}</div>` : ""}
-        ${groups.map((g) => `<div class="group"><h3>${esc(g.label)} <span class="muted">${by[g.kind].length} · ${esc(g.hint)}</span></h3>${groupRows(by[g.kind])}</div>`).join("") || `<div class="alldone">${d.lastSync || d.folders ? "Nothing is waiting on you." : "The first sync is still running. This fills in when it finishes (about a minute)."}</div>`}
+        ${groups.map((g) => `<div class="group"><h3>${esc(g.label)} <span class="muted">${by[g.kind].length} · ${esc(g.hint)}</span></h3>${groupRows(by[g.kind])}</div>`).join("") || (finished.length || (d.unfiled?.length && !dashFilter)) && " " || `<div class="alldone">${d.lastSync || d.folders ? "Nothing is waiting on you." : "The first sync is still running. This fills in when it finishes (about a minute)."}</div>`}
         </div></div>
       <div class="side">
         ${tasksCard(d)}
@@ -1458,13 +1532,13 @@ async function loadToday() {
         <div class="card"><h3><span><span class="muted small">02</span> Proposals out</span><span class="small muted">largest first</span></h3>
           ${d.proposals.length ? `<table class="tbl"><tbody>${d.proposals.map((x) => `<tr><td><a href="#" data-do="open" data-n="${x.jobNumber}">${esc(jobLabel(x.jobNumber, x.name))}</a>${x.waiting ? ` <span class="tag in">reply</span>` : ""}<div class="small muted">${x.lastTouch ? esc(x.lastTouch) : "no activity"}</div></td><td class="num">${usd(x.amount) || "—"}<div class="small muted">${daysSince(x.lastTouchAt) ?? "?"}d quiet</div></td></tr>`).join("")}</tbody></table>` : `<p class="muted">None out.</p>`}</div>
         <div class="card"><h3><span><span class="muted small">03</span> Waiting on insurance</span><span class="small muted">quietest first</span></h3>
-          ${(d.insurance || []).length ? `<table class="tbl"><tbody>${d.insurance.map((x) => `<tr><td><a href="#" data-do="open" data-n="${x.jobNumber}">${esc(jobLabel(x.jobNumber, x.name))}</a> <span class="small muted">${esc(x.stage)}</span><div class="small">${esc(x.adjuster.name || x.adjuster.email || "Adjuster")}${x.carrier ? ` · ${esc(x.carrier)}` : ""}${x.claimNumber ? ` · ${esc(x.claimNumber)}` : ""}</div><div class="small muted">${esc(x.since)}${x.adjuster.phone ? ` · <a href="tel:${esc(x.adjuster.phone.replace(/[^\d+]/g, ""))}">${esc(x.adjuster.phone)}</a>` : ""}${x.adjuster.email ? ` · <a href="mailto:${esc(x.adjuster.email)}">email</a>` : ""}</div></td><td class="num"><b class="${x.days >= 14 ? "bad" : x.days >= 7 ? "warn" : ""}">${x.days}d</b><div class="small muted">${x.amount ? usd(x.amount).replace(/\.\d\d$/, "") : ""}</div></td></tr>`).join("")}</tbody></table>` : `<p class="muted">Nothing with an adjuster right now.</p>`}</div>
+          ${(d.insurance || []).length ? `<table class="tbl"><tbody>${d.insurance.map((x) => `<tr><td><a href="#" data-do="open" data-n="${x.jobNumber}">${esc(jobLabel(x.jobNumber, x.name))}</a> <span class="small muted">${esc(x.stage)}</span><div class="small">${esc(x.adjuster.name || x.adjuster.email || "Adjuster")}${x.carrier ? ` · ${esc(x.carrier)}` : ""}${x.claimNumber ? ` · ${esc(x.claimNumber)}` : ""}</div><div class="small muted">${esc(x.since)}${x.adjuster.phone ? ` · <a href="tel:${esc(x.adjuster.phone.replace(/[^\d+]/g, ""))}">${esc(x.adjuster.phone)}</a>` : ""}${x.adjuster.email ? `` : ""}</div><button class="linkbtn small" type="button" data-do="template" data-n="${x.jobNumber}" data-t="adjusterFollowup" title="${x.adjuster.email ? `Opens your check-in email to ${esc(x.adjuster.email)}` : "Opens your check-in email. No adjuster email is on the job yet."}">Write check-in</button></td><td class="num"><b class="${x.days >= 14 ? "bad" : x.days >= 7 ? "warn" : ""}">${x.days}d</b><div class="small muted">${x.amount ? usd(x.amount).replace(/\.\d\d$/, "") : ""}</div></td></tr>`).join("")}</tbody></table>` : `<p class="muted">Nothing with an adjuster right now.</p>`}</div>
         ${coverCard(d.covering)}
         ${handoffCard(d.handoffs)}
         <div class="card"><h3><span><span class="muted small">06</span> Recent activity</span></h3>
           ${d.activity.length ? `<ul class="items">${d.activity.map((a) => `<li><a href="#" data-do="open" data-n="${a.jobNumber}">${esc(jobLabel(a.jobNumber, a.name))}</a> <span class="small muted">${fmtWhen(a.at)}</span><div class="small">${esc(a.what)}</div></li>`).join("")}</ul>` : `<p class="muted">Nothing yet. Activity from Keystone shows here.</p>`}</div>
       </div>
-    </div>`;
+    </div>`; });
   $("#plan")?.addEventListener("click", startPlan);
   $("#hbnotes")?.addEventListener("click", async () => {
     try { await api("/api/status-updates", { method: "POST", body: {} }); snack("Writing the current status for each Proposal Submitted job. A card will pop up for your OK in a minute or two."); }
@@ -1488,7 +1562,7 @@ document.addEventListener("click", async (e) => {
     if (b.dataset.do === "open") { showTab("jobs"); openJob(n); }
     if (b.dataset.do === "handled" || b.dataset.do === "notmine") {
       const r = await api(`/api/jobs/${n}/waiting`, { method: "POST", body: { why: b.dataset.do } });
-      const again = () => { loadToday(); if (view?.homebase?.jobNumber === n) openJob(n); };
+      const again = () => { loadToday(); if (view?.homebase?.jobNumber === n) refreshJob(); };
       again();
       snack(b.dataset.do === "handled" ? `#${n} marked handled. It's off your list.` : `#${n} marked not for you. It's off your list.`, async () => { await api(`/api/jobs/${n}/waiting`, { method: "POST", body: { undo: true, ...r } }); again(); });
       return;
@@ -1506,6 +1580,12 @@ document.addEventListener("click", async (e) => {
       await api("/api/dismiss", { method: "POST", body: { key } });
       row?.remove();
       snack("Taken off the dashboard.", async () => { await api("/api/dismiss", { method: "POST", body: { key, undo: true } }); loadToday(); });
+      return;
+    }
+    if (b.dataset.do === "template") { b.disabled = true; try { await openTemplate(n, b.dataset.t); } finally { b.disabled = false; } return; }
+    if (b.dataset.do === "sendoff") {
+      const was = b.textContent; b.disabled = true; b.textContent = "Opening…";
+      try { openSendoff(await api(`/api/jobs/${n}`)); } finally { b.disabled = false; b.textContent = was; }
       return;
     }
     if (b.dataset.do === "morerows") { b.previousElementSibling.hidden = false; b.remove(); return; }
@@ -1532,7 +1612,9 @@ async function loadJobs() {
 }
 function renderList() {
   const q = $("#q").value.trim().toLowerCase(), st = $("#stage").value, sort = $("#sort").value;
-  const rows = jobs.filter((j) => (!st || j.stage === st) && (!q || `${j.jobNumber} ${j.name} ${j.label || ""} ${j.address}`.toLowerCase().includes(q)));
+  const digits = q.replace(/\D/g, ""), phone = /^[\d\s().+-]{7,}$/.test(q) && digits.length >= 7 ? digits.slice(-10) : "";
+  const found = (j) => !q || [j.jobNumber, `#${j.jobNumber}`, j.name, j.label, j.address, j.claimNumber, j.carrier, ...(j.find || [])].some((x) => String(x ?? "").toLowerCase().includes(q)) || (!!phone && (j.find || []).some((x) => String(x).replace(/\D/g, "").includes(phone)));
+  const rows = jobs.filter((j) => (!st || j.stage === st) && found(j));
   const key = { days: (j) => -(daysSince(j.stageSince) ?? -1), touch: (j) => -(daysSince(j.lastTouchAt) ?? 9999), num: (j) => -j.jobNumber, amt: (j) => -(j.proposalAmount ?? 0) }[sort];
   rows.sort((a, b) => key(a) - key(b));
   $("#count").textContent = `${rows.length} job${rows.length === 1 ? "" : "s"}`;
@@ -1543,8 +1625,16 @@ function renderList() {
     return `<div class="job ${j.jobNumber === selected ? "sel" : ""}" data-n="${j.jobNumber}">
       <div class="t"><span class="n">#${j.jobNumber}</span> ${esc(jobLabel(j.jobNumber, j.name))}${dots}</div><div class="amt">${usd(j.proposalAmount)}</div>
       <div class="sub"><span class="stage">${esc(j.stage)}</span> ${esc(j.address.split(",")[0])}</div><div class="days ${old ? "old" : ""}">${d === null ? "" : d + "d"}</div></div>`;
-  }).join("") || `<div class="empty">No jobs match.</div>`;
+  }).join("") || `<div class="empty">No jobs match${st ? ` in ${esc(st)}` : ""}.${q ? `<div class="row" style="justify-content:center;margin-top:10px">${st ? `<button class="btn small" type="button" data-look="stages">Look in every stage</button>` : ""}<button class="btn small" type="button" data-look="people">Search contacts</button><button class="btn small" type="button" data-look="mail">Search mail</button></div>` : ""}</div>`;
 }
+/** Nothing in the job list: the same words in Contacts or in all of Gmail. */
+async function lookElsewhere(where, q) {
+  if (where === "stages") { $("#stage").value = ""; renderList(); return; }
+  if (where === "people") { $("#ppl-q").value = q; showTab("people"); loadPeople(q, true); return; }
+  mailMode = "inbox"; showTab("mail"); applyMailMode();
+  $("#mq").value = q; $("#mq-clear").hidden = false; runMailSearch();
+}
+$("#list").addEventListener("click", (e) => { const b = e.target.closest("[data-look]"); if (b) lookElsewhere(b.dataset.look, $("#q").value.trim()); });
 $("#list").addEventListener("click", (e) => { const el = e.target.closest(".job"); if (el) openJob(Number(el.dataset.n)); });
 ["#q", "#stage", "#sort"].forEach((s) => $(s).addEventListener(s === "#q" ? "input" : "change", renderList));
 
@@ -1553,11 +1643,28 @@ async function openJob(n, keepScroll = false) {
   selected = n; store.set("job", n); renderList();
   $("#placeholder").hidden = true; $("#job").hidden = false;
   if (!keepScroll) $("#job").innerHTML = `<div class="jobhead"><h2>#${n}</h2><span class="muted">Loading…</span></div>`;
-  try { view = await api(`/api/jobs/${n}`); } catch (e) { $("#job").innerHTML = `<div class="empty">Couldn't load #${n}: ${esc(e.message)}</div>`; return; }
-  if (selected !== n) return;
-  renderJob();
-  if (!keepScroll) $("#main").scrollTop = 0;
+  let v; try { v = await api(`/api/jobs/${n}`); } catch (e) { if (selected === n && !keepScroll) $("#job").innerHTML = `<div class="empty">Couldn't load #${n}: ${esc(e.message)}</div>`; return; }
+  if (selected !== n) return; // another job was opened meanwhile
+  view = v;
+  if (keepScroll) redrawJob(); else { jobStale = false; renderJob(); $("#main").scrollTop = 0; }
 }
+/** The open job changed somewhere (a sync, a card answered): redrawn with its new data, never over what's being
+ *  typed. Details keeps the edited boxes on top of the new values; the other tabs wait until the text is saved or cleared. */
+let jobStale = false;
+function redrawJob() {
+  jobStale = false;
+  if ($("#stagepop") && !$("#stagepop").hidden) { jobStale = true; return; } // he's picking a stage
+  if (pressing) { jobStale = true; return; }
+  if (jobTab === "details") {
+    const back = keepTyped($("#job"), renderJob);
+    if (back.length) onDetailInput({ target: back.find((x) => x.dataset.key === "carrier") || back[0] });
+    return;
+  }
+  if (typingIn($("#job"))) { jobStale = true; return; }
+  renderJob();
+}
+const refreshJob = () => { if (view && selected === view.homebase.jobNumber) openJob(selected, true); };
+setInterval(() => { if (jobStale && Date.now() - handsOn > 1500) redrawJob(); }, 1000);
 function renderJob() {
   const { homebase: h, local: l } = view;
   const d = daysSince(h.stageSince);
@@ -1602,7 +1709,7 @@ $("#job").addEventListener("click", async (e) => {
     if (act === "upload") await api(`/api/jobs/${n}/files-upload`, { method: "POST", body: {} });
     if (act === "mocksend") { await api(`/api/jobs/${n}/mock-send`, { method: "POST" }); log(`#${n}: marked the drafts as sent (test mode).`); openJob(n, true); }
     if (act === "sendoff") openSendoff();
-    if (act === "log") $("#logdlg").showModal();
+    if (act === "log") openLog(n);
     if (act === "compose") openCompose({ job: n, to: view.customer?.email || "" });
     if (act === "emailmenu") return emailMenu(b, n);
     if (act === "ccset") {
@@ -1613,7 +1720,7 @@ $("#job").addEventListener("click", async (e) => {
     if (act === "adjuster") openAdjuster(Number(b.dataset.slot));
     if (act === "save") saveDetails();
     if (act === "revert") renderJobTab();
-    if (act === "note") { const t = $("#tl-note").value.trim(); if (t) { await api(`/api/jobs/${n}/note`, { method: "POST", body: { body: t } }); $("#tl-note").value = ""; } }
+    if (act === "note") { const t = $("#tl-note").value.trim(); if (t) await postNote($("#tl-note"), `/api/jobs/${n}/note`, { body: t }); }
     if (act === "embed") { const f = $("#ccembed"); f.hidden = !f.hidden; }
     if (act === "addfiles") { pickTarget = n; $("#filepick").click(); }
     if (act === "schedule") { const st = new Date(); st.setDate(st.getDate() + 1); st.setHours(9, 0, 0, 0); openEvent({ title: `Scope walk #${n} ${view.homebase.name}`, start: st.toISOString(), end: new Date(st.getTime() + 3600e3).toISOString(), location: view.homebase.address, job: n }); }
@@ -1722,11 +1829,13 @@ function onDetailInput(e) {
     carrierTimer = setTimeout(async () => {
       if (i.value.length < 3) return;
       const list = await api(`/api/accounts?kind=Carrier&q=${encodeURIComponent(i.value)}`).catch(() => []);
+      if (!i.isConnected) return; // redrawn meanwhile
       $("#dl-carriers").innerHTML = list.map((a) => `<option value="${esc(a.name)}" data-id="${esc(a.id)}"></option>`).join("");
       const hit = list.find((a) => a.name === i.value);
       i.dataset.accountId = hit ? hit.id : "";
     }, 250);
   }
+  if (!$("#savebtn")) return; // another tab's box
   const orig = JSON.parse($("#jobbody").dataset.orig || "{}");
   let n = 0;
   $$("#details [data-key], #details [data-addr], #details #c-name, #details #c-email, #details #c-phone").forEach((x) => {
@@ -1772,14 +1881,44 @@ function openAdjuster(slot) {
 }
 $("#adjdlg").addEventListener("close", async () => {
   if ($("#adjdlg").returnValue !== "go") return;
-  try { await api(`/api/jobs/${view.homebase.jobNumber}/adjuster`, { method: "POST", body: { slot: adjSlot, first: $("#adj-first").value.trim(), last: $("#adj-last").value.trim(), email: $("#adj-email").value.trim(), phone: $("#adj-phone").value.trim() } }); } catch (e) { log(e.message, "t-err"); }
+  try { await api(`/api/jobs/${view.homebase.jobNumber}/adjuster`, { method: "POST", body: { slot: adjSlot, first: $("#adj-first").value.trim(), last: $("#adj-last").value.trim(), email: $("#adj-email").value.trim(), phone: $("#adj-phone").value.trim() } }); } catch (e) { reopenBox("#adjdlg", "go", e); }
 });
+
+// ---- a note, reply or call being written: kept (per job, on this PC) until it's really in Homebase. A No on its card,
+// a failed write, another tab or a restart leaves the text in its box.
+function noteText(key, text) {
+  const all = store.get("noteText", {});
+  if (text === undefined) return all[key] || "";
+  if (text.trim()) all[key] = text; else delete all[key];
+  store.set("noteText", all);
+}
+/** Ties a box to its kept text. */
+function keepNote(ta, key) { if (!ta) return; ta.dataset.note2 = key; ta.value = noteText(key); ta.addEventListener("input", () => noteText(key, ta.value)); }
+const noteAsked = new Map(); // text on a card right now -> its key
+/** Posts a note; its text goes away only once Homebase has it. */
+async function postNote(ta, path, body) {
+  const key = ta.dataset.note2, text = ta.value;
+  if (ta.dataset.asking) return; // its card is up already
+  ta.dataset.asking = "1"; noteAsked.set(body.body, key);
+  const over = () => { delete ta.dataset.asking; noteAsked.delete(body.body); };
+  try {
+    const r = await api(path, { method: "POST", body });
+    whenDone(r.taskId, (ok, error) => {
+      over();
+      if (!ok) { snack(`${error ? `That didn't save: ${error}` : "Not added."} What you typed is still there.`); return; }
+      if (noteText(key) === text) noteText(key, "");
+      const box = $$("[data-note2]").find((x) => x.dataset.note2 === key);
+      if (box && box.value === text) { box.value = ""; const nr = box.closest(".nrbox"); if (nr) { nr.hidden = true; nr.parentElement.querySelector("[data-nt=open]").hidden = false; } }
+    });
+  } catch (e) { over(); throw e; }
+}
 
 // ---- timeline
 const KIND = { note: "Note", call: "Call", text: "Text", meeting: "Meeting", email: "Email", draft: "Draft", other: "Activity" };
 async function renderTimeline(el) {
   const n = view.homebase.jobNumber;
   el.innerHTML = `<div class="tl"><div class="composer"><textarea id="tl-note" rows="2" placeholder="Add a note to the job's Homebase feed"></textarea><div class="row"><button class="btn primary small" data-act="note">Add note</button><button class="btn small" data-act="log">Log call…</button><button class="btn small" data-act="compose">Email…</button><span class="small muted">Emails, calls and notes appear here on their own.</span></div></div><div id="tl-items"><div class="empty">Loading…</div></div></div>`;
+  keepNote($("#tl-note"), `${n}:timeline`);
   let items = [];
   try { items = await api(`/api/jobs/${n}/timeline`); } catch (e) { $("#tl-items").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (jobTab !== "timeline" || view.homebase.jobNumber !== n) return;
@@ -1817,33 +1956,49 @@ function renderFiles(el) {
       ${(files.files || []).length || (files.photosAdded || []).length ? `<ul class="items">${(files.files || []).map((f) => `<li><a href="${fileUrl("files/" + f.name)}" target="_blank">${esc(f.name)}</a> <span class="small muted">${fmtDate(f.modified)}</span></li>`).join("")}${(files.photosAdded || []).slice(0, 12).map((f) => `<li><a href="${fileUrl("photos/" + f.name)}" target="_blank">${esc(f.name)}</a> <span class="tag">photo</span></li>`).join("")}</ul>` : `<p class="muted">Drag files anywhere onto Keystone, or use Add files.</p>`}</div>
     <div class="card"><h3>Email attachments</h3>
       ${(files.attachments || []).length ? `<ul class="items">${files.attachments.slice(0, 40).map((f) => `<li><a href="${fileUrl("email/attachments/" + f.name)}" target="_blank">${esc(f.name.split("/").pop())}</a><div class="small muted">${esc(f.name.split("/")[0])}</div></li>`).join("")}</ul>` : `<p class="muted">Attachments from emails filed to this job land here.</p>`}</div>
-    <div class="card"><h3>Sketch</h3>${(files.sketch || []).length ? `<ul class="items">${files.sketch.map((f) => `<li><a href="${fileUrl("sketch/" + f.name)}">${esc(f.name)}</a></li>`).join("")}</ul>` : `<p class="muted">No ESX yet. Download it from DocuSketch; Keystone picks it up from Downloads.</p>`}</div>
+    <div class="card"><h3>Sketch</h3>${(files.sketch || []).length ? `<ul class="items">${files.sketch.map((f) => `<li><a href="${fileUrl("sketch/" + f.name)}">${esc(f.name)}</a></li>`).join("")}</ul>` : `<p class="muted">No floor plans yet. Add DocuSketch's PDF or images on the Estimator tab, or measure rooms with the phone.</p>`}</div>
   </div>`;
 }
 
 // ---- send-off / log dialogs
-function openSendoff() {
-  const { homebase: h, local: l, files, customer: c, adjusters } = view;
+let sendoffJob = 0;
+function openSendoff(v = view) {
+  const { homebase: h, local: l, files, customer: c, adjusters } = v;
+  sendoffJob = h.jobNumber;
+  $("#so-job").textContent = jobLabel(h.jobNumber, h.name);
   const adj = adjusters.find(Boolean) || (l?.adjuster?.email ? l.adjuster : null);
   const est = (files.estimate || []).map((f) => f.name);
-  $("#so-bcc").textContent = view.intake;
+  $("#so-bcc").textContent = v.intake;
   $("#so-adj").checked = !!adj?.email;
   const missing = [];
   if (!c?.email && !l?.customer?.email) missing.push("no homeowner email");
   if (!adj?.email) missing.push("no adjuster (Details → Add adjuster)");
   if (!est.some((f) => f.endsWith("- Reconstruction Estimate.pdf"))) missing.push("no Reconstruction Estimate PDF");
-  if (!est.some((f) => f.endsWith("- Xactimate Estimate.pdf"))) missing.push("no Xactimate Estimate PDF");
+  // Adjusters get the Itemized Estimate; an older job may only have the Xactimate one (sendoff.ts attaches the same way).
+  const itemized = est.some((f) => f.endsWith("- Itemized Estimate.pdf")), xact = est.some((f) => f.endsWith("- Xactimate Estimate.pdf"));
+  $("#so-adjfile").textContent = !itemized && xact ? "Xactimate Estimate" : "Itemized Estimate";
+  if (!itemized && !xact) missing.push("no Itemized Estimate PDF");
   $("#so-missing").textContent = missing.length ? "Missing: " + missing.join("; ") + "." : "";
   $("#sendoff").showModal();
 }
 $("#sendoff").addEventListener("close", async () => {
   if ($("#sendoff").returnValue !== "go") return;
   const to = [$("#so-home").checked && "homeowner", $("#so-adj").checked && "adjuster"].filter(Boolean);
-  if (to.length) try { await api(`/api/jobs/${view.homebase.jobNumber}/sendoff`, { method: "POST", body: { to } }); } catch (e) { log(e.message, "t-err"); }
+  if (to.length) try { await api(`/api/jobs/${sendoffJob}/sendoff`, { method: "POST", body: { to } }); } catch (e) { log(e.message, "t-err"); }
 });
+/** What was typed about a call stays with its job until it's logged, so it never turns up on another job. */
+let logJob = 0;
+function openLog(n) {
+  logJob = n; const ta = $("#lg-body");
+  if (ta.dataset.note2 !== `${n}:call`) $("#lg-who").value = "";
+  ta.dataset.note2 = `${n}:call`; ta.value = noteText(`${n}:call`);
+  $("#logdlg").showModal();
+}
+$("#lg-body").addEventListener("input", () => noteText($("#lg-body").dataset.note2, $("#lg-body").value));
 $("#logdlg").addEventListener("close", async () => {
-  if ($("#logdlg").returnValue !== "go" || !$("#lg-body").value.trim()) return;
-  try { await api(`/api/jobs/${view.homebase.jobNumber}/log`, { method: "POST", body: { kind: "call", body: $("#lg-body").value.trim(), who: $("#lg-who").value.trim(), direction: $("#lg-dir").value } }); $("#lg-body").value = ""; } catch (e) { log(e.message, "t-err"); }
+  const ta = $("#lg-body");
+  if ($("#logdlg").returnValue !== "go" || !ta.value.trim()) return;
+  try { await postNote(ta, `/api/jobs/${logJob}/log`, { kind: "call", body: ta.value.trim(), who: $("#lg-who").value.trim(), direction: $("#lg-dir").value }); } catch (e) { reopenBox("#logdlg", "go", e); }
 });
 
 // ============================================================= MAIL (Gmail-style)
@@ -1899,7 +2054,7 @@ $("#mq").addEventListener("keydown", (e) => { if (e.key === "Enter" && $("#mq").
 function bjAllMail() { mailMode = "inbox"; applyMailMode(); mailPages = [null]; mailPage = 0; mailRows = []; showList(); loadThreads(); snack("Searching all mail. Press By job to go back."); }
 $("#mq-clear").addEventListener("click", () => { $("#mq").value = ""; $("#mq-clear").hidden = true; if ($("#gm").classList.contains("byjob")) { bjSearch(""); return; } mailPages = [null]; mailPage = 0; loadThreads(); });
 
-function showList() { flushInline(); $("#gm-listview").style.display = "flex"; $("#reader").hidden = true; mailThread = null; if (mailMode === "byjob") applyMailMode(); }
+function showList() { openSeq++; flushInline(); $("#gm-listview").style.display = "flex"; $("#reader").hidden = true; mailThread = null; if (mailMode === "byjob") applyMailMode(); }
 function renderMailBar() {
   const any = mailSel.size > 0, all = mailRows.length && mailSel.size === mailRows.length;
   const selUnread = mailRows.some((t) => mailSel.has(t.id) && t.unread);
@@ -1981,6 +2136,8 @@ function textMail(body) {
   let cut = lines.findIndex((l, i) => /^On .+wrote:\s*$/.test(l) || /^-{2,}\s*(Original|Forwarded) Message/i.test(l) || /^From: .+/.test(l) && i > 0 && /^\s*$/.test(lines[i - 1] || "") && lines.slice(i, i + 4).some((x) => /^(Sent|Date|To|Subject):/.test(x)) || (/^>/.test(l) && lines.slice(i).every((x) => /^>|^\s*$/.test(x))));
   if (cut < 0) cut = lines.length;
   const fmt = (ls) => esc(ls.join("\n").replace(/\n{3,}/g, "\n\n").trim()).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>').split(/\n\n/).map((p) => `<p>${p.replace(/\n/g, "<br>")}</p>`).join("");
+  // A forward, or nothing but quoted text: shown whole.
+  if (/^-{2,}\s*Forwarded message/i.test(lines[cut] || "") || lines.slice(0, cut).some((l) => /^Begin forwarded message/i.test(l)) || !lines.slice(0, cut).join("").trim()) cut = lines.length;
   const main = fmt(lines.slice(0, cut)), rest = lines.slice(cut).join("\n").trim();
   return `<div class="gm-text">${main || "<p></p>"}${rest ? `<button type="button" class="gm-more" data-q title="Show trimmed content">•••</button><div class="gm-quote" hidden>${fmt(lines.slice(cut).map((l) => l.replace(/^>\s?/, "")))}</div>` : ""}</div>`;
 }
@@ -2130,22 +2287,37 @@ function threadFetch(id) {
   p.catch(() => threadPre.delete(id));
   return p;
 }
+const QUOTED = ".gmail_quote, blockquote[type=cite], #appendonsend, div[id*=divRplyFwdMsg]";
+/** A forwarded email is the message itself, not old history to fold away; nor is anything folded when that would
+ *  leave the message looking empty. */
+function showWhole(m) {
+  if (/^\s*(fwd?|fw|wg)\s*:/i.test(m.subject || "")) return true;
+  const d = new DOMParser().parseFromString(m.html || "", "text/html"), q = d.querySelector(QUOTED);
+  if (!q) return false;
+  if (/^[\s>]*(-{2,}\s*Forwarded message|Begin forwarded message)/i.test(q.textContent)) return true;
+  d.querySelectorAll(`${QUOTED}, div[id*=divRplyFwdMsg] ~ *, style, script, title`).forEach((x) => x.remove());
+  return !d.body.textContent.replace(/[\s\u200b\u00a0]/g, "") && !d.querySelector("img");
+}
 let hoverTimer = 0;
 document.addEventListener("mouseover", (e) => {
   const row = e.target.closest?.("#threads .gr"); if (!row?.dataset.t) return;
   clearTimeout(hoverTimer);
   hoverTimer = setTimeout(() => { if (!threadPre.has(row.dataset.t)) threadFetch(row.dataset.t).catch(() => {}); }, 120);
 });
+let openSeq = 0;
 async function openThread(id) {
   $("#gm").classList.remove("byjob"); // one thread at a time uses the reader; Back returns to By job
   if (!mailLoaded) await loadMail();
-  await flushInline(); // anything being typed in the conversation on screen is kept as a draft first
+  const my = ++openSeq;
+  if (await flushInline()) threadPre.clear(); // anything being typed in the conversation on screen is kept as a draft first
+  if (my !== openSeq) return;
   mailThread = id;
   $("#gm-listview").style.display = "none"; const rd = $("#reader"); rd.hidden = false;
   rd.innerHTML = `<div class="gm-bar"><button class="gm-ib" id="gm-back" title="Back">${msI("arrow_back")}</button></div><div class="gm-empty">Loading…</div>`;
   $("#gm-back").onclick = () => { showList(); loadThreads(); };
   let t;
-  try { t = await threadFetch(id); } catch (e) { rd.querySelector(".gm-empty").textContent = e.message; return; }
+  try { t = await threadFetch(id); } catch (e) { if (my === openSeq) rd.querySelector(".gm-empty").textContent = e.message; return; }
+  if (my !== openSeq) return; // he went back or opened another email while this one was loading
   threadPre.delete(id); // used once: the next open reads it fresh
   threadView = t;
   if (t.messages.some((m) => m.labelIds?.includes("UNREAD"))) api(`/api/mail/threads/${id}/modify`, { method: "POST", body: { remove: ["UNREAD"] } }).then(loadMailCounts).catch(() => {});
@@ -2193,7 +2365,7 @@ async function openThread(id) {
   // The frame may be measured (allow-same-origin) but can't run scripts (no allow-scripts).
   $$("#reader iframe").forEach((f) => {
     const m = t.messages[Number(f.dataset.i)];
-    f.srcdoc = `<!doctype html><html><head><base target="_blank"><style>html,body{margin:0;padding:0;background:#fff}body{font:14px/1.55 Arial,Helvetica,sans-serif;color:#222;overflow-wrap:anywhere;padding:2px 0 8px}img{max-width:100%;height:auto}table{max-width:100%}a{color:#0b57d0}.gmail_quote,blockquote[type=cite],#appendonsend,div[id*=divRplyFwdMsg],div[id*=divRplyFwdMsg]~*{display:none}body.showq .gmail_quote,body.showq blockquote[type=cite],body.showq #appendonsend,body.showq div[id*=divRplyFwdMsg],body.showq div[id*=divRplyFwdMsg]~*{display:block}</style></head><body>${m.html}</body></html>`;
+    f.srcdoc = `<!doctype html><html><head><base target="_blank"><style>html,body{margin:0;padding:0;background:#fff}body{font:14px/1.55 Arial,Helvetica,sans-serif;color:#222;overflow-wrap:anywhere;padding:2px 0 8px}img{max-width:100%;height:auto}table{max-width:100%}a{color:#0b57d0}.gmail_quote,blockquote[type=cite],#appendonsend,div[id*=divRplyFwdMsg],div[id*=divRplyFwdMsg]~*{display:none}body.showq .gmail_quote,body.showq blockquote[type=cite],body.showq #appendonsend,body.showq div[id*=divRplyFwdMsg],body.showq div[id*=divRplyFwdMsg]~*{display:block}</style></head><body class="${showWhole(m) ? "showq" : ""}">${m.html}</body></html>`;
     const fit = () => { try { if (f.offsetParent) f.style.height = f.contentDocument.documentElement.scrollHeight + "px"; } catch {} };
     f._fit = fit;
     f.onload = () => {
@@ -2202,7 +2374,7 @@ async function openThread(id) {
         const doc = f.contentDocument;
         doc.querySelectorAll("img").forEach((im) => im.addEventListener("load", fit));
         new ResizeObserver(fit).observe(doc.body);
-        if (doc.querySelector(".gmail_quote, blockquote[type=cite], #appendonsend, div[id*=divRplyFwdMsg]")) {
+        if (!showWhole(m) && doc.querySelector(QUOTED)) {
           const b = document.createElement("button"); b.type = "button"; b.className = "gm-more"; b.title = "Show trimmed content"; b.textContent = "•••";
           b.onclick = () => { doc.body.classList.toggle("showq"); setTimeout(fit, 30); };
           f.after(b);
@@ -2224,13 +2396,15 @@ async function openThread(id) {
   const box = $("#gm-replybox"), boxHost = box.querySelector(".ge-host");
   const closeBox = () => { bottomEd = null; box.hidden = true; boxHost.innerHTML = ""; $("#gm-replies").hidden = false; };
   const popOut = (ed, after) => { const s = ed.snapshot(); ed.detach(); after(); openCompose({ ...s, title: s.subject }); };
-  const openReply = (kind, mi, carry) => {
-    const m = mi != null ? t.messages[mi] : rmsg;
+  // What's in the reply box goes along when it changes to another message, or to Reply all or Forward: same draft.
+  const carryOver = (ed) => { const s = ed.snapshot(), has = !ed.empty(); return { html: s.html, files: s.files, draftId: s.draftId, draftMsgId: s.draftMsgId, header: s.header, pending: s.pending, bcc: s.bcc, dirty: has }; };
+  const openReply = (kind, mi) => {
+    const m = mi != null ? t.messages[mi] : rmsg, carry = bottomEd ? carryOver(bottomEd) : undefined;
     bottomEd?.detach();
     box.hidden = false; $("#gm-replies").hidden = true;
     bottomEd = mkEditor(boxHost, replyOpts(kind, m, carry), { inline: true, kind,
       onClose: (why) => { closeBox(); if (why === "sent") $("#gm-replies").insertAdjacentHTML("beforebegin", `<div class="gm-sending">Answer the card to send it. Say no and it stays here as a draft.</div>`); },
-      onKind: (k) => { const s = bottomEd.snapshot(); openReply(k, mi, { html: s.html, files: s.files, draftId: s.draftId, draftMsgId: s.draftMsgId, header: s.header, dirty: true }); },
+      onKind: (k) => openReply(k, mi),
       onPop: () => popOut(bottomEd, closeBox) });
     box.scrollIntoView({ block: "nearest", behavior: "smooth" });
     bottomEd.focus(kind === "forward" ? "to" : "body");
@@ -2265,8 +2439,8 @@ $("#reader").addEventListener("click", async (e) => {
     if (card.classList.contains("col")) { card.classList.remove("col"); card.querySelectorAll("iframe").forEach((f) => f._fit?.()); return; }
     if (e.target.closest(".gm-mh, .gm-av") && $$("#reader .gm-msg:not(.draft):not(.gm-replybox)").length > 1) { card.classList.add("col"); return; }
   }
-  const b = e.target.closest("[data-m]"); if (!b || !mailThread) return;
-  const id = mailThread;
+  const b = e.target.closest("[data-m]"); if (!b || !mailThread || !threadView) return;
+  const id = threadView.id; // always the email on screen
   if (b.dataset.m === "move") { gmMenu(b, moveItems([id], true)); return; }
   if (b.dataset.m === "label") { gmMenu(b, labelItems([id])); return; }
   const starred = threadView?.messages.some((m) => m.labelIds?.includes("STARRED"));
@@ -2438,7 +2612,7 @@ const GE_FMT = [["undo", "undo", "Undo (Ctrl-Z)"], ["redo", "redo", "Redo (Ctrl-
 
 function mkEditor(host, o, ui = {}) {
   for (const e of editors) if (!e.host.isConnected) editors.delete(e);
-  const st = { draftId: o.draftId || "", draftMsgId: o.draftMsgId || "", header: o.header || "", threadId: o.threadId || "", inReplyTo: o.inReplyTo || "", references: o.references || "", inThread: !!o.inThread, quoteHtml: o.quoteHtml || "", subject: o.subject || "", keep: [...(o.keep || [])], files: [...(o.files || [])], dirty: !!o.dirty, chain: Promise.resolve(), timer: 0, gone: false, dead: false, existed: !!(o.existed || o.draftMsgId || o.draftId), saved: false, busy: 0 };
+  const st = { draftId: o.draftId || "", draftMsgId: o.draftMsgId || "", header: o.header || "", threadId: o.threadId || "", inReplyTo: o.inReplyTo || "", references: o.references || "", inThread: !!o.inThread, quoteHtml: o.quoteHtml || "", subject: o.subject || "", keep: [...(o.keep || [])], files: [...(o.files || [])], dirty: !!o.dirty, uid: o.uid || Math.random().toString(36).slice(2), chain: Promise.resolve(), timer: 0, gone: false, dead: false, existed: !!(o.existed || o.draftMsgId || o.draftId), saved: false, busy: 0 };
   const inline = !!ui.inline, showSubj = !inline;
   const kindIcon = { all: "reply_all", forward: "forward" }[ui.kind] || "reply";
   const rcpRow = (f, label) => `<div class="ge-rcp" data-f="${f}" ${f === "to" ? "" : "hidden"}>${f === "to" && inline && ui.onKind ? `<button type="button" class="ge-kind" title="Type of response">${msI(kindIcon)}${msI("arrow_drop_down")}</button>` : `<span class="lb">${label}</span>`}<div class="ge-chips"><input type="text" autocomplete="off" spellcheck="false" aria-label="${label}"></div>${f === "to" ? `<span class="ge-ccb"><button type="button" data-show="cc" title="Add Cc recipients">Cc</button><button type="button" data-show="bcc" title="Add Bcc recipients">Bcc</button></span>${inline && ui.onPop ? `<button type="button" class="ge-ib ge-pop" title="Pop out reply">${msI("open_in_new")}</button>` : ""}` : ""}</div>`;
@@ -2552,10 +2726,23 @@ function mkEditor(host, o, ui = {}) {
         const r = await api("/api/mail/compose/save", { method: "POST", body: { ...snap, draftId: st.draftId || undefined, draftMsgId: st.draftMsgId || undefined, header: st.header || undefined } });
         st.draftId = r.draftId; st.draftMsgId = r.messageId || st.draftMsgId; st.header = r.header || st.header; st.saved = true;
         note("Draft saved");
-      } catch (err) { st.dirty = true; note(`Not saved: ${err.message}`); }
+        if (!st.dirty) dropUnsaved(st.uid);
+      } catch (err) {
+        st.dirty = true; note(`Not saved: ${err.message}`);
+        if (!st.gone && !st.timer2) st.timer2 = setTimeout(() => { st.timer2 = 0; save(); }, 20_000); // Gmail may be back by then
+      }
     }));
   };
-  const done = (why) => { st.gone = true; if (why !== "closed") st.dead = true; clearTimeout(st.timer); editors.delete(ed); ui.onClose?.(why); };
+  // Taken over from a box whose first save was still on its way: that save's draft is the one this box keeps using.
+  if (o.pending) st.chain = o.pending.then((p) => { Object.assign(st, { draftId: p.draftId || st.draftId, draftMsgId: p.draftMsgId || st.draftMsgId, header: p.header || st.header }); if (p.dirty) { st.dirty = true; touch(); } });
+  /** Saved as the box goes away (closed, another email opened). If Gmail refuses, the text is kept on this PC. */
+  const leave = () => {
+    if (st.dead || isEmpty()) return save();
+    const s = { ...snapshot(), dirty: true };
+    if (st.dirty) putUnsaved(s, true);
+    return save().then(() => { closingMail.delete(st.uid); if (!st.dirty) return; s.draftId = st.draftId; s.draftMsgId = st.draftMsgId; s.header = st.header; putUnsaved(s); return s; });
+  };
+  const done = (why) => { st.gone = true; if (why === "sent" || why === "discarded") dropUnsaved(st.uid); if (why !== "closed") st.dead = true; clearTimeout(st.timer); editors.delete(ed); ui.onClose?.(why); };
   const send = async () => {
     for (const f of ["to", "cc", "bcc"]) rows[f].commit();
     if (!rows.to.value() && !rows.cc.value() && !rows.bcc.value()) return snack("Please specify at least one recipient.");
@@ -2566,7 +2753,13 @@ function mkEditor(host, o, ui = {}) {
     clearTimeout(st.timer); sendBtn.disabled = true; note("Sending…"); await st.chain;
     // Saved already and nothing changed since: Keystone sends that draft as it is (no second upload).
     const unchanged = !st.dirty && !!st.draftId && st.saved;
-    try { await api("/api/mail/compose/send", { method: "POST", body: { ...data(), unchanged } }); st.dirty = false; done("sent"); }
+    const kept = { ...snapshot(), dirty: true };
+    try {
+      const r = await api("/api/mail/compose/send", { method: "POST", body: { ...data(), unchanged } });
+      // Gmail refused it while the card was up: nothing was sent, and the email comes back to be fixed.
+      whenDone(r.taskId, (ok, error) => { if (!ok && /couldn't be saved to Gmail/i.test(error || "")) bringBack(kept, error); });
+      st.dirty = false; done("sent");
+    }
     catch (err) { sendBtn.disabled = false; note(""); snack(err.message); }
   };
   const discard = async () => {
@@ -2578,7 +2771,11 @@ function mkEditor(host, o, ui = {}) {
     snack("Draft discarded."); done("discarded");
   };
   /** Closing (the X, Esc, leaving the conversation): what's typed is kept as a draft. */
-  const close = () => { const p = save(); const changed = () => { if (st.saved && mailLoaded && !mailThread) { loadThreads(); loadMailCounts(); } }; done("closed"); p.then(changed); return p; };
+  const close = () => {
+    for (const f of ["to", "cc", "bcc"]) rows[f].commit();
+    const p = leave(); done("closed");
+    return p.then((lost) => { if (lost) bringBack(lost, "Couldn't save this draft to Gmail; it's still here."); else if (st.saved && mailLoaded && !mailThread) { loadThreads(); loadMailCounts(); } });
+  };
 
   const cmd = (c) => {
     bodyEl.focus();
@@ -2609,32 +2806,62 @@ function mkEditor(host, o, ui = {}) {
   });
   // Pasting from Word or a web page keeps its formatting but never its scripts.
   bodyEl.addEventListener("paste", () => setTimeout(() => { if (/<(script|style|iframe)|\son\w+=/i.test(bodyEl.innerHTML)) bodyEl.innerHTML = safeHtml(bodyEl.innerHTML); touch(); }, 0));
-  const snapshot = () => ({ to: rows.to.value(), cc: rows.cc.value(), bcc: rows.bcc.value(), subject: showSubj ? subj.value : st.subject, html: bodyEl.innerHTML, quoteHtml: st.quoteHtml, quoteOpen: qEl ? !qEl.hidden : false, threadId: st.threadId, inReplyTo: st.inReplyTo, references: st.references, inThread: st.inThread, job: jobSel.value ? Number(jobSel.value) : undefined, files: st.files.filter((f) => f.ref), keep: st.keep, draftId: st.draftId, draftMsgId: st.draftMsgId, header: st.header, existed: st.existed, dirty: st.dirty, banner: o.banner });
+  const snapshot = () => ({ to: rows.to.value(), cc: rows.cc.value(), bcc: rows.bcc.value(), subject: showSubj ? subj.value : st.subject, html: bodyEl.innerHTML, quoteHtml: st.quoteHtml, quoteOpen: qEl ? !qEl.hidden : false, threadId: st.threadId, inReplyTo: st.inReplyTo, references: st.references, inThread: st.inThread, job: jobSel.value ? Number(jobSel.value) : undefined, files: st.files.filter((f) => f.ref), keep: st.keep, draftId: st.draftId, draftMsgId: st.draftMsgId, header: st.header, existed: st.existed, dirty: st.dirty, banner: o.banner, uid: st.uid, pending: st.chain.then(() => ({ draftId: st.draftId, draftMsgId: st.draftMsgId, header: st.header, dirty: st.dirty })) });
   q1(".ge-kind")?.addEventListener("click", (e) => gmMenu(e.currentTarget, [{ icon: "reply", label: "Reply", run: () => ui.onKind("reply") }, { icon: "reply_all", label: "Reply to all", run: () => ui.onKind("all") }, { icon: "forward", label: "Forward", run: () => ui.onKind("forward") }, "-", { icon: "open_in_new", label: "Pop out reply", run: () => ui.onPop?.() }]));
   q1(".ge-pop")?.addEventListener("click", () => ui.onPop?.());
   drawAtts();
-  const ed = { host, inline, dirty: () => st.dirty, flush: () => { const p = save(); st.gone = true; editors.delete(ed); return p; }, close, snapshot, detach: () => { st.gone = st.dead = true; clearTimeout(st.timer); editors.delete(ed); }, focus: (where) => { const el = where === "to" || (!where && !rows.to.list().length && !inline) ? rows.to.inp : bodyEl; el.focus(); if (el === bodyEl) { const r = document.createRange(); r.selectNodeContents(bodyEl); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } } };
+  const ed = { host, inline, uid: st.uid, isEmpty, empty: () => !bodyEl.innerText.trim() && !st.files.length, dirty: () => st.dirty, flush: () => { const p = leave(); st.gone = true; editors.delete(ed); return p.then((lost) => { if (lost) snack("Couldn't save your email to Gmail. It's kept here: click “Email not saved” at the top."); }); }, close, snapshot, detach: () => { st.gone = st.dead = true; clearTimeout(st.timer); clearTimeout(st.timer2); editors.delete(ed); }, focus: (where) => { const el = where === "to" || (!where && !rows.to.list().length && !inline) ? rows.to.inp : bodyEl; el.focus(); if (el === bodyEl) { const r = document.createRange(); r.selectNodeContents(bodyEl); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } } };
   editors.add(ed);
   return ed;
 }
 /** Editors open in the conversation are saved before the page moves on (another email, back to the list). */
-async function flushInline() { const open = [...editors].filter((e) => e.inline); await Promise.all(open.map((e) => e.flush().catch(() => {}))); }
+async function flushInline() { const open = [...editors].filter((e) => e.inline); await Promise.all(open.map((e) => e.flush().catch(() => {}))); return open.length; }
+// ---- an email Gmail wouldn't take is kept in this browser until it's saved, sent or thrown away
+const closingMail = new Set(); // on their way to Gmail right now
+const unsavedMail = () => store.get("mailUnsaved", []);
+function putUnsaved(snap, closing) {
+  const { pending, ...s } = snap;
+  if (closing) closingMail.add(s.uid);
+  store.set("mailUnsaved", [...unsavedMail().filter((x) => x.uid !== s.uid), { ...s, at: new Date().toISOString() }].slice(-10));
+  showUnsaved();
+}
+function dropUnsaved(uid) { const l = unsavedMail(); if (l.some((x) => x.uid === uid)) store.set("mailUnsaved", l.filter((x) => x.uid !== uid)); showUnsaved(); }
+function showUnsaved() {
+  const open = new Set([...editors].map((e) => e.uid)), list = unsavedMail().filter((x) => !open.has(x.uid) && !closingMail.has(x.uid));
+  let el = $("#unsavedchip");
+  if (!el) {
+    if (!list.length) return;
+    el = document.createElement("button"); el.id = "unsavedchip"; el.type = "button"; el.className = "chip"; el.style.cssText = "cursor:pointer;font:inherit;font-weight:600;color:var(--bad)";
+    $("#chips").before(el);
+    el.addEventListener("click", () => { const on = new Set([...editors].map((e) => e.uid)), s = unsavedMail().find((x) => !on.has(x.uid) && !closingMail.has(x.uid)); if (s) openCompose({ ...s, title: s.subject, dirty: true }); });
+  }
+  el.hidden = !list.length; el.textContent = `Email not saved (${list.length})`;
+  el.title = "Gmail didn't take these, so they're kept on this PC. Click to open one:\n" + list.map((x) => `• ${x.subject || "(no subject)"}`).join("\n");
+}
+/** An email that couldn't be saved comes back on screen; if he's writing another one, it waits at the top. */
+function bringBack(s, why) {
+  if (popEd) { putUnsaved(s); snack(`${why} It's kept here: click “Email not saved” at the top.`); return; }
+  putUnsaved(s);
+  openCompose({ ...s, title: s.subject, pending: undefined, dirty: true }); snack(why);
+}
+// Leaving or refreshing the page with something not saved yet: kept, and offered again next time.
+addEventListener("pagehide", () => { for (const e of editors) if (e.dirty() && !e.isEmpty()) putUnsaved({ ...e.snapshot(), dirty: true }); });
 const readerBusy = () => [...editors].some((e) => e.inline && e.host.isConnected && (e.dirty() || e.host.contains(document.activeElement)));
 
 // ---- the New Message window (bottom right, like Gmail's). One at a time: opening another saves the first as a draft.
 let popEd = null;
+/** One of his everyday emails (emailTemplates.ts), filled in from the job, open in the compose window. */
+async function openTemplate(n, id) {
+  const d = await api(`/api/jobs/${n}/template/${encodeURIComponent(id)}`);
+  openCompose({ job: n, to: d.to.join(", "), cc: d.cc.join(", "), subject: d.subject, body: d.body, focus: "body", files: d.attach.map((f) => ({ label: f, ref: { job: n, path: "estimate/" + f } })), dirty: true });
+  if (d.note) snack(d.note);
+}
 /** The job page's Email menu: a blank email, the send-off (written by the estimator with the PDFs), and the
  *  everyday emails filled in from the job (the ones that fit its stage first). Each opens as a draft to read and send. */
 async function emailMenu(anchor, n) {
   let list = [];
   try { list = await api(`/api/jobs/${n}/templates`); } catch (e) { log(e.message, "t-err"); }
-  const open = async (id) => {
-    try {
-      const d = await api(`/api/jobs/${n}/template/${encodeURIComponent(id)}`);
-      openCompose({ job: n, to: d.to.join(", "), cc: d.cc.join(", "), subject: d.subject, body: d.body, focus: "body", files: d.attach.map((f) => ({ label: f, ref: { job: n, path: "estimate/" + f } })), dirty: true });
-      if (d.note) log(`#${n}: ${d.note}`);
-    } catch (e) { log(e.message, "t-err"); }
-  };
+  const open = (id) => openTemplate(n, id).catch((e) => log(e.message, "t-err"));
   const fits = list.filter((x) => x.fits), rest = list.filter((x) => !x.fits);
   gmMenu(anchor, [
     { icon: "edit", label: "Blank email", run: () => openCompose({ job: n, to: view.customer?.email || "" }) },
@@ -2659,6 +2886,7 @@ function openCompose(o) {
   applyComposeSize();
   popEd = mkEditor($("#cp-host"), o, { onClose: () => { popEd = null; if (d.open) d.close(); $("#cp-host").innerHTML = ""; }, onSubject: (s) => { $("#cp-title").textContent = s.trim() || "New Message"; } });
   if (!d.open) d.show();
+  showUnsaved();
   setTimeout(() => popEd?.focus(o.focus), 50);
 }
 $("#cp-x").addEventListener("click", () => popEd?.close());
@@ -2789,10 +3017,28 @@ function applyLayout(l) {
   $("#layoutbtn").textContent = l === "side" ? "Menu: side" : "Menu: top";
   $("#layoutbtn").title = l === "side" ? "Click to move the menu to the top" : "Click to move the menu to the side";
   // The small controls (colors, menu, text size) sit in the status row when the menu is on top, at the foot of the side menu otherwise.
-  const foot = $(".side-foot");
-  if (l === "side") $(".side-nav").appendChild(foot); else $(".topbar .topright").prepend(foot);
+  const foot = $(".side-foot"), search = $(".side-search");
+  if (l === "side") { $(".side-nav").append(search, foot); foot.hidden = false; }
+  else { $("#crumbs").after(search); if (foot.parentElement !== $("#setwrap")) { $("#setwrap").append(foot); foot.hidden = true; } }
+  fitMenu();
   try { zapply("nav"); } catch { /* the panels aren't set up yet on first load; they apply this themselves */ }
 }
+function openSettings(on) { if (document.documentElement.dataset.layout === "side") return; $(".side-foot").hidden = !on; $("#setbtn").setAttribute("aria-expanded", String(on)); }
+$("#setbtn").addEventListener("click", () => openSettings($(".side-foot").hidden));
+document.addEventListener("click", (e) => { if (!e.target.closest("#setwrap")) openSettings(false); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") openSettings(false); });
+/** The top menu stays on one line: with too little width its words go and the icons stay. */
+function fitMenu() {
+  const nav = $(".side-nav"), tabs = [...$("#tabs").children];
+  nav.classList.remove("tight");
+  if (document.documentElement.dataset.layout !== "top" || !tabs.length) return;
+  const logo = $("#logo").getBoundingClientRect(), first = tabs[0].getBoundingClientRect(), last = tabs[tabs.length - 1].getBoundingClientRect();
+  nav.classList.toggle("tight", last.top > first.top + 5 || first.top > logo.bottom);
+}
+let fitW = 0;
+new ResizeObserver((es) => { const w = es[0].contentRect.width; if (Math.abs(w - fitW) > 1) { fitW = w; fitMenu(); } }).observe($(".side-nav"));
+for (const c of $$("#tabs .count")) new MutationObserver(fitMenu).observe(c, { attributes: true, attributeFilter: ["hidden"], childList: true });
+document.fonts?.ready.then(fitMenu);
 $("#layoutbtn").addEventListener("click", () => { const l = store.get("layout", "top") === "top" ? "side" : "top"; store.set("layout", l); applyLayout(l); });
 $("#themebtn").addEventListener("click", () => { const t = $("#themebtn").dataset.next; store.set("theme", t); applyTheme(t); });
 applyTheme(store.get("theme", "dark"));
@@ -2827,17 +3073,20 @@ $("#pl-audible").addEventListener("click", () => {
 (() => { renderSaved(); const now = store.get("spotifyNow", null); if (now && spotifyEmbed(now)) { $("#pl-spotify").src = spotifyEmbed(now); $("#pl-spotify").hidden = false; } if (store.get("playerOpen", false)) $("#player").hidden = false; })();
 
 // ============================================================= Calendar + Google Tasks
-const HOUR_H = 46, H0 = 6, H1 = 21;
+const HOUR_H = 46, DAY_H0 = 6, DAY_H1 = 21;
+let H0 = DAY_H0, H1 = DAY_H1; // the hours drawn: 6 AM to 9 PM, wider when something shown is earlier or later
 let calView = store.get("calview", "week"), calDate = new Date(), cals = [], taskLists = [], calEvents = [], calTasks = [], openTasks = [];
 let hiddenCals = new Set(store.get("hiddencals", [])), showTasks = store.get("showtasks", true);
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const sameDay = (a, b) => ymd(a) === ymd(b);
+/** So many days on, by the calendar: the day the clocks change isn't 24 hours long. */
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const startOfWeek = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - x.getDay()); return x; };
 const hm = (iso) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 function calRange() {
-  if (calView === "day") { const s = new Date(calDate); s.setHours(0, 0, 0, 0); return { start: s, end: new Date(s.getTime() + 864e5), days: 1 }; }
-  if (calView === "week") { const s = startOfWeek(calDate); return { start: s, end: new Date(s.getTime() + 7 * 864e5), days: 7 }; }
-  const first = new Date(calDate.getFullYear(), calDate.getMonth(), 1); const s = startOfWeek(first); return { start: s, end: new Date(s.getTime() + 42 * 864e5), days: 42 };
+  if (calView === "day") { const s = new Date(calDate); s.setHours(0, 0, 0, 0); return { start: s, end: addDays(s, 1), days: 1 }; }
+  if (calView === "week") { const s = startOfWeek(calDate); return { start: s, end: addDays(s, 7), days: 7 }; }
+  const first = new Date(calDate.getFullYear(), calDate.getMonth(), 1); const s = startOfWeek(first); return { start: s, end: addDays(s, 42), days: 42 };
 }
 async function loadCal() {
   if (status.gmail === "google" && !status.calendarConnected) $("#cal-body").innerHTML = `<div class="empty">Google Calendar isn't connected yet. Double-click <b>Connect Gmail</b> in the Keystone folder (forefront-hub): it turns on Calendar and Tasks and asks you to Allow.</div>`;
@@ -2855,18 +3104,22 @@ $("#cal-list").addEventListener("change", (e) => {
   if (e.target.id === "cal-showtasks") { showTasks = e.target.checked; store.set("showtasks", showTasks); }
   renderCal();
 });
+let calSeq = 0;
 async function renderCal() {
-  const { start, end } = calRange();
-  const t = calView === "month" ? calDate.toLocaleDateString("en-US", { month: "long", year: "numeric" }) : calView === "day" ? calDate.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }) : `${start.toLocaleDateString("en-US", { month: "short", day: "numeric" })} – ${new Date(end.getTime() - 864e5).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
+  const { start, end } = calRange(), my = ++calSeq;
+  const t = calView === "month" ? calDate.toLocaleDateString("en-US", { month: "long", year: "numeric" }) : calView === "day" ? calDate.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }) : `${start.toLocaleDateString("en-US", { month: "short", day: "numeric" })} – ${addDays(end, -1).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
   $("#cal-title").textContent = t;
   $$("#cal-view button").forEach((b) => b.classList.toggle("active", b.dataset.v === calView));
   const visible = cals.filter((c) => !hiddenCals.has(c.id)).map((c) => c.id);
+  let got;
   try {
-    [calEvents, calTasks] = await Promise.all([
+    got = await Promise.all([
       visible.length ? api(`/api/cal/events?${new URLSearchParams({ start: start.toISOString(), end: end.toISOString(), cals: visible.join(",") })}`) : [],
-      showTasks && taskLists.length ? api(`/api/tasks?${new URLSearchParams({ start: ymd(start), end: ymd(new Date(end.getTime() - 864e5)), completed: "1" })}`) : [],
+      showTasks && taskLists.length ? api(`/api/tasks?${new URLSearchParams({ start: ymd(start), end: ymd(addDays(end, -1)), completed: "1" })}`) : [],
     ]);
-  } catch (e) { $("#cal-body").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  } catch (e) { if (my === calSeq) $("#cal-body").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (my !== calSeq) return; // he's moved on to another week: the newest answer is the one to show
+  [calEvents, calTasks] = got;
   calEvents = calEvents.filter((e) => !isHiddenEv(e));
   renderHiddenList();
   const draw = () => (calView === "month" ? renderMonth(start) : renderWeek(start, calView === "day" ? 1 : 7));
@@ -2874,7 +3127,7 @@ async function renderCal() {
   // Drive times arrive a moment later (each new address is looked up once, then kept).
   if (calEvents.some((e) => !e.allDay)) {
     const key = `${start.toISOString()}|${end.toISOString()}`; calLegsKey = key;
-    api(`/api/cal/travel?${new URLSearchParams({ start: start.toISOString(), end: end.toISOString() })}`).then((t) => { if (calLegsKey !== key) return; calLegs = t.legs || {}; calWhy = t.why || {}; travelKind = t.kind; const sc = $("#cal-body").scrollTop; draw(); $("#cal-body").scrollTop = sc; }).catch(() => {});
+    api(`/api/cal/travel?${new URLSearchParams({ start: start.toISOString(), end: end.toISOString() })}`).then((t) => { if (calLegsKey !== key || my !== calSeq || calDragged) return; calLegs = t.legs || {}; calWhy = t.why || {}; travelKind = t.kind; const sc = $("#cal-body").scrollTop; draw(); $("#cal-body").scrollTop = sc; }).catch(() => {});
   }
 }
 let calLegs = {}, calWhy = {}, calLegsKey = "", travelKind = "";
@@ -2899,23 +3152,32 @@ const taskChip = (k) => `<div class="ev chip" style="background:var(--panel-2);c
 const evChip = (e) => `<div class="ev chip" style="background:${esc(e.color || "#7aa7ff")}" data-ev="${esc(e.id)}" data-cal="${esc(e.calendarId)}" title="${esc(e.title)}${calLegs[e.id] ? ` · ${calLegs[e.id].minutes} min drive` : ""}">${e.allDay ? "" : hm(e.start) + " "}${esc(e.title)}${calLegs[e.id] ? ` <span class="evdrive">🚗${calLegs[e.id].minutes}m</span>` : ""}</div>`;
 function renderWeek(start, days) {
   const today = new Date();
-  const dates = Array.from({ length: days }, (_, i) => new Date(start.getTime() + i * 864e5));
+  const dates = Array.from({ length: days }, (_, i) => addDays(start, i)), was = H0;
+  // An early start or a late evening gets its own hours; an event ending another day runs to the bottom of its first one.
+  H0 = DAY_H0; H1 = DAY_H1;
+  for (const e of calEvents) {
+    if (e.allDay || !dates.some((d) => sameDay(new Date(e.start), d))) continue;
+    const s = new Date(e.start), en = new Date(e.end), leg = calLegs[e.id] && new Date(calLegs[e.id].leaveBy);
+    H0 = Math.min(H0, s.getHours(), leg && sameDay(leg, s) ? leg.getHours() : 24);
+    H1 = Math.max(H1, sameDay(en, s) ? Math.ceil(en.getHours() + en.getMinutes() / 60) : 24);
+  }
   const hours = Array.from({ length: H1 - H0 }, (_, i) => H0 + i);
   let html = `<div class="wk" style="--days:${days}"><div class="hd"></div>${dates.map((d) => `<div class="hd ${sameDay(d, today) ? "today" : ""}">${d.toLocaleDateString("en-US", { weekday: "short" })}<b>${d.getDate()}</b></div>`).join("")}`;
   html += `<div class="allday small muted" style="text-align:right;padding-right:6px">all day</div>${dates.map((d) => `<div class="allday">${calEvents.filter((e) => e.allDay && e.start <= ymd(d) && e.end > ymd(d)).map(evChip).join("")}${calTasks.filter((k) => k.due === ymd(d)).map(taskChip).join("")}</div>`).join("")}`;
-  html += `<div class="gutter" style="height:${hours.length * HOUR_H}px">${hours.map((h, i) => `<span style="top:${i * HOUR_H}px">${h === 12 ? "12 PM" : h > 12 ? h - 12 + " PM" : h + " AM"}</span>`).join("")}</div>`;
+  html += `<div class="gutter" style="height:${hours.length * HOUR_H}px">${hours.map((h, i) => `<span style="top:${i * HOUR_H}px">${h === 12 ? "12 PM" : h > 12 ? h - 12 + " PM" : (h || 12) + " AM"}</span>`).join("")}</div>`;
   for (const d of dates) {
     const evs = calEvents.filter((e) => !e.allDay && sameDay(new Date(e.start), d)).sort((a, b) => a.start.localeCompare(b.start));
     const lanes = []; const placed = evs.map((e) => { const s = Date.parse(e.start); let l = lanes.findIndex((end) => end <= s); if (l < 0) { l = lanes.length; lanes.push(0); } lanes[l] = Date.parse(e.end); return { e, l }; });
     const n = Math.max(1, lanes.length);
     const pos = (iso) => { const t = new Date(iso); return ((t.getHours() + t.getMinutes() / 60) - H0) * HOUR_H; };
+    const endPos = (e) => (sameDay(new Date(e.end), d) ? pos(e.end) : (H1 - H0) * HOUR_H), hourNow = today.getHours() + today.getMinutes() / 60;
     html += `<div class="col" data-day="${ymd(d)}" style="height:${hours.length * HOUR_H}px">${hours.map((_, i) => `<div class="hr" style="top:${i * HOUR_H}px"></div>`).join("")}
-      ${sameDay(d, today) ? `<div class="now" style="top:${pos(today.toISOString())}px"></div>` : ""}
+      ${sameDay(d, today) && hourNow >= H0 && hourNow <= H1 ? `<div class="now" style="top:${pos(today.toISOString())}px"></div>` : ""}
       ${placed.map(({ e, l }) => { const g = calLegs[e.id]; if (!g) return ""; const top = Math.max(0, pos(g.leaveBy)), bot = pos(e.start); return bot - top < 6 ? "" : `<div class="drive ${g.late ? "late" : ""}" data-ev="${esc(e.id)}" data-cal="${esc(e.calendarId)}" style="top:${top}px;height:${bot - top - 1}px;left:calc(${(l / n) * 100}% + 2px);width:calc(${100 / n}% - 4px)" title="Leave by ${hm(g.leaveBy)}: ${g.minutes} min from ${esc(g.fromLabel)}"><span>🚗 ${g.late ? `${g.late} min short` : `leave ${hm(g.leaveBy)} · ${g.minutes} min`}</span></div>`; }).join("")}
-      ${placed.map(({ e, l }) => { const top = Math.max(0, pos(e.start)); const h = Math.max(20, pos(e.end) - top - 2); return `<div class="ev" data-ev="${esc(e.id)}" data-cal="${esc(e.calendarId)}" style="top:${top}px;height:${h}px;left:calc(${(l / n) * 100}% + 2px);width:calc(${100 / n}% - 4px);background:${esc(e.color || "#7aa7ff")}"><b>${esc(e.title)}</b>${hm(e.start)}${e.location ? ` · ${esc(e.location.split(",")[0])}` : ""}</div>`; }).join("")}</div>`;
+      ${placed.map(({ e, l }) => { const top = Math.max(0, pos(e.start)); const h = Math.max(20, endPos(e) - top - 2); return `<div class="ev" data-ev="${esc(e.id)}" data-cal="${esc(e.calendarId)}" style="top:${top}px;height:${h}px;left:calc(${(l / n) * 100}% + 2px);width:calc(${100 / n}% - 4px);background:${esc(e.color || "#7aa7ff")}"><b>${esc(e.title)}</b>${hm(e.start)}${e.location ? ` · ${esc(e.location.split(",")[0])}` : ""}</div>`; }).join("")}</div>`;
   }
   // Redrawn after a change (an event moved, added, saved): the view stays where it was scrolled to.
-  const keep = $("#cal-body .wk") ? $("#cal-body").scrollTop : null;
+  const keep = $("#cal-body .wk") ? Math.max(0, $("#cal-body").scrollTop + (was - H0) * HOUR_H) : null;
   $("#cal-body").innerHTML = html + "</div>";
   const nowTop = (Math.max(H0, Math.min(H1 - 2, new Date().getHours() - 1)) - H0) * HOUR_H;
   $("#cal-body").scrollTop = keep ?? nowTop;
@@ -2924,7 +3186,7 @@ function renderMonth(start) {
   const today = new Date();
   let html = `<div class="mo">${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => `<div class="dn">${d}</div>`).join("")}`;
   for (let i = 0; i < 42; i++) {
-    const d = new Date(start.getTime() + i * 864e5);
+    const d = addDays(start, i);
     const evs = calEvents.filter((e) => (e.allDay ? e.start <= ymd(d) && e.end > ymd(d) : sameDay(new Date(e.start), d)));
     const tks = calTasks.filter((k) => k.due === ymd(d));
     const items = [...evs.map(evChip), ...tks.map(taskChip)];
@@ -3055,7 +3317,15 @@ $("#cal-body").addEventListener("click", async (e) => {
 });
 
 // ---- event dialog
-let evOpen = null;
+let evOpen = null, evDay = "", evTimes = "";
+/** The dates and times in the box as one string: if they weren't touched, a save leaves the event's times alone. */
+const evWhen = () => [$("#ev-date").value, $("#ev-start").value, $("#ev-date2").value, $("#ev-end").value, $("#ev-allday").checked].join("|");
+// Moving the first day moves the last one along, so a four-day booking stays four days.
+$("#ev-date").addEventListener("change", () => {
+  const d = $("#ev-date").value; if (!d) return;
+  const span = evDay && $("#ev-date2").value ? Math.max(0, Math.round((Date.parse(`${$("#ev-date2").value}T12:00Z`) - Date.parse(`${evDay}T12:00Z`)) / 864e5)) : 0;
+  $("#ev-date2").value = ymd(addDays(new Date(`${d}T12:00`), span)); evDay = d;
+});
 $("#ev-hide").addEventListener("click", () => { if (!evOpen) return; hideEv(evOpen); $("#evdlg").close("cancel"); renderCal(); if (store.get("tab", "today") === "today") loadToday(); log(`Hid “${evOpen.title}” on your screen. Others still see it. Calendar > Hidden on your screen > Show brings it back.`); });
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-unhide]"); if (!b) return; const l = hiddenEvs(); l.splice(Number(b.dataset.unhide), 1); store.set("calHidden", l); renderCal(); });
 function openEvent(o) {
@@ -3065,7 +3335,9 @@ function openEvent(o) {
   $("#ev-title").value = o.title || "";
   const s = o.allDay ? new Date(`${o.start}T09:00`) : new Date(o.start), en = o.allDay ? new Date(`${o.start}T10:00`) : new Date(o.end);
   $("#ev-date").value = ymd(s); $("#ev-start").value = s.toTimeString().slice(0, 5); $("#ev-end").value = en.toTimeString().slice(0, 5);
+  $("#ev-date2").value = ymd(o.allDay && o.end ? addDays(new Date(`${o.end.slice(0, 10)}T12:00`), -1) : en);
   $("#ev-allday").checked = !!o.allDay;
+  evDay = $("#ev-date").value; evTimes = evWhen();
   $("#ev-loc").value = o.location || ""; $("#ev-desc").value = o.description || ""; $("#ev-att").value = (o.attendees || []).map((a) => a.email).join(", "); $("#ev-rem").value = "";
   $("#ev-job").innerHTML = `<option value="">(none)</option>` + jobs.map((j) => `<option value="${j.jobNumber}" ${(o.job ?? o.jobNumber) === j.jobNumber ? "selected" : ""}>${esc(jobLabel(j.jobNumber, j.name))}</option>`).join("");
   if (o.calendarId) $("#ev-cal").value = o.calendarId;
@@ -3121,19 +3393,21 @@ $("#ev-job").addEventListener("change", () => {
 $("#evdlg").addEventListener("close", async () => {
   const how = $("#evdlg").returnValue, id = $("#ev-id").value, calId = $("#ev-calid").value;
   try {
-    if (how === "delete" && id) { if (!confirm(`Delete "${$("#ev-title").value}" from your calendar?`)) return; await api(`/api/cal/events/${encodeURIComponent(calId)}/${encodeURIComponent(id)}`, { method: "DELETE" }); log("Deleted the event."); }
+    if (how === "delete" && id) { if (!confirm(`Delete "${$("#ev-title").value}" from your calendar?`)) { $("#evdlg").showModal(); return; } await api(`/api/cal/events/${encodeURIComponent(calId)}/${encodeURIComponent(id)}`, { method: "DELETE" }); log("Deleted the event."); }
     if (how === "save") {
-      const allDay = $("#ev-allday").checked, date = $("#ev-date").value;
+      const allDay = $("#ev-allday").checked, date = $("#ev-date").value, last = $("#ev-date2").value > date ? $("#ev-date2").value : date;
+      if (!date) throw new Error("Pick a date for the event.");
       const start = allDay ? date : new Date(`${date}T${$("#ev-start").value || "09:00"}`).toISOString();
-      let end = allDay ? ymd(new Date(new Date(`${date}T12:00`).getTime() + 864e5)) : new Date(`${date}T${$("#ev-end").value || "10:00"}`).toISOString();
+      let end = allDay ? ymd(addDays(new Date(`${last}T12:00`), 1)) : new Date(`${last}T${$("#ev-end").value || "10:00"}`).toISOString();
       if (!allDay && end <= start) end = new Date(Date.parse(start) + 3600e3).toISOString();
-      const b = { title: $("#ev-title").value.trim() || "(no title)", start, end, allDay, location: $("#ev-loc").value.trim(), description: $("#ev-desc").value.trim(), attendees: $("#ev-att").value.split(/[,;]/).map((x) => x.trim()).filter(Boolean), reminderMinutes: $("#ev-rem").value ? Number($("#ev-rem").value) : undefined, calendarId: $("#ev-cal").value || undefined, jobNumber: $("#ev-job").value ? Number($("#ev-job").value) : undefined };
+      const same = id && evWhen() === evTimes; // only the title, notes... changed
+      const b = { title: $("#ev-title").value.trim() || "(no title)", ...(same ? {} : { start, end, allDay }), location: $("#ev-loc").value.trim(), description: $("#ev-desc").value.trim(), attendees: $("#ev-att").value.split(/[,;]/).map((x) => x.trim()).filter(Boolean), reminderMinutes: $("#ev-rem").value ? Number($("#ev-rem").value) : undefined, calendarId: $("#ev-cal").value || undefined, jobNumber: $("#ev-job").value ? Number($("#ev-job").value) : undefined };
       if (id) await api(`/api/cal/events/${encodeURIComponent(calId)}/${encodeURIComponent(id)}`, { method: "PATCH", body: b });
       else await api("/api/cal/events", { method: "POST", body: b });
       log(`${id ? "Updated" : "Added"} "${b.title}".`);
     }
     if (store.get("tab", "today") === "cal") renderCal(); else loadToday();
-  } catch (e) { log(e.message, "t-err"); }
+  } catch (e) { reopenBox("#evdlg", how, e); }
 });
 
 // ---- Google Tasks: side panel, dialog, check off
@@ -3170,14 +3444,14 @@ function openTask(k) {
 $("#taskdlg").addEventListener("close", async () => {
   const how = $("#taskdlg").returnValue, id = $("#tk-id").value, list = $("#tk-list").value || $("#tk-lists").value;
   try {
-    if (how === "delete" && id) { if (!confirm("Delete this task?")) return; await api(`/api/tasks/${encodeURIComponent(list)}/${encodeURIComponent(id)}`, { method: "DELETE" }); }
+    if (how === "delete" && id) { if (!confirm("Delete this task?")) { $("#taskdlg").showModal(); return; } await api(`/api/tasks/${encodeURIComponent(list)}/${encodeURIComponent(id)}`, { method: "DELETE" }); }
     if (how === "save") {
       const b = { title: $("#tk-dtitle").value.trim() || "(no title)", due: $("#tk-ddue").value || null, notes: $("#tk-notes").value, completed: $("#tk-done").checked };
       if (id) await api(`/api/tasks/${encodeURIComponent(list)}/${encodeURIComponent(id)}`, { method: "PATCH", body: b });
       else await api("/api/tasks", { method: "POST", body: { ...b, listId: list, due: b.due || undefined } });
     }
     renderTaskPanel(); if (store.get("tab", "today") === "cal") renderCal(); else loadToday();
-  } catch (e) { log(e.message, "t-err"); }
+  } catch (e) { reopenBox("#taskdlg", how, e); }
 });
 
 // Free time
@@ -3189,7 +3463,7 @@ $("#cal-free").addEventListener("click", async () => {
 });
 $("#cal-slots").addEventListener("click", (e) => { const b = e.target.closest("[data-slot]"); if (!b) return; const s = new Date(b.dataset.slot); openEvent({ start: s.toISOString(), end: new Date(s.getTime() + Number($("#cal-dur").value) * 60000).toISOString() }); });
 // Keep the calendar and tasks current (things added on the phone show up here).
-setInterval(() => { if (store.get("tab", "today") === "cal" && !$("#evdlg").open && !$("#taskdlg").open) { renderCal(); renderTaskPanel(); } }, 60000);
+setInterval(() => { if (store.get("tab", "today") === "cal" && !calDragged && !$("#evdlg").open && !$("#taskdlg").open) { renderCal(); renderTaskPanel(); } }, 60000);
 
 // ============================================================= Music: Spotify (Web API + Web Playback SDK)
 // Sign-in is Spotify's PKCE flow, entirely in this browser: tokens are kept in this browser's storage, never on disk.
@@ -3465,7 +3739,7 @@ async function loadWalks() {
   $("#walks-list").innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:8px"><div><b>${d.items.length}</b> recording${d.items.length === 1 ? "" : "s"} <span class="small muted">in ${esc(d.status.dir)}</span></div><button class="btn small" id="walks-scan">${d.running ? "Working…" : "Check for new"}</button></div>` +
     (d.items.map((x) => `<button type="button" class="walkrow ${walkSel === x.name ? "on" : ""}" data-walkname="${esc(x.name)}"><div class="row" style="justify-content:space-between;gap:8px"><b>${new Date(x.at).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</b>${tag(x)}</div><div class="small muted">${esc(x.name)} · ${x.sizeMb} MB</div><div class="small">${esc(x.walk?.status === "error" ? x.walk.error || "" : x.walk?.summary ? x.walk.summary.slice(0, 150) : x.waiting || "")}</div></button>`).join("") || `<p class="muted">No recordings in the folder yet.</p>`);
   window._walks = d.items;
-  if (walkSel) showWalk(walkSel);
+  if (walkSel && !typingIn($("#walks-detail"))) showWalk(walkSel); // not over a job name being typed
 }
 async function showWalk(name) {
   walkSel = name;
@@ -3523,12 +3797,12 @@ document.addEventListener("submit", async (e) => {
   if (e.target.id === "dash-tk-add") {
     e.preventDefault();
     const title = $("#dash-tk-title").value.trim(); if (!title) return;
-    try { await api("/api/tasks", { method: "POST", body: { title, due: $("#dash-tk-due").value || undefined, jobNumber: title.match(/#(\d{4})/)?.[1] } }); log(`Added the task "${title}". It's on your phone too.`); await loadToday(); $("#dash-tk-title")?.focus(); } catch (err) { log(err.message, "t-err"); }
+    try { await api("/api/tasks", { method: "POST", body: { title, due: $("#dash-tk-due").value || undefined, jobNumber: title.match(/#(\d{4})/)?.[1] } }); log(`Added the task "${title}". It's on your phone too.`); $("#dash-tk-title").value = ""; $("#dash-tk-due").value = ""; await loadToday(); $("#dash-tk-title")?.focus(); } catch (err) { log(err.message, "t-err"); }
   }
   if (e.target.id === "huddle-add") {
     e.preventDefault();
     const text = $("#huddle-text").value.trim(); if (!text) return;
-    try { await api("/api/huddle", { method: "POST", body: { text } }); await loadToday(); $("#huddle-text")?.focus(); } catch (err) { log(err.message, "t-err"); }
+    try { await api("/api/huddle", { method: "POST", body: { text } }); $("#huddle-text").value = ""; await loadToday(); $("#huddle-text")?.focus(); } catch (err) { log(err.message, "t-err"); }
   }
 });
 document.addEventListener("change", async (e) => {
@@ -3588,9 +3862,16 @@ async function openMadeDraft(d) {
   try { await reviewDraft(d.threadId, d.jobNumber || undefined); snack(`Drafted “${d.subject}”. Review it, then press Send.`); }
   catch { snack(`Drafted “${d.subject}”. It's in AI drafts.`); }
 }
+const answersHeld = [];
+$("#answerdlg").addEventListener("close", () => { const e = answersHeld.shift(); if (e) showAnswer(e); });
 async function onAnswer(e) {
   if (!asking.has(e.id)) return; // asked from another window
   asking.delete(e.id); renderAskCard();
+  // He's typing a reply to another answer: this one shows when he's done with it.
+  if ($("#answerdlg").open && e.conv !== ansConv && $("#ans-input").value.trim()) { answersHeld.push(e); snack("Another answer is ready. It opens when you close this one."); return; }
+  return showAnswer(e);
+}
+async function showAnswer(e) {
   // A reply in the popup: the earlier back-and-forth stays above the new answer.
   if (e.conv !== ansConv) ansPast = [];
   ansConv = e.conv || null;
@@ -3598,6 +3879,7 @@ async function onAnswer(e) {
   if (e.error) { log(`✗ ${e.error}`, "t-err"); }
   const d = e.drafts.find((x) => x.threadId) || e.drafts[0];
   if (d && !e.error) {
+    if ($("#answerdlg").open) $("#answerdlg").close(); // the pop-up would cover the draft
     // The draft opens right here in the compose window (send, change or delete it without leaving the page).
     if (d.threadId) { try { await reviewDraft(d.threadId, e.jobs?.[0]); } catch { if (!mailLoaded) await loadMail(); showTab("mail"); openThread(d.threadId); } }
     else { if (!mailLoaded) await loadMail(); showTab("mail"); setTimeout(() => $('#labels [data-label="HUB_DRAFTS"]')?.click(), 400); }
@@ -3647,6 +3929,7 @@ $("#prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.sh
 
 // ============================================================= live events + approvals
 const approvals = [];
+const apSent = new Set(); // cards answered here: a reconnect must not bring one back while its answer is on the way
 // Cards from background work (later: true) wait in "To review" instead of popping up; what Hunter just pressed pops
 // up at once. Opening To review goes through the waiting ones one after another; Later puts the rest back.
 let reviewing = false, apCur = null;
@@ -3663,26 +3946,45 @@ function showReviewChip() {
 }
 function showApproval() {
   showReviewChip();
-  const a = nextCard(), dlg = $("#approve");
+  const dlg = $("#approve");
+  // The card he's reading stays until it's answered: a new one waits its turn instead of replacing it (and his typing).
+  if (apCur && dlg.open && approvals.includes(apCur)) { laterLabel(apCur); return; }
+  const a = nextCard();
   apCur = a || null;
   if (!a) { reviewing = false; if (dlg.open) dlg.close(); return; }
-  const left = approvals.filter((x) => x.later).length;
   $("#ap-title").textContent = jobNames(a.action);
   $("#ap-details").innerHTML = a.details.filter(Boolean).map((d) => `<li>${esc(jobNames(d))}</li>`).join("");
   $("#ap-text").hidden = a.text === undefined; $("#ap-text").value = a.text ?? "";
-  $("#ap-reply").value = ""; $("#ap-send").hidden = true;
+  $("#ap-reply").value = (a.text === undefined && a.typed) || ""; $("#ap-send").hidden = !$("#ap-reply").value;
+  if (a.text !== undefined && a.typed) $("#ap-text").value = a.typed;
   $("#ap-later").hidden = !a.later;
-  $("#ap-later").textContent = left > 1 ? `Later (${left - 1} more waiting)` : "Later";
+  laterLabel(a);
   if (!dlg.open) dlg.showModal();
 }
-const takeCard = () => { const a = apCur; if (!a) return null; const i = approvals.indexOf(a); if (i >= 0) approvals.splice(i, 1); apCur = null; return a; };
+function laterLabel(a) { const left = approvals.filter((x) => x.later).length; $("#ap-later").textContent = a.later && left > 1 ? `Later (${left - 1} more waiting)` : "Later"; }
+/** Sends an answer. Keystone may not know the card any more (it was restarted, or the card ran out): say so, never
+ *  look as if it worked. If Keystone can't be reached at all, the card stays to be answered again. */
+async function sendAnswer(a, body) {
+  try { await api(`/api/approvals/${a.id}`, { method: "POST", body }); return true; }
+  catch (e) {
+    if (!e.status) { a.typed = body.reply ?? body.text; apSent.delete(a.id); if (!approvals.some((x) => x.id === a.id)) approvals.push(a); showApproval(); snack("Keystone isn't answering, so nothing was done. The question is still here: try again in a moment."); return false; }
+    const typed = body.reply || body.text;
+    if (body.reply && !$("#prompt").value.trim()) $("#prompt").value = body.reply;
+    if (body.yes || typed) snack(e.said && e.status !== 404 ? e.said : `Keystone restarted, so this wasn't done: ${a.action} Please do it again.`);
+    return false;
+  }
+}
+const takeCard = () => { const a = apCur; if (!a) return null; const i = approvals.indexOf(a); if (i >= 0) approvals.splice(i, 1); apCur = null; apSent.add(a.id); return a; };
 async function answer(yes) {
   const a = takeCard(); if (!a) return;
   const text = a.text !== undefined ? $("#ap-text").value : undefined;
+  // A No on a note he had just fixed on the card: the fixed wording is what goes back in the note's box.
+  const key = !yes && text && text !== a.text ? noteAsked.get(a.text) : undefined;
+  if (key) { noteText(key, text); const box = $$("[data-note2]").find((x) => x.dataset.note2 === key); if (box) box.value = text; }
   showApproval();
-  await api(`/api/approvals/${a.id}`, { method: "POST", body: { yes, text } }).catch(() => {});
+  await sendAnswer(a, { yes, text });
 }
-function later() { reviewing = false; apCur = null; showApproval(); }
+function later() { if (apCur) apCur.typed = $("#ap-reply").value.trim() || (apCur.text !== undefined ? $("#ap-text").value : ""); reviewing = false; apCur = null; showApproval(); }
 // A typed answer instead of Yes or No. Cards that take one use it directly; for the rest it goes to Keystone's AI
 // as an instruction about that question (anything it then writes still asks first).
 async function sendReply() {
@@ -3690,7 +3992,7 @@ async function sendReply() {
   if (!apCur || !reply) return;
   const a = takeCard();
   showApproval();
-  await api(`/api/approvals/${a.id}`, { method: "POST", body: { yes: false, reply } }).catch(() => {});
+  if (!(await sendAnswer(a, { yes: false, reply }))) return;
   if (!a.replyAware) {
     $("#prompt").value = `About Keystone's question "${a.action}"${a.details?.length ? ` (${a.details.filter(Boolean).join("; ").slice(0, 600)})` : ""}, my answer: ${reply}`;
     $("#askform").requestSubmit();
@@ -3906,6 +4208,7 @@ function noteHtml(x, reply) {
 async function renderNotes(el) {
   const n = view.homebase.jobNumber;
   el.innerHTML = `<div class="notes"><div class="ncomp"><textarea id="nt-new" rows="3" placeholder="Write a note for the team… type @ to mention someone"></textarea><div class="row"><button class="btn primary small" data-nt="post">Post note</button><span class="small muted">Posts to the job's Notes tab in Homebase. People you @mention get the Homebase bell.</span></div></div><div id="nt-list"><div class="empty">Loading notes from Homebase…</div></div></div>`;
+  keepNote($("#nt-new"), `${n}:notes`);
   mentionBox($("#nt-new"));
   try { notesData = await api(`/api/jobs/${n}/notes`); } catch (e) { $("#nt-list").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (jobTab !== "notes" || view.homebase.jobNumber !== n) return;
@@ -3913,16 +4216,19 @@ async function renderNotes(el) {
   const list = notesData.notes;
   $("#nt-list").innerHTML = (notesData.live ? "" : `<div class="banner" style="margin-bottom:12px">Showing the last copy from the background sync: Homebase didn't answer just now.</div>`) + (list.length ? list.map((x) => `<div class="nthread" data-note="${esc(x.id)}">${noteHtml(x)}${x.replies.map((r) => noteHtml(r, true)).join("")}
       ${notesData.canReply ? `<div class="nreply"><button class="linkbtn" data-nt="open">Reply</button><div class="nrbox" hidden><textarea rows="2" placeholder="Reply… (@ to mention)"></textarea><div class="row"><button class="btn primary small" data-nt="reply">Reply</button><button class="btn small" data-nt="cancel">Cancel</button></div></div></div>` : ""}</div>`).join("") : `<div class="empty">No notes on this job yet. Start the conversation above.</div>`);
-  $$("#nt-list .nrbox textarea").forEach(mentionBox);
+  $$("#nt-list .nrbox textarea").forEach((ta) => {
+    keepNote(ta, `${n}:reply:${ta.closest(".nthread").dataset.note}`); mentionBox(ta);
+    if (ta.value) { ta.closest(".nrbox").hidden = false; ta.closest(".nreply").querySelector("[data-nt=open]").hidden = true; }
+  });
 }
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-nt]"); if (!b || !view) return;
   const n = view.homebase.jobNumber, th = b.closest(".nthread");
   try {
-    if (b.dataset.nt === "post") { const t = $("#nt-new").value.trim(); if (!t) return; await api(`/api/jobs/${n}/note`, { method: "POST", body: { body: t } }); $("#nt-new").value = ""; }
+    if (b.dataset.nt === "post") { const t = $("#nt-new").value.trim(); if (!t) return; await postNote($("#nt-new"), `/api/jobs/${n}/note`, { body: t }); }
     if (b.dataset.nt === "open") { b.hidden = true; th.querySelector(".nrbox").hidden = false; th.querySelector(".nrbox textarea").focus(); }
-    if (b.dataset.nt === "cancel") { th.querySelector(".nrbox").hidden = true; th.querySelector("[data-nt=open]").hidden = false; }
-    if (b.dataset.nt === "reply") { const ta = th.querySelector(".nrbox textarea"), t = ta.value.trim(); if (!t) return; await api(`/api/jobs/${n}/notes/${encodeURIComponent(th.dataset.note)}/reply`, { method: "POST", body: { body: t } }); ta.value = ""; }
+    if (b.dataset.nt === "cancel") { const ta = th.querySelector(".nrbox textarea"); ta.value = ""; noteText(ta.dataset.note2, ""); th.querySelector(".nrbox").hidden = true; th.querySelector("[data-nt=open]").hidden = false; }
+    if (b.dataset.nt === "reply") { const ta = th.querySelector(".nrbox textarea"), t = ta.value.trim(); if (!t) return; await postNote(ta, `/api/jobs/${n}/notes/${encodeURIComponent(th.dataset.note)}/reply`, { body: t }); }
   } catch (err) { log(err.message, "t-err"); }
 });
 // @mention type-ahead: names come from everyone who has written on a job's Notes tab.
@@ -3930,7 +4236,7 @@ function mentionBox(ta) {
   const pop = document.createElement("div"); pop.className = "mpop"; pop.hidden = true; ta.parentElement.style.position = "relative"; ta.after(pop);
   let hits = [], at = -1, pick = 0;
   const close = () => { pop.hidden = true; hits = []; };
-  const insert = (name) => { const v = ta.value, c = ta.selectionStart; ta.value = v.slice(0, at) + "@" + name + " " + v.slice(c); const p = at + name.length + 2; ta.setSelectionRange(p, p); close(); ta.focus(); };
+  const insert = (name) => { const v = ta.value, c = ta.selectionStart; ta.value = v.slice(0, at) + "@" + name + " " + v.slice(c); const p = at + name.length + 2; ta.setSelectionRange(p, p); close(); ta.focus(); if (ta.dataset.note2) noteText(ta.dataset.note2, ta.value); };
   ta.addEventListener("input", async () => {
     const c = ta.selectionStart, m = ta.value.slice(0, c).match(/(^|\s)@([\w'’.-]*(?:\s[\w'’.-]*)?)$/);
     if (!m) return close();
@@ -4092,8 +4398,11 @@ document.addEventListener("click", async (e) => {
     } catch (err) { snack(err.message); }
   }
 });
+let pplSeq = 0;
 async function loadPeople(q = $("#ppl-q").value.trim(), homebase = false) {
-  let r; try { r = await api(`/api/contacts?${new URLSearchParams({ q, homebase: homebase ? "1" : "0" })}`); } catch (e) { $("#ppl-rows").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const my = ++pplSeq;
+  let r; try { r = await api(`/api/contacts?${new URLSearchParams({ q, homebase: homebase ? "1" : "0" })}`); } catch (e) { if (my === pplSeq) $("#ppl-rows").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (my !== pplSeq) return; // he's typed something else since: only the newest search is shown
   pplList = r.contacts;
   $("#ppl-count").textContent = q ? `${r.contacts.length} match${r.contacts.length === 1 ? "" : "es"}${homebase ? " (Homebase searched too)" : ""}` : `${r.total} people`;
   $("#ppl-rows").innerHTML = pplList.map((p) => `<div class="job ${p.id === pplSel ? "sel" : ""}" data-pid="${esc(p.id)}"><div><b>${esc(p.name || p.emails[0] || "(no name)")}</b><div class="small muted">${esc([p.title, p.company].filter(Boolean).join(" · ") || p.emails[0] || "")}</div></div><div class="small muted" style="text-align:right">${p.jobs.length ? p.jobs.slice(0, 2).map((j) => `#${j.jobNumber}`).join(" ") : ""}</div></div>`).join("") || `<div class="empty">${q ? "Nobody matches." : "No contacts yet. They fill in as email comes in and jobs sync."}</div>`;
@@ -4120,7 +4429,7 @@ async function showPerson(id, refresh) {
       </dl></div>`;
   };
   draw(p, refresh);
-  if (refresh) { try { p = await api(`/api/contacts/${encodeURIComponent(id)}?refresh=1`); const i = pplList.findIndex((x) => x.id === id); if (i >= 0) pplList[i] = p; } catch {} draw(p, false); }
+  if (refresh) { try { p = await api(`/api/contacts/${encodeURIComponent(id)}?refresh=1`); const i = pplList.findIndex((x) => x.id === id); if (i >= 0) pplList[i] = p; } catch {} if (pplSel === id) draw(p, false); }
 }
 $("#ppl-card").addEventListener("click", (e) => {
   const m = e.target.closest("[data-pmail]"); if (m) { openCompose({ to: m.dataset.pmail }); return; }
@@ -4304,6 +4613,13 @@ document.addEventListener("click", (e) => {
 
 // ---- Estimates in the Claude app (your subscription + your forefront-estimate skill), handed off from Keystone
 let handoffAct = store.get("handoffAct", "estimate");
+/** The note typed for a job stays until Send to AI has gone through (other tabs, other jobs, a restart). */
+function hoNote(n, text) {
+  const all = store.get("hoNotes", {});
+  if (text === undefined) return all[n] || "";
+  if (text) all[n] = text; else delete all[n];
+  store.set("hoNotes", all);
+}
 const HANDOFF = [["estimate", "New estimate"], ["convert", "Convert Xactimate PDF"], ["agreement", "Agreement + selections"], ["selections", "Selections sign-off"], ["photos", "Photo report"], ["revise", "Revise"], ["add", "Add to the estimate"]];
 function renderHandoff(d) {
   const box = $("#est-log");
@@ -4317,20 +4633,53 @@ function renderHandoff(d) {
     <p style="margin:12px 0 4px"><b>3. Send it:</b> press <b>Send to AI</b>, then in your AI chat (Claude, ChatGPT or Antigravity) say what you want on job ${d.job.jobNumber}. When it finishes, the PDFs come back here by themselves within a couple of minutes (or press <b>Get what the AI made</b>).${handoffAct === "add" || handoffAct === "revise" ? " Only what's new since the last send goes; the rest is listed, not sent again." : ""}</p>
     <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" type="button" id="ho-drive">Send to AI</button><button class="btn" type="button" id="ho-drive-get">Get what the AI made</button><button class="btn" type="button" id="ho-folder">Show the job's files</button></div>
   </div>`;
+  const jn = d.job.jobNumber, note = $("#ho-note");
+  note.value = hoNote(jn);
+  note.addEventListener("input", () => hoNote(jn, note.value));
   renderEstState();
   box.querySelectorAll("[data-hact]").forEach((b) => b.addEventListener("click", () => { handoffAct = b.dataset.hact; store.set("handoffAct", handoffAct); renderHandoff(d); }));
   $("#ho-add").addEventListener("click", () => $("#est-pick").click());
   $("#ho-folder").addEventListener("click", async () => { try { const r = await api(`/api/jobs/${d.job.jobNumber}/open-folder`, { method: "POST", body: {} }); snack(`Opened ${r.folder}`); } catch (e) { log(e.message, "t-err"); } });
   $("#ho-drive").addEventListener("click", async () => {
-    try { await api(`/api/jobs/${d.job.jobNumber}/drive-send`, { method: "POST", body: { action: handoffAct, note: $("#ho-note")?.value || "" } }); snack("Getting the job's files together for your AI. This takes a minute or two; you'll see a message when it's ready."); }
-    catch (e) { snack(e.message); }
+    try {
+      const sent = $("#ho-note")?.value || "";
+      const r = await api(`/api/jobs/${jn}/drive-send`, { method: "POST", body: { action: handoffAct, note: sent } });
+      whenDone(r.taskId, (ok) => { if (!ok || hoNote(jn) !== sent) return; hoNote(jn, ""); if (estJob === jn && $("#ho-note")?.value === sent) $("#ho-note").value = ""; });
+      snack("Getting the job's files together for your AI. This takes a minute or two; you'll see a message when it's ready.");
+    } catch (e) { snack(e.message); }
   });
   $("#ho-drive-get").addEventListener("click", async () => {
     try { await api(`/api/jobs/${d.job.jobNumber}/drive-pull`, { method: "POST", body: {} }); snack("Checking for the AI's files…"); }
     catch (e) { snack(e.message); }
   });
 }
+// What the page does once a piece of work it started is over: fn(ok, error), ok false for a No on its card or a failure.
+const waitingTasks = new Map();
+const endedTasks = new Map(); // the last few that ended, for one that's over before the page hears its id
+const whenDone = (taskId, fn) => { if (!taskId) return; const e = endedTasks.get(taskId); if (e) fn(e.state === "done" && !e.declined, e.error); else waitingTasks.set(taskId, fn); };
+/** Takes a card off the screen that can't be answered any more. A reply typed on it goes to the Ask box. */
+function dropCard(a, why) {
+  const i = approvals.indexOf(a); if (i < 0) return;
+  if (apCur === a) {
+    const typed = $("#ap-reply").value.trim(); apCur = null;
+    if (typed && !$("#prompt").value.trim()) { $("#prompt").value = typed; snack(`${why} What you typed is in the Ask box.`); }
+  }
+  approvals.splice(i, 1); showApproval();
+}
 const es = new EventSource("/api/events");
+// Back after the connection dropped: Keystone sends the questions it still has open, first thing. Any other card on
+// screen belongs to a Keystone that was closed since; answering it would do nothing, so it's taken away and said.
+let esLost = false;
+es.onerror = () => { esLost = true; };
+es.onopen = () => {
+  if (!esLost) return; esLost = false;
+  approvals.forEach((a) => (a.gone = true));
+  setTimeout(() => {
+    const gone = approvals.filter((a) => a.gone); if (!gone.length) return;
+    gone.forEach((a) => dropCard(a, "Keystone restarted, so that question is gone."));
+    if (!$("#snack") || $("#snack").hidden || !/Ask box/.test($("#snack").textContent)) snack(`Keystone restarted, so ${gone.length === 1 ? `this question is gone and nothing was done: ${gone[0].action}` : `${gone.length} open questions are gone and nothing was done on them.`} Do it again if you still want it.`);
+  }, 1500);
+};
 es.onmessage = (m) => {
   const e = JSON.parse(m.data);
   if (e.type === "log") log(e.text);
@@ -4339,21 +4688,24 @@ es.onmessage = (m) => {
   if (e.type === "subreport") onSubReport(e);
   if (e.type === "answer") onAnswer(e);
   if (e.type === "draft-open") openMadeDraft(e);
-  if (e.type === "approval") { if (!approvals.some((a) => a.id === e.id)) approvals.push(e); showApproval(); }
-  if (e.type === "approval-done") { const i = approvals.findIndex((a) => a.id === e.id); if (i >= 0) { if (apCur === approvals[i]) apCur = null; approvals.splice(i, 1); showApproval(); } }
+  if (e.type === "approval") { const have = approvals.find((a) => a.id === e.id); if (have) have.gone = false; else if (apSent.has(e.id)) return; else approvals.push(e); showApproval(); }
+  if (e.type === "approval-done") dropCard(approvals.find((a) => a.id === e.id), "That question closed (it was answered in another window, or it waited too long).");
   if (e.type === "task") {
     if (e.state === "running") { log(`▶ ${e.label}`, "t-run"); if (e.label.startsWith("Sync jobs")) loadSyncState(); }
+    if (e.state !== "running") { endedTasks.set(e.id, e); if (endedTasks.size > 50) endedTasks.delete(endedTasks.keys().next().value); }
+    if (e.state !== "running" && waitingTasks.has(e.id)) { const fn = waitingTasks.get(e.id); waitingTasks.delete(e.id); fn(e.state === "done" && !e.declined, e.error); }
     if (e.state === "done") log(`✓ ${e.label}`, "t-ok");
-    if (e.state === "error") log(`✗ ${e.label}: ${e.error}`, "t-err");
+    if (e.state === "error") log(`✗ ${e.label}: ${e.error}`, "t-err", true);
   }
   if (e.type === "changed" && e.what === "summaries") { if (mailLoaded && !$("#gm-listview").hidden && $("#gm-listview").style.display !== "none") applySummaries(); return; }
   if (e.type === "changed" && e.what === "plan") { renderBrief(); return; }
   // A task ticked anywhere: the dashboard's task card and the Tasks panel catch up.
   if (e.type === "changed" && e.what === "tasks") { if (store.get("tab", "today") === "today") loadToday(); if (store.get("tab", "today") === "cal" && $("#cal-tasks")) renderTaskPanel().catch(() => {}); return; }
   if (e.type === "changed") {
-    if (e.what === "mail" && mailLoaded) { loadThreads(); if (mailThread && !readerBusy()) openThread(mailThread); } // not while a reply is being typed there
+    if (e.what === "mail") threadPre.clear();
+    if (e.what === "mail" && mailLoaded) { loadThreads(); if (mailThread && !readerBusy() && !typingIn($("#reader"))) openThread(mailThread); } // not while a reply is being typed there
     if ((e.what === "mail" || (e.what === "job" && !e.job)) && mailMode === "byjob" && store.get("tab", "today") === "mail" && bjJob) openBj(bjJob, true);
-    if ((e.what === "job" || e.what === "timeline") && view && (!e.job || e.job === view.homebase.jobNumber)) openJob(view.homebase.jobNumber, true);
+    if ((e.what === "job" || e.what === "timeline") && view && (!e.job || e.job === view.homebase.jobNumber)) refreshJob();
     if (e.what === "job" && !e.job) { loadSyncState(); loadJobs(); if (store.get("tab", "today") === "today") loadToday(); }
   }
 };
@@ -4362,6 +4714,8 @@ es.onmessage = (m) => {
 setInterval(() => { loadSyncState(); if (store.get("tab", "today") === "today") loadToday(); if (mailLoaded && !$("#composedlg").open) loadThreads(); }, 120000);
 
 renderRecent();
+showUnsaved();
+if (unsavedMail().length) snack("An email you were writing isn't saved to Gmail yet. Click “Email not saved” at the top to open it.");
 spHandleRedirect().catch((e) => { spLastErr = e.message; log(`Spotify: ${e.message}`, "t-err"); store.set("tab", "music"); }).finally(() => { if (spTok.get() && store.get("tab", "today") !== "music") renderMusic().catch(() => {}); });
 setInterval(() => loadStatus().catch(() => {}), 10 * 60e3); // keeps the chips (and the phone-backup time) current
 loadStatus().then(async () => {
