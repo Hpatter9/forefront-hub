@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { safeFileName } from "../core/fileName.js";
 import { hostname } from "node:os";
 import path from "node:path";
@@ -35,15 +35,16 @@ async function ask(q: string): Promise<string> {
   try { return (await rl.question(q)).trim(); } finally { rl.close(); }
 }
 
-export interface CopyReport { copied: number; renamed: { from: string; to: string }[]; failed: { file: string; why: string }[] }
+export interface CopyReport { copied: number; /** Already in Drive, but this PC's copy was changed since and is different. */ newer: { from: string; to: string }[]; renamed: { from: string; to: string }[]; failed: { file: string; why: string }[] }
 
 /**
  * Copies `from` into `to`, one file at a time, never replacing a file that's already there (a second PC adding to the
  * same Drive, or running the move again after it stopped). A name Google Drive's drive refuses (ending in a dot, a
  * Windows device name, ...) is given a safe one; a file that still can't be copied is listed and the rest carry on.
+ * Files where this PC has the newer, different copy are listed too (`newer`), for Hunter to decide.
  */
 export function copyInto(from: string, to: string, skip: Set<string> = new Set()): CopyReport {
-  const r: CopyReport = { copied: 0, renamed: [], failed: [] };
+  const r: CopyReport = { copied: 0, newer: [], renamed: [], failed: [] };
   if (!existsSync(from)) return r;
   const walk = (src: string, dest: string, top: boolean) => {
     let names: string[];
@@ -57,7 +58,7 @@ export function copyInto(from: string, to: string, skip: Set<string> = new Set()
       const d = path.join(dest, safe);
       try {
         if (statSync(s).isDirectory()) { walk(s, d, false); continue; }
-        if (existsSync(d)) continue;
+        if (existsSync(d)) { if (newerHere(s, d)) r.newer.push({ from: s, to: d }); continue; }
         copyFileSync(s, d);
         r.copied++;
       } catch (e) {
@@ -67,6 +68,25 @@ export function copyInto(from: string, to: string, skip: Set<string> = new Set()
   };
   walk(from, to, true);
   return r;
+}
+
+function newerHere(s: string, d: string): boolean {
+  const a = statSync(s), b = statSync(d);
+  if (a.mtimeMs <= b.mtimeMs) return false;
+  return a.size !== b.size || !readFileSync(s).equals(readFileSync(d));
+}
+
+/** Puts this PC's newer files over the Drive copies, keeping each Drive copy beside it as "<name>.drive-copy-<stamp>". */
+export function useNewer(files: CopyReport["newer"], stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")): { replaced: number; failed: CopyReport["failed"] } {
+  const out = { replaced: 0, failed: [] as CopyReport["failed"] };
+  for (const f of files) {
+    try {
+      copyFileSync(f.to, `${f.to}.drive-copy-${stamp}`);
+      copyFileSync(f.from, f.to);
+      out.replaced++;
+    } catch (e) { out.failed.push({ file: f.from, why: (e as Error).message }); }
+  }
+  return out;
 }
 
 async function keystoneRunning(): Promise<boolean> {
@@ -105,7 +125,7 @@ export async function moveToDrive(given?: string) {
   const fromJobs = cfg.jobsRoot, fromData = cfg.stateDir;
   const sameJobs = path.resolve(fromJobs) === path.resolve(jobs), sameData = path.resolve(fromData) === path.resolve(data);
   console.log("\nCopying (Google Drive uploads in the background; big job folders can take a while to finish uploading)...");
-  const none: CopyReport = { copied: 0, renamed: [], failed: [] };
+  const none: CopyReport = { copied: 0, newer: [], renamed: [], failed: [] };
   const rJobs = sameJobs ? none : copyInto(fromJobs, jobs);
   const rData = sameData ? none : copyInto(fromData, data, LOCAL_ONLY);
   const renamed = [...rJobs.renamed, ...rData.renamed], failed = [...rJobs.failed, ...rData.failed];
@@ -122,6 +142,27 @@ export async function moveToDrive(given?: string) {
     if (failed.length > 20) {
       console.log("\nThat's too many to switch over safely. Nothing was changed in Keystone's settings: it still uses the old folders.");
       console.log("Check that Google Drive for desktop is running and has space, then run Move data to Google Drive again (it picks up where it stopped).");
+      return;
+    }
+  }
+  // A move done again after more work here: the Drive copies from the first try can be older than this PC's files.
+  const newer = [...rJobs.newer, ...rData.newer];
+  if (newer.length) {
+    const one = newer.length === 1;
+    console.log(`\n${newer.length} file${one ? " is" : "s are"} newer on this PC than the cop${one ? "y" : "ies"} already in Google Drive:`);
+    for (const x of newer.slice(0, 15)) console.log(`  ${x.from}`);
+    if (newer.length > 15) console.log(`  ...and ${newer.length - 15} more`);
+    const a = await ask("\nUse this PC's newer files? (The Drive copies are kept beside them.) Type Y to use this PC's, N to keep Drive's, or just press Enter to stop: ");
+    if (/^y/i.test(a)) {
+      const u = useNewer(newer);
+      if (u.failed.length) {
+        console.log(`\n${u.failed.length} couldn't be replaced:`);
+        for (const x of u.failed.slice(0, 15)) console.log(`  ${x.file}\n    ${x.why}`);
+        console.log("\nKeystone's settings weren't changed: it still uses the old folders. Run Move data to Google Drive again in a few minutes.");
+        return;
+      }
+    } else if (!/^n/i.test(a)) {
+      console.log("Stopped. Keystone's settings weren't changed: it still uses the old folders.");
       return;
     }
   }

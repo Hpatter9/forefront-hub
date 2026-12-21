@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { copyInto } from "../src/cli/driveData.js";
+import { copyInto, useNewer } from "../src/cli/driveData.js";
 import { loadConfig } from "../src/core/config.js";
 import { otherPcUsing, stampInUse } from "../src/workflows/inUse.js";
 
@@ -48,6 +48,25 @@ describe("Keystone's data in Google Drive", () => {
     expect(safeFileName("CON")).toBe("_CON");
     expect(safeFileName("...")).toBe("file");
     expect(safeFileName("a".repeat(300) + ".pdf").endsWith(".pdf")).toBe(true);
+  });
+
+  it("moving again after more work here: lists what's newer on this PC, and replaces it only when asked, keeping Drive's copy", () => {
+    const from = tmp(), to = tmp(), later = new Date(Date.now() + 60_000);
+    writeFileSync(path.join(from, "job.json"), "stage: Estimating");
+    writeFileSync(path.join(from, "same.json"), "same");
+    writeFileSync(path.join(from, "drive-newer.json"), "old");
+    expect(copyInto(from, to).newer).toEqual([]);
+    writeFileSync(path.join(from, "job.json"), "stage: Proposal Submitted");
+    utimesSync(path.join(from, "job.json"), later, later);
+    utimesSync(path.join(from, "same.json"), later, later); // touched, not changed
+    writeFileSync(path.join(to, "drive-newer.json"), "worked on in Drive");
+    utimesSync(path.join(to, "drive-newer.json"), later, later);
+    const r = copyInto(from, to);
+    expect(r).toMatchObject({ copied: 0, newer: [{ from: path.join(from, "job.json"), to: path.join(to, "job.json") }] });
+    expect(readFileSync(path.join(to, "job.json"), "utf8")).toBe("stage: Estimating");
+    expect(useNewer(r.newer, "202612211200")).toEqual({ replaced: 1, failed: [] });
+    expect(readFileSync(path.join(to, "job.json"), "utf8")).toBe("stage: Proposal Submitted");
+    expect(readFileSync(path.join(to, "job.json.drive-copy-202612211200"), "utf8")).toBe("stage: Estimating");
   });
 
   it("notices another PC using the same data, and not a stale stamp or itself", () => {
