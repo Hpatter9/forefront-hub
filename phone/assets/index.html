@@ -98,7 +98,7 @@
   .wait .acts { margin-top: 8px; } .wait .acts button, .mini { min-height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--deep); padding: 0 16px; font-size: 16px; }
   textarea, select, input[type=date], input[type=time] { font: inherit; color: inherit; min-height: 56px; border-radius: 14px; border: 1px solid var(--line); background: var(--deep); font-size: 18px; padding: 12px 14px; width: 100%; min-width: 0; color-scheme: dark; -webkit-appearance: none; appearance: none; }
   textarea { min-height: 130px; resize: none; }
-  .two label.f { min-width: 0; align-content: start; }
+  .two > label.f { flex: 1 1 0; min-width: 0; align-content: start; grid-template-columns: minmax(0, 1fr); }
   .big.yes { background: var(--accent); color: var(--on); border: 0; font-weight: 600; }
   .big small { font-size: 15px; font-weight: 400; }
   details { border: 1px solid var(--line); border-radius: 16px; flex: none; }
@@ -696,6 +696,7 @@ $("#job").addEventListener("click", (e) => {
  * signal it waits on the phone and goes by itself (K.save in app.js).
  */
 function writeCard(title, body, yes, onYes) {
+  document.querySelector(".undo")?.remove(); // (it would sit over the Yes button)
   const s = document.createElement("div"); s.className = "sheet write";
   s.innerHTML = `<div><b style="font-size:21px">${esc(title)}</b>${body}<p class="small" data-m style="margin:0;color:var(--warn)" hidden></p><div class="two"><button type="button" class="btn" data-a="no">No</button><button type="button" class="btn yes" data-a="yes">${esc(yes)}</button></div></div>`;
   document.body.appendChild(s);
