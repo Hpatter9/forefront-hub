@@ -99,6 +99,9 @@ async function body(req: IncomingMessage): Promise<any> {
   return s ? JSON.parse(s) : {};
 }
 
+/** false (the page keeps what he typed) when he said No or Homebase refused some of it. */
+const allSaved = (r: Record<string, { ok: boolean }> | null) => !!r && Object.values(r).every((x) => x.ok);
+
 /** Runs a workflow in the background; progress and approvals stream to the page. */
 function task(label: string, job: number | undefined, fn: () => Promise<unknown>, after?: "timeline" | "mail" | "job") {
   const id = crypto.randomUUID();
@@ -682,7 +685,7 @@ const server = http.createServer(async (req, res) => {
         case "pull":
           return send(res, 202, task(`Refresh #${n} from Homebase`, n, () => pullJob(hub, n), "job"));
         case "fields":
-          return send(res, 202, task(`Save fields on #${n}`, n, () => editFields(hub, n, b.changes ?? {}, b.labels ?? {}), "job"));
+          return send(res, 202, task(`Save fields on #${n}`, n, () => editFields(hub, n, b.changes ?? {}, b.labels ?? {}).then(allSaved), "job"));
         case "adjuster":
           return send(res, 202, task(`Set adjuster on #${n}`, n, () => setAdjuster(hub, n, b.slot === 2 ? 2 : 1, { first: b.first ?? "", last: b.last ?? "", email: b.email || undefined, phone: b.phone || undefined }), "job"));
         case "companycam": {
@@ -703,7 +706,7 @@ const server = http.createServer(async (req, res) => {
             return r;
           }, "job"));
         case "contact":
-          return send(res, 202, task(`Update ${b.name ?? "contact"}`, n, () => editContact(hub, n, b.contactId, b.name ?? "contact", { first: b.first || undefined, last: b.last || undefined, email: b.email || undefined, phone: b.phone || undefined }), "job"));
+          return send(res, 202, task(`Update ${b.name ?? "contact"}`, n, () => editContact(hub, n, b.contactId, b.name ?? "contact", { first: b.first || undefined, last: b.last || undefined, email: b.email || undefined, phone: b.phone || undefined }).then(allSaved), "job"));
         case "note":
           return send(res, 202, task(`Add a note to #${n}`, n, async () => {
             const text = await approver.confirmText(`Add this note to Homebase #${n}?`, [], String(b.body ?? "")); // he can fix a typo on the card

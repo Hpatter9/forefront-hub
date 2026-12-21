@@ -170,6 +170,40 @@ describe.skipIf(!exe)("the desktop page", () => {
       await page.click("#ap-yes");
       await expect.poll(() => page.inputValue("#tl-note")).toBe("");
     });
+    it("an adjuster Homebase refuses comes back in the box", async () => {
+      await open({ "POST /api/jobs/9001/adjuster": () => ({ taskId: "adj1" }) });
+      await js("showTab('jobs'), openJob(9001)");
+      await page.waitForSelector("#jobbody");
+      await js("openAdjuster(2)");
+      await page.fill("#adj-first", "Alex"); await page.fill("#adj-last", "Example"); await page.press("#adj-last", "Enter");
+      await expect.poll(() => calls.at(-1)?.body?.last).toBe("Example");
+      expect(calls.at(-1)!.body.slot).toBe(2);
+      await event({ type: "task", id: "adj1", label: "Set adjuster", state: "error", error: "Homebase refused the adjuster" });
+      expect([await visible("#adjdlg"), await page.inputValue("#adj-first")]).toEqual([true, "Alex"]);
+    });
+    it("Details: a No keeps the edit, and after a save Homebase's own way of writing it shows", async () => {
+      let phone = "303-555-0101", id = 0;
+      await open({
+        "GET /api/jobs/9001": async (_b, u) => { const v = (await (await fetch(`${base}${u.pathname}`)).json()) as any; v.customer.phone = phone; return v; },
+        "POST /api/jobs/9001/contact": () => ({ taskId: `c${++id}` }),
+      });
+      await js("showTab('jobs'), openJob(9001)");
+      await page.waitForSelector("#jobbody");
+      await js("jobTab = 'details', renderJob()");
+      await page.fill("#c-phone", "3035550199");
+      await page.click("#savebtn");
+      await expect.poll(() => id).toBe(1);
+      await event({ type: "task", id: "c1", label: "Update", state: "done", declined: true });
+      await js("openJob(9001, true)");
+      expect(await page.inputValue("#c-phone")).toBe("3035550199");
+      await page.click("#savebtn");
+      await expect.poll(() => id).toBe(2);
+      phone = "303-555-0199";
+      await event({ type: "task", id: "c2", label: "Update", state: "done" });
+      await js("openJob(9001, true)");
+      expect(await page.inputValue("#c-phone")).toBe("303-555-0199");
+      expect(await page.locator("#savebtn").isEnabled()).toBe(false);
+    });
     it("a pick half typed under one finish stays when another finish changes", async () => {
       const cat = (id: string) => ({ id, name: `Finish ${id}`, unit: "SF", quantity: 10, budgetPerUnit: 5, budgetTotal: 50, status: "open", picks: [] });
       await open({ "GET /api/jobs/9001/selections": () => ({ hasEstimate: true, claude: false, summary: { budget: 100, picked: 0, diff: 0, open: 2, count: 2 }, categories: [cat("a"), cat("b")] }), "POST /api/jobs/9001/selections/pick": () => ({}) });
@@ -298,6 +332,21 @@ describe.skipIf(!exe)("the desktop page", () => {
       expect(await page.locator("#reader").innerText()).toContain("Second email");
       expect(await js("[mailThread, threadView.id]")).toEqual(["b", "b"]);
     });
+    it("an email that's only being read refreshes when the mail changes; one with a reply being typed doesn't", async () => {
+      let reads = 0;
+      await open(mail({ "GET /api/mail/threads/.*": (_b, u) => { reads++; return threads[u.pathname.split("/").pop()!]; }, "POST /api/mail/compose/save": () => ({ draftId: "d1", messageId: "dm1" }) }));
+      await inbox("a");
+      const was = reads;
+      await event({ type: "changed", what: "mail" });
+      await expect.poll(() => reads).toBeGreaterThan(was);
+      await page.waitForSelector("#gm-replies");
+      await js("document.querySelector('#reader')._reply('reply', 0)");
+      await page.locator("#reader [contenteditable=true]").last().click();
+      await page.keyboard.type("Half an answer");
+      await event({ type: "changed", what: "mail" });
+      await page.waitForTimeout(300);
+      expect(await page.locator("#reader [contenteditable=true]").last().innerText()).toContain("Half an answer");
+    });
     it("a forwarded email shows its message; an ordinary reply still folds the old text", async () => {
       await open(mail());
       await inbox("f");
@@ -331,6 +380,22 @@ describe.skipIf(!exe)("the desktop page", () => {
       await page.keyboard.type("And after. ");
       await page.waitForTimeout(5000);
       expect(n).toBe(1);
+    });
+    it("a reply popped out with a second save still waiting its turn keeps everything typed", async () => {
+      let first: (() => void) | undefined, saved = "";
+      await open(mail({ "POST /api/mail/compose/save": async (b) => { if (!first) await new Promise<void>((ok) => { first = ok; }); saved = b.body; return { draftId: "d1", messageId: "x" }; } }));
+      await inbox("a");
+      await js("document.querySelector('#reader')._reply('reply', 0)");
+      await page.locator("#reader [contenteditable=true]").last().click();
+      await page.keyboard.type("First part. ");
+      await expect.poll(() => !!first, { timeout: 8000 }).toBe(true);
+      await page.keyboard.type("Second part. ");
+      await page.waitForTimeout(2300); // that one is queued behind the first
+      await page.locator("#reader .ge-pop").last().click();
+      first!();
+      await page.waitForTimeout(300);
+      await page.click("#cp-x");
+      await expect.poll(() => saved).toContain("Second part.");
     });
     it("closing an email Gmail can't save brings it back, and a refresh offers it again", async () => {
       await open(mail({ "POST /api/mail/compose/save": () => fail(500, "Gmail is busy") }));
@@ -396,6 +461,21 @@ describe.skipIf(!exe)("the desktop page", () => {
       expect(await page.locator("#ap-title").innerText()).toContain("First question?");
       expect(await page.inputValue("#ap-reply")).toBe("not yet, wait for Alex");
     });
+    it("an answer that was waiting doesn't cover the draft that just opened", async () => {
+      const d = { ...thread("dr", [{ from: "Hunter <hunter@forefrontteam.com>", to: ["pat@example.com"], subject: "Drafted", body: "The draft.", labelIds: ["DRAFT"], draft: { id: "g1" } }]) };
+      await open({ "GET /api/mail/threads/dr": () => d });
+      await js("asking.set('1', {}), asking.set('2', {}), asking.set('3', {}), void 0");
+      const a = (id: string, conv: string, text: string, drafts: object[] = []) => ({ id, conv, prompt: "q", text, drafts, jobs: [], contacts: [] });
+      await js(`onAnswer(${JSON.stringify(a("1", "one", "First answer."))})`);
+      await page.fill("#ans-input", "yes, draft it");
+      await js(`onAnswer(${JSON.stringify(a("2", "two", "Second answer."))})`);
+      await js(`onAnswer(${JSON.stringify(a("3", "one", "", [{ threadId: "dr", subject: "Drafted", to: [] }]))})`);
+      await page.waitForTimeout(200);
+      expect([await visible("#composedlg"), await visible("#answerdlg")]).toEqual([true, false]);
+      await page.click("#cp-x");
+      await expect.poll(() => visible("#answerdlg")).toBe(true);
+      expect(await page.locator("#ans-body").innerText()).toContain("Second answer.");
+    });
     it("an answer waits while a reply to another one is being typed", async () => {
       await open();
       await js("asking.set('1', {}), asking.set('2', {}), void 0");
@@ -423,6 +503,12 @@ describe.skipIf(!exe)("the desktop page", () => {
       await page.press("#globalq", "Enter");
       await page.locator("#list [data-look=people]").waitFor();
       expect(await page.locator("#job").innerText()).not.toContain("Couldn't load");
+    });
+    it("a closed job's number, which isn't in the list, can still be opened", async () => {
+      await open();
+      await page.fill("#globalq", "2950"); await page.press("#globalq", "Enter");
+      const [r] = await Promise.all([page.waitForRequest(/api\/jobs\/2950$/), page.getByRole("button", { name: "Open job #2950" }).click()]);
+      expect(r.method()).toBe("GET");
     });
     it("the newest contact search is the one shown", async () => {
       let slow: () => void = () => {};

@@ -1637,7 +1637,7 @@ function renderList() {
     return `<div class="job ${j.jobNumber === selected ? "sel" : ""}" data-n="${j.jobNumber}">
       <div class="t"><span class="n">#${j.jobNumber}</span> ${esc(jobLabel(j.jobNumber, j.name))}${dots}</div><div class="amt">${usd(j.proposalAmount)}</div>
       <div class="sub"><span class="stage">${esc(j.stage)}</span> ${esc(j.address.split(",")[0])}</div><div class="days ${old ? "old" : ""}">${d === null ? "" : d + "d"}</div></div>`;
-  }).join("") || `<div class="empty">No jobs match${st ? ` in ${esc(st)}` : ""}.${q ? `<div class="row" style="justify-content:center;margin-top:10px">${st ? `<button class="btn small" type="button" data-look="stages">Look in every stage</button>` : ""}<button class="btn small" type="button" data-look="people">Search contacts</button><button class="btn small" type="button" data-look="mail">Search mail</button></div>` : ""}</div>`;
+  }).join("") || `<div class="empty">No jobs match${st ? ` in ${esc(st)}` : ""}.${q ? `<div class="row" style="justify-content:center;margin-top:10px">${/^\d{4}$/.test(q) && !jobs.some((j) => j.jobNumber === Number(q)) ? `<button class="btn small" type="button" data-do="open" data-n="${q}" title="A closed job isn't in this list, but it opens">Open job #${q}</button>` : ""}${st ? `<button class="btn small" type="button" data-look="stages">Look in every stage</button>` : ""}<button class="btn small" type="button" data-look="people">Search contacts</button><button class="btn small" type="button" data-look="mail">Search mail</button></div>` : ""}</div>`;
 }
 /** Nothing in the job list: the same words in Contacts or in all of Gmail. */
 async function lookElsewhere(where, q) {
@@ -1859,6 +1859,17 @@ function onDetailInput(e) {
   $("#savebtn").disabled = !n;
   $("#dirty").textContent = n ? `${n} change${n === 1 ? "" : "s"}` : "No changes";
 }
+/** Homebase has these now: its own way of writing them (a phone, an amount) replaces what was typed. */
+function savedBoxes(n, boxes) {
+  const sent = boxes.map((x) => [boxKey(x), x.value]);
+  return (ok) => {
+    if (!ok || jobTab !== "details" || view?.homebase.jobNumber !== n) return;
+    for (const el of $$("#details input, #details textarea, #details select")) {
+      if (!sent.some(([k, v]) => k === boxKey(el) && v === el.value)) continue; // changed again since: still his
+      if (el.tagName === "SELECT") [...el.options].forEach((o) => (o.defaultSelected = o.selected)); else el.defaultValue = el.value;
+    }
+  };
+}
 async function saveDetails() {
   const n = view.homebase.jobNumber;
   const orig = JSON.parse($("#jobbody").dataset.orig || "{}");
@@ -1876,11 +1887,16 @@ async function saveDetails() {
   const addr = {}; let addrChanged = false;
   for (const x of $$("#details [data-addr]")) { addr[x.dataset.addr] = x.value || null; if (x.value !== x.dataset.orig) addrChanged = true; }
   if (addrChanged) { changes.address = addr; labels.address = [addr.street, addr.unit, addr.city, addr.state, addr.zip].filter(Boolean).join(", "); }
-  if (Object.keys(changes).length) await api(`/api/jobs/${n}/fields`, { method: "POST", body: { changes, labels } });
+  if (Object.keys(changes).length) {
+    const saved = savedBoxes(n, $$("#details [data-key], #details [data-addr]"));
+    whenDone((await api(`/api/jobs/${n}/fields`, { method: "POST", body: { changes, labels } })).taskId, saved);
+  }
   const cn = $("#c-name"), ce = $("#c-email"), cp = $("#c-phone");
   if (view.customer && (cn.value !== cn.dataset.orig || ce.value !== ce.dataset.orig || cp.value !== cp.dataset.orig)) {
     const [first, ...rest] = cn.value.trim().split(/\s+/);
-    await api(`/api/jobs/${n}/contact`, { method: "POST", body: { contactId: view.customer.id, name: view.customer.name, first: cn.value !== cn.dataset.orig ? first : undefined, last: cn.value !== cn.dataset.orig ? rest.join(" ") : undefined, email: ce.value !== ce.dataset.orig ? ce.value : undefined, phone: cp.value !== cp.dataset.orig ? cp.value : undefined } });
+    const saved = savedBoxes(n, [cn, ce, cp]);
+    const r = await api(`/api/jobs/${n}/contact`, { method: "POST", body: { contactId: view.customer.id, name: view.customer.name, first: cn.value !== cn.dataset.orig ? first : undefined, last: cn.value !== cn.dataset.orig ? rest.join(" ") : undefined, email: ce.value !== ce.dataset.orig ? ce.value : undefined, phone: cp.value !== cp.dataset.orig ? cp.value : undefined } });
+    whenDone(r.taskId, saved);
   }
 }
 let adjSlot = 1;
@@ -1893,7 +1909,10 @@ function openAdjuster(slot) {
 }
 $("#adjdlg").addEventListener("close", async () => {
   if ($("#adjdlg").returnValue !== "go") return;
-  try { await api(`/api/jobs/${view.homebase.jobNumber}/adjuster`, { method: "POST", body: { slot: adjSlot, first: $("#adj-first").value.trim(), last: $("#adj-last").value.trim(), email: $("#adj-email").value.trim(), phone: $("#adj-phone").value.trim() } }); } catch (e) { reopenBox("#adjdlg", "go", e); }
+  const n = view.homebase.jobNumber, slot = adjSlot, typed = ["first", "last", "email", "phone"].map((k) => [k, $(`#adj-${k}`).value.trim()]);
+  // Homebase answers after his Yes: if it refuses, the box comes back with the person still in it (when he's still on that job).
+  const back = (ok, error) => { if (ok || !error || $("dialog:modal") || view?.homebase.jobNumber !== n) return; adjSlot = slot; $("#adj-slot").textContent = slot; for (const [k, v] of typed) $(`#adj-${k}`).value = v; reopenBox("#adjdlg", "go", new Error(error)); };
+  try { whenDone((await api(`/api/jobs/${n}/adjuster`, { method: "POST", body: { slot, ...Object.fromEntries(typed) } })).taskId, back); } catch (e) { reopenBox("#adjdlg", "go", e); }
 });
 
 // ---- a note, reply or call being written: kept (per job, on this PC) until it's really in Homebase. A No on its card,
@@ -2320,10 +2339,9 @@ let openSeq = 0;
 async function openThread(id) {
   $("#gm").classList.remove("byjob"); // one thread at a time uses the reader; Back returns to By job
   if (!mailLoaded) await loadMail();
-  const my = ++openSeq;
+  const my = ++openSeq; mailThread = id; // from here on a change in the mail reloads this one, not the one being left
   if (await flushInline()) threadPre.clear(); // anything being typed in the conversation on screen is kept as a draft first
   if (my !== openSeq) return;
-  mailThread = id;
   $("#gm-listview").style.display = "none"; const rd = $("#reader"); rd.hidden = false;
   rd.innerHTML = `<div class="gm-bar"><button class="gm-ib" id="gm-back" title="Back">${msI("arrow_back")}</button></div><div class="gm-empty">Loading…</div>`;
   $("#gm-back").onclick = () => { showList(); loadThreads(); };
@@ -2733,7 +2751,7 @@ function mkEditor(host, o, ui = {}) {
     // What's in the box is read now (the box may be gone by the time an earlier save finishes); the ids are read then.
     st.dirty = false; const snap = data(); note("Saving…");
     return (st.chain = st.chain.then(async () => {
-      if (st.dead) return;
+      if (st.dead) { st.dirty = true; return; } // moved to another box before its turn came: that box saves it
       try {
         const r = await api("/api/mail/compose/save", { method: "POST", body: { ...snap, draftId: st.draftId || undefined, draftMsgId: st.draftMsgId || undefined, header: st.header || undefined } });
         st.draftId = r.draftId; st.draftMsgId = r.messageId || st.draftMsgId; st.header = r.header || st.header; st.saved = true;
@@ -3879,12 +3897,15 @@ async function openMadeDraft(d) {
   catch { snack(`Drafted “${d.subject}”. It's in AI drafts.`); }
 }
 const answersHeld = [];
-$("#answerdlg").addEventListener("close", () => { const e = answersHeld.shift(); if (e) showAnswer(e); });
+let draftNext = false; // the pop-up closed to make room for a draft: a waiting answer doesn't cover it
+const nextAnswer = () => { if (draftNext || $("#answerdlg").open) return; const e = answersHeld.shift(); if (e) showAnswer(e); };
+$("#answerdlg").addEventListener("close", nextAnswer);
+$("#composedlg").addEventListener("close", () => { if (draftNext) { draftNext = false; nextAnswer(); } });
 async function onAnswer(e) {
   if (!asking.has(e.id)) return; // asked from another window
   asking.delete(e.id); renderAskCard();
   // He's typing a reply to another answer: this one shows when he's done with it.
-  if ($("#answerdlg").open && e.conv !== ansConv && $("#ans-input").value.trim()) { answersHeld.push(e); snack("Another answer is ready. It opens when you close this one."); return; }
+  if ($("#answerdlg").open && e.conv !== ansConv && $("#ans-input").value.trim()) { answersHeld.push(e); snack("Another answer is ready. It opens when you're done here."); return; }
   return showAnswer(e);
 }
 async function showAnswer(e) {
@@ -3895,12 +3916,14 @@ async function showAnswer(e) {
   if (e.error) { log(`✗ ${e.error}`, "t-err"); }
   const d = e.drafts.find((x) => x.threadId) || e.drafts[0];
   if (d && !e.error) {
+    draftNext = true;
     if ($("#answerdlg").open) $("#answerdlg").close(); // the pop-up would cover the draft
     // The draft opens right here in the compose window (send, change or delete it without leaving the page).
     if (d.threadId) { try { await reviewDraft(d.threadId, e.jobs?.[0]); } catch { if (!mailLoaded) await loadMail(); showTab("mail"); openThread(d.threadId); } }
     else { if (!mailLoaded) await loadMail(); showTab("mail"); setTimeout(() => $('#labels [data-label="HUB_DRAFTS"]')?.click(), 400); }
     snack(`${e.ai ? e.ai.split(" (")[0] : AI()} drafted “${d.subject}”${e.drafts.length > 1 ? ` and ${e.drafts.length - 1} more (in AI drafts)` : ""}. Review it, then press Send.`);
     if (e.text) log(e.text);
+    setTimeout(() => { if (!$("#composedlg").open) { draftNext = false; nextAnswer(); } }, 0); // else when the draft is closed
     return;
   }
   $("#ans-ai").textContent = e.ai ? `Answered by ${e.ai}` : "";
