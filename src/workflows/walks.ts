@@ -192,7 +192,7 @@ export async function transcribe(hub: Hub, file: string): Promise<WalkNotes> {
       });
       pieces.push(shiftLeftOut(String(text ?? "").trim(), part.start));
       const where = parts.length > 1 ? ` (part ${i + 1}, from ${mmss(part.start)})` : "";
-      if (meta.truncated) flags.push(`The transcript${where} stops early: Gemini hit its length limit. Use Transcribe again later.`);
+      if (meta.truncated) flags.push(`The transcript${where} stops early: Gemini didn't finish it. Use Transcribe again later.`);
       if (meta.model && /lite/i.test(meta.model)) flags.push(`Transcribed${where} by a lighter Gemini model (${meta.model}) because the better ones were busy: Transcribe again later for a fuller one.`);
     }
   } finally {

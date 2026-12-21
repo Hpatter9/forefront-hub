@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FreeGemini, LiveGemini, makeGemini, rankGeminiModels, restFor } from "../src/connectors/gemini/index.js";
+import { blameFor, FreeGemini, LiveGemini, makeGemini, rankGeminiModels, restFor } from "../src/connectors/gemini/index.js";
 import { loadConfig } from "../src/core/config.js";
 
 const ok = (text = "ok") => new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text }] } }] }), { status: 200 });
@@ -59,6 +59,71 @@ describe("Gemini runs on the free key only, on the best model it answers on", ()
     const { asked, gemini } = keyWith({ "gemini-4-hydrogen": () => err(400, "API key not valid."), "gemini-3.5-flash": () => ok() });
     await expect(gemini.generate(ask())).rejects.toThrow(/didn't accept the Gemini API key/);
     expect(asked).toEqual(["gemini-4-hydrogen"]);
+  });
+
+  it("no internet sets nothing aside: the next request goes straight through", async () => {
+    let online = false;
+    const { asked, gemini } = keyWith({
+      "gemini-4-hydrogen": () => { if (!online) throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } }); return ok("back"); },
+      "gemini-3.5-flash": () => ok("flash"),
+    });
+    await expect(gemini.generate(ask())).rejects.toThrow(/Couldn't reach Google.*internet/);
+    expect(asked).toEqual(["gemini-4-hydrogen"]); // the others weren't tried
+    expect(gemini.status().resting).toEqual([]);
+    online = true;
+    expect(await gemini.generate(ask())).toMatchObject({ text: "back", model: "gemini-4-hydrogen" });
+  });
+
+  it("a request Google won't take goes to the next model without setting this one aside", async () => {
+    const blocked = () => new Response(JSON.stringify({ promptFeedback: { blockReason: "PROHIBITED_CONTENT" } }), { status: 200 });
+    for (const refuse of [blocked, () => err(400, "The input token count exceeds the maximum number of tokens allowed"), () => err(403, "You do not have permission to access the File abc")]) {
+      let bad = true;
+      const { asked, gemini } = keyWith({ "gemini-4-hydrogen": () => (bad ? refuse() : ok("fine")), "gemini-3.5-flash": () => (bad ? refuse() : ok("flash")) });
+      await expect(gemini.generate(ask())).rejects.toThrow();
+      expect(asked).toEqual(["gemini-4-hydrogen", "gemini-3.5-flash"]);
+      expect(gemini.status().resting).toEqual([]);
+      bad = false;
+      expect(await gemini.generate(ask())).toMatchObject({ model: "gemini-4-hydrogen" });
+    }
+  });
+
+  it("a model that isn't on the free tier, or can't use Keystone's tools, still rests", async () => {
+    const { gemini } = keyWith({ "gemini-4-hydrogen": () => err(403, "Billing is required"), "gemini-4-argon": () => err(400, "Function calling is not enabled for models/gemini-4-argon"), "gemini-3.5-flash": () => ok() });
+    await gemini.generate(ask());
+    const r = gemini.status().resting;
+    expect(r.map((x) => x.model)).toEqual(["gemini-4-hydrogen", "gemini-4-argon"]);
+    expect((Date.parse(r[0].until) - Date.now()) / 3600_000).toBeCloseTo(6, 1);
+    expect(blameFor(new Error("Gemini: m is busy or unavailable (x)"))).toBe("model");
+  });
+
+  it("a connection cut partway through an answer goes to the next model, and nothing rests", async () => {
+    const cut = () => new Response(new ReadableStream({ start: (c) => c.error(new TypeError("terminated")) }), { status: 200 });
+    const { gemini } = keyWith({ "gemini-4-hydrogen": cut, "gemini-3.5-flash": () => new Response('data: {"candidates":[{"content":{"parts":[{"text":"all of it"}]},"finishReason":"STOP"}]}\n\n') });
+    expect(await gemini.generate({ ...ask(), stream: true })).toMatchObject({ text: "all of it", model: "gemini-3.5-flash" });
+    expect(gemini.status().resting).toEqual([]);
+  });
+
+  it("half an answer isn't taken for a whole one: the next model does it again", async () => {
+    const half = 'data: {"candidates":[{"content":{"parts":[{"text":"Kitchen first. Replace the base"}]}}]}\n\n';
+    for (const tail of ["", 'data: {"error":{"code":503,"message":"The model is overloaded."}}\n\n']) {
+      const { gemini } = keyWith({ "gemini-4-hydrogen": () => new Response(half + tail), "gemini-3.5-flash": () => new Response(`${half}data: {"candidates":[{"content":{"parts":[{"text":"board."}]},"finishReason":"STOP"}]}\n\ndata: {"usageMetadata":{"promptTokenCount":1}}\n\n`) });
+      const r = await gemini.generate({ ...ask(), stream: true });
+      expect(r).toMatchObject({ text: "Kitchen first. Replace the baseboard.", model: "gemini-3.5-flash" });
+      expect(r.truncated).toBeUndefined();
+    }
+    // Stopped by Google with some text written: kept, but marked as cut short.
+    const { gemini } = keyWith({ "gemini-4-hydrogen": () => new Response(half.replace("]}}]}", ']},"finishReason":"RECITATION"}]}')) });
+    expect(await gemini.generate({ ...ask(), stream: true })).toMatchObject({ truncated: true });
+  });
+
+  it("asks for Google's model list again soon when it couldn't be read", async () => {
+    let calls = 0;
+    const g = new FreeGemini(new LiveGemini("k", (async () => ok()) as typeof fetch), async () => { if (++calls === 1) throw new Error("fetch failed"); return ["gemini-9-flash", "gemini-9-flash-lite"]; });
+    expect((await g.models()).best[0]).toBe("gemini-4-hydrogen");
+    await g.models();
+    expect(calls).toBe(1);
+    const real = Date.now;
+    try { Date.now = () => real() + 6 * 60_000; expect((await g.models()).best[0]).toBe("gemini-9-flash"); } finally { Date.now = real; }
   });
 
   it("rests a model until the free daily limit resets, a few minutes when it was only busy", () => {

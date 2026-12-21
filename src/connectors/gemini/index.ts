@@ -47,7 +47,7 @@ export interface GenerateResult {
   model?: string;
   /** Tokens used, as Google reports them (output includes thinking). */
   usage?: { input: number; output: number };
-  /** The answer stopped because it hit the length limit (it's incomplete). */
+  /** The answer stopped before its end (the length limit, or Google cut it off): it's incomplete. */
   truncated?: boolean;
 }
 
@@ -143,8 +143,13 @@ export class LiveGemini implements GeminiClient {
         if (/timeout|aborted/i.test(`${e.name} ${e.message}`)) throw new Error(`Gemini: ${req.model} is busy or unavailable (timed out after ${Math.round(this.timeoutMs / 1000)} seconds)`);
         throw e;
       });
-      if (r.ok && req.stream) return toResult(joinStream(await r.text()));
-      const j: any = await r.json().catch(() => ({}));
+      if (r.ok && req.stream) return toResult(joinStream(await r.text(), req.model));
+      const j: any = await r.json().catch((e: Error) => {
+        // The connection dropped, or time ran out, partway through a good answer: not the same as an empty one.
+        if (r.ok && /timeout|aborted/i.test(`${e.name} ${e.message}`)) throw new Error(`Gemini: ${req.model} is busy or unavailable (timed out after ${Math.round(this.timeoutMs / 1000)} seconds)`);
+        if (r.ok && isDropped(e)) throw e;
+        return {};
+      });
       if (r.ok) return toResult(j);
       const msg = j?.error?.message ?? `HTTP ${r.status}`;
       if (r.status === 429) {
@@ -170,14 +175,19 @@ export class LiveGemini implements GeminiClient {
       }
       if (r.status === 404) throw new Error(`Gemini: model ${req.model} not found or no longer available (${msg})`);
       if (r.status >= 500) throw new Error(`Gemini: ${req.model} is busy or unavailable (${msg})`);
-      throw new Error(`Gemini: ${msg}`);
+      throw Object.assign(new Error(`Gemini: ${msg}`), { status: r.status });
     }
   }
 }
 
-/** A streamed answer ("data: {...}" lines) put back together as one response. */
-export function joinStream(body: string): any {
+/**
+ * A streamed answer ("data: {...}" lines) put back together as one response. Google can fail partway through an
+ * answer that started well (an "error" event, or the stream just ends with no finishReason): that's an error here, so
+ * the next model does the whole piece again instead of half an answer passing for all of it.
+ */
+export function joinStream(body: string, model = "the model"): any {
   let text = "";
+  let finishReason: string | undefined, promptFeedback: any;
   let last: any = {};
   const others: Part[] = [];
   for (const line of body.split(/\r?\n/)) {
@@ -188,14 +198,22 @@ export function joinStream(body: string): any {
     } catch {
       continue;
     }
+    if (j?.error) {
+      const msg = String(j.error.message ?? j.error.status ?? j.error.code ?? "error").split("\n")[0];
+      if (j.error.code === 429) throw new Error(`Gemini: ${model} hit its ${/per ?day|daily/i.test(JSON.stringify(j)) ? "daily" : "per-minute"} quota (${msg})`);
+      throw new Error(`Gemini: ${model} is busy or unavailable (it stopped partway: ${msg})`);
+    }
     last = j;
+    finishReason = j?.candidates?.[0]?.finishReason ?? finishReason;
+    promptFeedback = j?.promptFeedback ?? promptFeedback;
     for (const p of j?.candidates?.[0]?.content?.parts ?? []) {
       if (typeof p.text === "string" && !p.thought) text += p.text;
       else if (!p.thought) others.push(p);
     }
   }
+  if (!finishReason && !promptFeedback?.blockReason) throw new Error(`Gemini: ${model} is busy or unavailable (its answer stopped partway)`);
   const parts: Part[] = [...(text ? [{ text }] : []), ...others];
-  return { ...last, candidates: [{ ...(last?.candidates?.[0] ?? {}), content: { role: "model", parts } }] };
+  return { ...last, ...(promptFeedback ? { promptFeedback } : {}), candidates: [{ ...(last?.candidates?.[0] ?? {}), ...(finishReason ? { finishReason } : {}), content: { role: "model", parts } }] };
 }
 
 function toResult(j: any): GenerateResult {
@@ -207,7 +225,8 @@ function toResult(j: any): GenerateResult {
   }
   const u = j?.usageMetadata;
   return {
-    ...(cand?.finishReason === "MAX_TOKENS" ? { truncated: true } : {}),
+    // Anything but a normal stop (length limit, RECITATION, SAFETY...) with some text: the rest is missing.
+    ...(cand?.finishReason && !/^(STOP|FINISH_REASON_UNSPECIFIED)$/.test(cand.finishReason) ? { truncated: true } : {}),
     ...(u ? { usage: { input: Number(u.promptTokenCount) || 0, output: (Number(u.candidatesTokenCount) || 0) + (Number(u.thoughtsTokenCount) || 0) } } : {}),
     turn: { role: "model", parts },
     text: parts.filter((p) => typeof p.text === "string" && !p.thought).map((p) => p.text).join("").trim(),
@@ -272,6 +291,31 @@ export const DEFAULT_LADDER = {
   quick: ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"],
 };
 
+/** The error's own words plus the network code Node keeps underneath ("fetch failed" / ENOTFOUND). */
+const errorText = (e: Error) => `${e.name} ${e.message} ${(e as any).code ?? ""} ${(e as any).cause?.code ?? ""} ${(e as any).cause?.message ?? ""}`;
+/** The connection was cut partway through an answer. */
+const isDropped = (e: Error) => /\bterminated\b|ECONNRESET|EPIPE|socket hang up|other side closed|UND_ERR_SOCKET/i.test(errorText(e));
+
+/**
+ * Whose fault a failed request is, so only a model that really can't answer is set aside:
+ *  - "offline": this PC couldn't reach Google at all. No model is to blame, and trying the others is pointless.
+ *  - "request": this one request (blocked, too long, a file it can't read, a dropped connection). Another model may
+ *    take it, and the next request to this model is fine.
+ *  - "model": over its limit, busy, retired, or not on the free tier.
+ */
+export function blameFor(e: Error): "offline" | "request" | "model" {
+  const status = (e as { status?: number }).status;
+  if (isDropped(e)) return "request";
+  if (status === undefined && !/^Gemini/.test(e.message) && /fetch failed|ENOTFOUND|EAI_AGAIN|ECONN|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ENETDOWN|UND_ERR/i.test(errorText(e))) return "offline";
+  if (/gave no answer/i.test(e.message)) return "request";
+  if (status === undefined) return /^Gemini: /.test(e.message) ? "model" : "request";
+  if (/billing|free tier|limit: 0\b/i.test(e.message)) return "model";
+  // A model that can't use Keystone's tools or answer as JSON never will; a file or permission on a file is this request's.
+  if (/(function call|tool use|tools|json mode|response mime type).*(not |n't )(supported|support|enabled|available)|(not |n't )(support|enabled for).*(function call|tool use|json mode)/i.test(e.message)) return "model";
+  if (status === 403 && !/\bfile\b/i.test(e.message)) return "model";
+  return "request";
+}
+
 /** How long to leave a model alone after it couldn't answer, by what went wrong. */
 export function restFor(message: string, now = new Date()): number {
   const min = 60_000;
@@ -292,13 +336,14 @@ export function restFor(message: string, now = new Date()): number {
  * Keystone's Gemini: one free key, and always the best model it will answer on. Every request tries the models
  * best first and steps down when one is over its free limit, busy, retired or not offered on the free tier; a model
  * that couldn't answer is left alone for a while (until the daily limit resets, a few minutes when it was only
- * busy) so later requests don't wait on it again. Quick jobs use a ladder of Flash models only. If every model is
+ * busy) so later requests don't wait on it again. No internet, or one request Google won't take, sets nothing aside
+ * (`blameFor`). Quick jobs use a ladder of Flash models only. If every model is
  * resting on a per-minute limit, it waits once and tries again.
  */
 export class FreeGemini implements GeminiClient {
   readonly kind = "gemini" as const;
   private resting = new Map<string, { until: number; why: string }>();
-  private ladder: { best: string[]; quick: string[]; at: number } | null = null;
+  private ladder: { best: string[]; quick: string[]; until: number } | null = null;
   /** The model that answered last (shown in Keystone's status line). */
   lastModel = "";
   waitMs = 20_000;
@@ -308,15 +353,15 @@ export class FreeGemini implements GeminiClient {
     inner.timeoutMs = 60_000;
   }
 
-  /** The ladder, from Google's own list for this key (read once a day). */
+  /** The ladder, from Google's own list for this key (read once a day; asked again in 5 minutes when it couldn't be read). */
   async models(): Promise<{ best: string[]; quick: string[] }> {
-    if (this.ladder && Date.now() - this.ladder.at < 24 * 3600_000) return this.ladder;
-    let r = DEFAULT_LADDER;
+    if (this.ladder && Date.now() < this.ladder.until) return this.ladder;
+    let r: { best: string[]; quick: string[] } = this.ladder ?? DEFAULT_LADDER, keep = 5 * 60_000;
     try {
       const ranked = rankGeminiModels(await this.listModels());
-      if (ranked.best.length && ranked.quick.length) r = ranked;
-    } catch { /* keep the default ladder */ }
-    this.ladder = { ...r, at: Date.now() };
+      if (ranked.best.length && ranked.quick.length) { r = ranked; keep = 24 * 3600_000; }
+    } catch { /* keep the ladder it has */ }
+    this.ladder = { best: r.best, quick: r.quick, until: Date.now() + keep };
     return r;
   }
 
@@ -331,9 +376,10 @@ export class FreeGemini implements GeminiClient {
     // A quick job asks for a Lite model by name; everything else gets the best ladder.
     const list = /lite/i.test(req.model) ? lad.quick : lad.best;
     let last: Error | null = null;
+    const refused = new Set<string>(); // wouldn't take this request; not asked again for it
     for (let round = 0; round < 2; round++) {
       const now = Date.now();
-      const open = list.filter((m) => (this.resting.get(m)?.until ?? 0) <= now);
+      const open = list.filter((m) => !refused.has(m) && (this.resting.get(m)?.until ?? 0) <= now);
       // Second round: only when everything left was waiting out a per-minute limit.
       if (round === 1) {
         const minute = list.filter((m) => /per-minute/i.test(this.resting.get(m)?.why ?? ""));
@@ -350,6 +396,9 @@ export class FreeGemini implements GeminiClient {
         } catch (e) {
           last = e as Error;
           if (/didn't accept the Gemini API key/i.test(last.message)) throw last;
+          const blame = blameFor(last);
+          if (blame === "offline") throw new Error(`Couldn't reach Google (${last.message}). Check the internet connection and try again.`, { cause: last });
+          if (blame === "request") { refused.add(model); continue; }
           this.resting.set(model, { until: Date.now() + restFor(last.message), why: last.message.slice(0, 200) });
         }
       }
