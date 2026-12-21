@@ -17,8 +17,7 @@ const SMALL = { width: 375, height: 667 }, BIG = { width: 393, height: 852 };
 /** Runs in the page before it loads. `T` is what a test changes and reads. */
 function native(saved: Record<string, string>) {
   const w = window as any;
-  const store: Record<string, string> = { readAloud: "off", ...JSON.parse(sessionStorage.getItem("kv") || "null") ?? saved };
-  const keep = () => sessionStorage.setItem("kv", JSON.stringify(store));
+  const store: Record<string, string> = { readAloud: "off", ...saved };
   const T = (w.T = {
     store, sent: [] as any[], opened: [] as string[], spoken: [] as string[], hears: [] as string[], listens: 0, photosDone: () => {}, scans: [] as any[], notes: [] as any[], events: [] as any[], ai: [] as any[], aiDelay: 0,
     offline: false, googleBad: false, mailBad: false, delay: {} as Record<string, number>, calendar: [] as any[], tasks: [] as any[], threads: {} as Record<string, any>,
@@ -46,7 +45,7 @@ function native(saved: Record<string, string>) {
   };
   const back = (id: string, r: any, ms = 0) => setTimeout(() => w.nativeDone(id, r), ms);
   w.Native = {
-    platform: "ios", version: () => "1.0 (build 1)", get: (k: string) => store[k] ?? "", set: (k: string, v: string) => { if (v) store[k] = String(v); else delete store[k]; keep(); },
+    platform: "ios", version: () => "1.0 (build 1)", get: (k: string) => store[k] ?? "", set: (k: string, v: string) => { if (v) store[k] = String(v); else delete store[k]; },
     http: (id: string, method: string, url: string, headers: string, body: string | null) => {
       const r = { method, url, headers: JSON.parse(headers), body }; T.sent.push(r);
       if (T.offline) return back(id, { error: "No connection. Check your signal and try again." });
@@ -216,7 +215,10 @@ describe.skipIf(!exe)("the phone's screens", () => {
     expect(await text("#job-wait")).toContain("Homeowner picked the gray grout.");
     await shot("job-waiting");
     await T((t) => { t.offline = false; });
-    await page.reload(); await settle(); await settle(); // (it looks in Homebase first, so a few requests one after another) the app was closed; it goes when opened again
+    // The app was closed; it goes when opened again. (What the phone kept is handed over here: a file page's own
+    // sessionStorage is sometimes lost on a reload.)
+    const kept = await T((t) => ({ ...t.store }));
+    await page.context().close(); await open(SMALL, { store: kept }); await settle();
     expect(await T((t) => t.notes)).toEqual([expect.objectContaining({ body: "Homeowner picked the gray grout." })]);
     expect(await T((t) => t.sent.some((r: any) => /generativelanguage/.test(r.url)))).toBe(false);
     expect(await page.locator('[data-n="wait"]').count()).toBe(0);
