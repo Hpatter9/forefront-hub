@@ -73,8 +73,9 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   private let tap = UIImpactFeedbackGenerator(style: .light)
   private let success = UINotificationFeedbackGenerator()
 
-  // Photos while scanning: a still from the scanning camera each time the phone has moved about 5 ft or turned about
-  // 40° (held steady, a few seconds apart), and whenever he taps the shutter. They're kept with the room.
+  // Photos while scanning: only when he taps the shutter or taps to mark something important. (Automatic stills each
+  // time the phone moved about 5 ft or turned about 40° are switched off by autoPhotos.) They're kept with the room.
+  private static let autoPhotos = false
   static var photoFolder: URL { FileManager.default.temporaryDirectory.appendingPathComponent("scan-photos", isDirectory: true) }
   private var photos: [RoomScan.Photo] = []
   private var lastShot: (pos: SIMD3<Float>, fwd: SIMD3<Float>, at: Date)?
@@ -190,7 +191,11 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     UIApplication.shared.isIdleTimerDisabled = true // the phone doesn't dim or lock while he's scanning
     if mode == .house, resume != nil { findPlace() } else { startRoom() }
     clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
-    photoTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.photoTick() }
+    // Automatic photos are off (Hunter: they didn't work well; he takes photos in CompanyCam after the scan).
+    // Set autoPhotos to true to bring them back.
+    if Self.autoPhotos {
+      photoTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.photoTick() }
+    }
   }
 
   override func viewWillDisappear(_ animated: Bool) {

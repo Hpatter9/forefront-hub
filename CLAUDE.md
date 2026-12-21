@@ -56,8 +56,8 @@
   from old + new rooms. Untested on a phone when written. No microphone in the scanner: Hunter records the whole walk separately (he
   turned "talk while you scan" down).
   Photos while scanning: `CaptureController` takes a still from the scan's own camera (`arSession.currentFrame`,
-  turned upright, JPEG) every time the phone has moved ~1.5 m or turned ~40° while held steady (2.5 s apart, 40 a room
-  at most) and on the shutter button; kept per room (`RoomScan.photos`, Documents/scans/<job>/photos/, shown on the
+  turned upright, JPEG) on the shutter button and on tap to mark. Automatic stills (every ~1.5 m moved or ~40° turned)
+  are OFF (`autoPhotos`, Hunter 2026-12: they didn't work well; he takes photos in CompanyCam after the scan); kept per room (`RoomScan.photos`, Documents/scans/<job>/photos/, shown on the
   room screen). Send uploads each once to Homebase Documents (kind photo) as
   `field-photo-scan-<job>-<unix time>-<Room>-<n>.jpg`. On the PC the file sync puts them in <job>/photos/field and
   `src/workflows/companycamUpload.ts` (after each sync) sends every new field photo to the job's CompanyCam project:
