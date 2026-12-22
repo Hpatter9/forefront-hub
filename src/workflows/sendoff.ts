@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createGeneratedDraft } from "./generated.js";
 import path from "node:path";
 import { intakeAddress } from "../connectors/homebase/types.js";
@@ -88,10 +88,16 @@ export async function sendoff(hub: Hub, jobNumber: number, o: SendoffOptions): P
   if (problems.length) throw new Error(`Can't draft the send-off for #${jobNumber}:\n  - ${problems.join("\n  - ")}`);
 
   const bcc = intakeAddress(jobNumber);
+  // The carrier's copy is made on its own, so a later change to the estimate doesn't reach it by itself.
+  const copy = o.to.includes("adjuster") && files.lineItems && isForInsurance(files.lineItems) ? files.lineItems : undefined;
+  const newer = copy && [files.itemized, files.estimateJson].some((f) => f && statSync(f).mtimeMs > statSync(copy).mtimeMs + 5 * 60_000);
+  const stale = newer ? `Check first: ${path.basename(copy)} is older than the estimate now on the job, so its numbers may be out of date.` : "";
+  if (stale && o.yes) hub.say(stale);
   const lines = plan.map((p) => `${p.kind.padEnd(9)} -> ${p.to}  [${p.attachments.map((a) => path.basename(a)).join(", ")}${p.kind === "adjuster" ? ", photo report" : ""}]`);
   if (!o.yes) {
     const ok = await hub.approver.confirm(`Draft the send-off for #${jobNumber} ${job.name}? (drafts only; nothing is sent)`, [
       ...lines,
+      stale,
       `bcc ${bcc}`,
       total !== undefined ? `total ${usd(total)}${xactimateTotal !== undefined ? `  (Xactimate ${usd(xactimateTotal)})` : ""}` : "",
     ].filter(Boolean));

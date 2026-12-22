@@ -133,7 +133,7 @@ describe("what goes in the hand-off folder", () => {
     const { handoffHas } = await import("../src/workflows/claudeHandoff.js");
     const { hub, put, send } = await job();
     const n = 6100;
-    expect(handoffHas(hub, n)).toEqual({ estimate: false, xactimate: false });
+    expect(handoffHas(hub, n)).toEqual({ estimate: false, xactimate: false, carrier: false });
     put("email/Carrier Xactimate.pdf", "%PDF c");
     expect(handoffHas(hub, n).xactimate).toBe(true);
     put("files/Roofer estimate.pdf", "%PDF r");

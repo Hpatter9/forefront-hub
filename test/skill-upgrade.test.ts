@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -14,7 +14,7 @@ import { outputs, outputProblem, plainArgs, SCRIPTS } from "../src/agent/skillSc
 import { Studio } from "../src/agent/studio.js";
 import { hubToolDefs } from "../src/agent/tools.js";
 import { bridge } from "../src/server/claudeBridge.js";
-import { handoffPackage, handoffPrompt } from "../src/workflows/claudeHandoff.js";
+import { handoffHas, handoffPackage, handoffPrompt } from "../src/workflows/claudeHandoff.js";
 import { pullFromDrive } from "../src/workflows/driveHandoff.js";
 import { templateDraft } from "../src/workflows/emailTemplates.js";
 import { checkEstimate, checkFacts, checkText } from "../src/workflows/estimateCheck.js";
@@ -302,6 +302,64 @@ describe("handing a supplement to the AI and getting it back", () => {
       expect(readFileSync(file("estimate/revisions/v1/supplement.json"), "utf8")).toBe('{"number":1}');
       expect(readdirSync(file("estimate"))).toContain("Sample - Supplement Request 2.pdf");
     } finally { if (old === undefined) delete process.env.JOBS_IN_DRIVE; else process.env.JOBS_IN_DRIVE = old; }
+  });
+});
+
+describe("what the review added", () => {
+  it("never takes our own Xactimate layout or an invoice for the carrier's estimate", async () => {
+    const { hub, put } = setup();
+    put("files/Sample - Xactimate Estimate.pdf", "%PDF ours");
+    put("files/Mitigation invoice.pdf", "%PDF bill");
+    expect(handoffHas(hub, 9001)).toMatchObject({ xactimate: true, carrier: false });
+    expect((await handoffPackage(hub, 9001, { action: "supplement" })).missing.join()).toMatch(/no estimate from the carrier/);
+    put("files/Statement of loss.pdf", "%PDF theirs");
+    const r = await handoffPackage(hub, 9001, { action: "supplement" });
+    expect(r.files).toContain("Statement of loss.pdf");
+    expect(r.files).not.toContain("Mitigation invoice.pdf");
+  });
+
+  it("says what's wrong with an estimate before it replaces the one on the job, and keeps a photo report it replaces", async () => {
+    const { hub, put, file } = setup();
+    const old = process.env.JOBS_IN_DRIVE;
+    process.env.JOBS_IN_DRIVE = "on";
+    try {
+      put("estimate/estimate.json", sample());
+      put("estimate/Sample - Photo Report.pdf", "%PDF first");
+      put("from-claude/Sample - Photo Report.pdf", "%PDF second");
+      await pullFromDrive(hub, 9001);
+      expect(readFileSync(file("estimate/revisions/v1/Sample - Photo Report.pdf"), "utf8")).toBe("%PDF first");
+      put("from-claude/estimate.json", broken());
+      const details: string[] = [];
+      hub.approver = { confirm: async (_q: string, d?: string[]) => { details.push(...(d ?? [])); return false; } } as never;
+      expect(await pullFromDrive(hub, 9001)).toEqual([]);
+      expect(details.join("\n")).toMatch(/this estimate has errors[\s\S]*drywall/i);
+      expect(JSON.parse(readFileSync(file("estimate/estimate.json"), "utf8"))).toEqual(sample());
+    } finally { if (old === undefined) delete process.env.JOBS_IN_DRIVE; else process.env.JOBS_IN_DRIVE = old; }
+  });
+
+  it("doesn't ask to replace anything when Python isn't there", async () => {
+    const { hub, put, asked } = setup();
+    put("estimate/estimate.json", sample());
+    put("estimate/Sample - Reconstruction Estimate.pdf", "%PDF old");
+    hub.cfg.python = "no-such-python-here";
+    expect((await estimatorTools(hub, 9001).run("run_script", { script: "render.py", args: ["estimate/estimate.json", "--out", "estimate"] })).result).toMatch(/Couldn't start Python[\s\S]*still the old ones/);
+    expect(asked()).toEqual([]);
+  });
+
+  it("warns on the send-off card when the carrier's copy is older than the estimate", async () => {
+    const { hub, put, file } = setup();
+    renderSampleEstimate(hub, 9001);
+    put(`estimate/${CARRIER}`, "%PDF");
+    const ask = async () => {
+      let shown = "";
+      hub.approver = { confirm: async (_q: string, d?: string[]) => { shown = (d ?? []).join("\n"); return false; } } as never;
+      await sendoff(hub, 9001, { to: ["adjuster"], writer: new TemplateWriter() });
+      return shown;
+    };
+    expect(await ask()).not.toMatch(/Check first/);
+    const hourAgo = new Date(Date.now() - 3600e3);
+    utimesSync(file(`estimate/${CARRIER}`), hourAgo, hourAgo);
+    expect(await ask()).toMatch(/Check first: Sample - For Insurance - Itemized Estimate\.pdf is older/);
   });
 });
 

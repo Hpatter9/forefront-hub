@@ -169,7 +169,7 @@ C:\Jobs\3226 Augustine\
   model, the brief and Ask on `GEMINI_MODEL` (gemini-3.5-flash) using Keystone's own tools by function calling,
   with fallback models when one is busy. Only the Estimator tab uses the paid Claude API (`ANTHROPIC_API_KEY`,
   sk-ant-...), where Claude runs the estimating skill and its scripts. Everything else runs on Gemini (free): the
-  send-off email wording and the adjuster report's photo picks (following the skill's step 6, read from SKILL.md,
+  send-off email wording and the adjuster report's photo picks (following the skill's own rules, read from its files,
   looking at the skill's photo_sheets.py contact sheets), and setting up selections (Gemini reads the estimate;
   budgets come from the estimate's allowances or the skill's price_lookup.py --components). An
   Anthropic key alone never turns Claude on for everyday features (`HUB_AI=claude` is a deliberate opt-in). Keystone

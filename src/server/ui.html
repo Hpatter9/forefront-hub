@@ -4118,7 +4118,7 @@ async function openEst(n) {
 async function refreshEstFiles() {
   if (!estJob) return;
   const d = await api(`/api/studio/${estJob}`).catch(() => null);
-  if (d && d.job.jobNumber === estJob) { estData = { ...d, turns: estData?.turns ?? d.turns }; renderEstSide(); if (!$("#est").classList.contains("noprev")) { const cur = $("#est-frame").dataset.path; const doc = [...d.docs.map((x) => x.file), ...d.otherPdfs].find((f) => f && f.path === cur); if (doc) previewEst(doc); } }
+  if (d && d.job.jobNumber === estJob) { estData = { ...d, turns: estData?.turns ?? d.turns }; renderEstSide(); showEstCheck(); if (!$("#est").classList.contains("noprev")) { const cur = $("#est-frame").dataset.path; const doc = [...d.docs.map((x) => x.file), ...d.otherPdfs].find((f) => f && f.path === cur); if (doc) previewEst(doc); } }
 }
 function renderEst() { renderEstSide(); renderEstLog(); renderEstState(); }
 function renderEstSide() {
@@ -4128,9 +4128,20 @@ function renderEstSide() {
   $("#est-jobinfo").innerHTML = `<b>${esc(jobLabel(j.jobNumber, j.name))}</b>${esc(j.address || "")}<br><span class="muted">${esc(j.stage || "")}${j.insurance === "oop" ? " · Out of pocket" : j.carrier ? ` · ${esc(j.carrier)}` : ""}${j.claimNumber ? ` · ${esc(j.claimNumber)}` : ""}</span>${j.estimate?.total ? `<br>Estimate total: <b style="display:inline">$${Number(j.estimate.total).toLocaleString("en-US", { minimumFractionDigits: 2 })}</b>` : ""}`;
   const cur = $("#est-frame").dataset.path;
   $("#est-docs").innerHTML = d.docs.map((x) => `<button type="button" class="est-doc ${x.file ? "have" : ""} ${x.file && x.file.path === cur && !$("#est").classList.contains("noprev") ? "on" : ""}" data-est-doc="${x.key}" title="${x.key === "subs" ? "The work order for subs: what to do in each room and which walls get painted, no prices. Written by Gemini (free)." : x.file ? `Preview ${esc(x.file.name)}` : `Ask for the ${esc(x.label)}`}"><i></i><span>${esc(x.label)}<br><small>${x.file ? `Updated ${new Date(x.file.modified).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "Not made yet"}</small></span><span class="mk">${x.key === "subs" && x.file ? "Remake" : x.file ? "View" : "Make"}</span></button>`).join("") + (d.revisions ? `<div class="small muted" style="padding:2px 8px">${d.revisions} earlier version${d.revisions === 1 ? "" : "s"} kept in estimate/revisions</div>` : "") + (d.estimateJson ? `<button class="btn small" type="button" id="est-check" style="margin:6px 8px 0" title="Checks every price against the price list and price book, quantities against the room sizes, and the scope against your walk notes, emails and texts. Uses no Claude.">Check the estimate (free)</button>` : "");
-  $("#est-other").innerHTML = d.otherPdfs.length ? `<h5>Other PDFs</h5><div class="est-docs">${d.otherPdfs.map((f) => `<button type="button" class="est-doc have ${f.path === cur ? "on" : ""}" data-est-path="${esc(f.path)}"><i style="background:var(--muted)"></i><span>${esc(f.name)}</span><span class="mk">View</span></button>`).join("")}</div>` : "";
+  $("#est-other").innerHTML = d.otherPdfs.length ? `<h5>Other files</h5><div class="est-docs">${d.otherPdfs.map((f) => `<button type="button" class="est-doc have ${f.path === cur ? "on" : ""}" data-est-path="${esc(f.path)}"><i style="background:var(--muted)"></i><span>${esc(f.name)}</span><span class="mk">View</span></button>`).join("")}</div>` : "";
   const i = d.inputs;
   $("#est-inputs").innerHTML = [i.sketches.length ? `✓ Sketch: ${i.sketches.map((s) => esc(s.name)).join(", ")}${i.sketchOther ? ` + ${i.sketchOther} other DocuSketch file${i.sketchOther === 1 ? "" : "s"}` : ""}` : i.sketchOther ? `✓ DocuSketch: ${i.sketchOther} file${i.sketchOther === 1 ? "" : "s"} (floor plans)` : `– No DocuSketch files yet (drop them here)`, i.photos ? `✓ ${i.photos} photos in the job folder` : `– No photos downloaded (Claude can pull them from CompanyCam)`, i.walks ? `✓ ${i.walks} walk recording${i.walks === 1 ? "" : "s"} (your site notes and the conversation)` : "", d.estimateJson ? `✓ estimate.json` : ""].filter(Boolean).map((x) => `<div>${x}</div>`).join("");
+}
+/** The newest free check of this job's estimate, under the hand-off steps. */
+function showEstCheck() {
+  const box = $("#est-checkout"), t = (estData?.turns || []).filter((x) => x.role === "check").pop();
+  if (!box) return;
+  box.hidden = !t || !estData.estimateJson;
+  if (box.hidden) return;
+  // (A few seconds' grace: the check starts right after the file is saved.)
+  const old = Date.parse(estData.estimateJson.modified) > Date.parse(t.at) + 5000;
+  box.style.borderLeftColor = old ? "var(--line)" : /\*\*Looks wrong/.test(t.text) ? "var(--bad)" : /\*\*Worth a look/.test(t.text) ? "var(--warn, #ffb38a)" : "var(--ok)";
+  box.innerHTML = `<div class="small muted">Checked ${esc(new Date(t.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}${old ? ". The estimate has changed since: press Check the estimate" : ""}</div>${md(t.text)}`;
 }
 function renderEstLog() {
   const d = estData, log = $("#est-log");
@@ -4187,14 +4198,19 @@ function onStudio(e) {
   // The in-app writer is gone (estimates are written in the Claude chat); what still comes through here is Keystone's
   // free check of an estimate Claude sent back, shown as a notice, and new files.
   if (!estData || e.job !== estJob) return;
-  if (e.kind === "turn" && e.turn.role === "check") snack(String(e.turn.text).split("\n").find((l) => l.trim()) || "Estimate checked.");
+  if (e.kind === "turn" && e.turn.role === "check") {
+    const t = String(e.turn.text), n = (rx) => Number(t.match(rx)?.[1] || 0), wrong = n(/\*\*Looks wrong \((\d+)\)/), look = n(/\*\*Worth a look \((\d+)\)/);
+    (estData.turns ||= []).push(e.turn); showEstCheck();
+    // (An estimate that can't be made yet has its own notice, with the reasons: that one stays up.)
+    if (!/documents can't be made until/.test(t)) snack(wrong || look ? `Estimate checked: ${[wrong ? `${wrong} look${wrong === 1 ? "s" : ""} wrong` : "", look ? `${look} worth a look` : ""].filter(Boolean).join(", ")}. The list is on the Estimator tab.` : "Estimate checked: nothing stood out.");
+  }
   refreshEstFiles();
 }
 $("#est-job").addEventListener("change", () => { const n = Number($("#est-job").value); if (n) { $("#est").classList.add("noprev"); $("#est-frame").removeAttribute("src"); delete $("#est-frame").dataset.path; openEst(n); } });
 $("#est-pick").addEventListener("change", () => { const f = [...$("#est-pick").files]; $("#est-pick").value = ""; if (f.length) estUpload(f); });
 $("#est-pclose").addEventListener("click", () => { $("#est").classList.add("noprev"); renderEstSide(); });
 $("#v-est").addEventListener("click", (e) => {
-  if (e.target.closest("#est-check")) { const b = e.target.closest("#est-check"); b.disabled = true; b.textContent = "Checking…"; api(`/api/studio/${estJob}/check`, { method: "POST", body: {} }).catch((err) => log(err.message, "t-err")).finally(() => { b.disabled = false; b.textContent = "Check the estimate (free)"; }); return; }
+  if (e.target.closest("#est-check")) { const b = e.target.closest("#est-check"); b.disabled = true; b.textContent = "Checking…"; api(`/api/studio/${estJob}/check`, { method: "POST", body: {} }).then(() => setTimeout(() => $("#est-checkout")?.scrollIntoView({ behavior: "smooth", block: "start" }), 400)).catch((err) => log(err.message, "t-err")).finally(() => { b.disabled = false; b.textContent = "Check the estimate (free)"; }); return; }
   const d = e.target.closest("[data-est-doc]");
   if (d && estData) { const doc = estData.docs.find((x) => x.key === d.dataset.estDoc); if (doc.key === "subs") { if (doc.file && !e.target.closest(".mk")) previewEst(doc.file); else subReport(); } else if (doc.file) previewEst(doc.file); else { handoffAct = { estimate: "estimate", agreement: "agreement", xactimate: "estimate", selections: "selections", photos: "photos" }[doc.key] || "estimate"; store.set("handoffAct", handoffAct); renderHandoff(estData); } return; }
   const o = e.target.closest("[data-est-path]");
@@ -4700,7 +4716,9 @@ function renderHandoff(d) {
     <textarea id="ho-note" rows="2" placeholder="${handoffAct === "add" ? "What the customer wants added (e.g. the basement bedroom and hall, new DocuSketch above)" : handoffAct === "revise" ? "What to change (e.g. make the hallway LVP instead of carpet)" : handoffAct === "supplement" ? "Anything to know: what the adjuster said, what you already agreed to (optional). Drop their estimate PDF above" : handoffAct === "agreement" ? "What they picked, with the product links (optional)" : "Anything to add for the AI (optional)"}"></textarea>
     <p style="margin:12px 0 4px"><b>3. Send it:</b> press <b>Send to AI</b>, then in your AI chat (Claude, ChatGPT or Antigravity) say what you want on job ${d.job.jobNumber}. When it finishes, the PDFs come back here by themselves about ten minutes after it's done saving (or, sooner, press <b>Get what the AI made</b>).${handoffAct === "add" || handoffAct === "revise" ? " Only what's new since the last send goes; the rest is listed, not sent again." : ""}</p>
     <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" type="button" id="ho-drive">Send to AI</button><button class="btn" type="button" id="ho-drive-get">Get what the AI made</button><button class="btn" type="button" id="ho-folder">Show the job's files</button></div>
+    <div id="est-checkout" hidden style="margin-top:18px;padding:2px 0 2px 14px;border-left:3px solid var(--line)"></div>
   </div>`;
+  showEstCheck();
   const jn = d.job.jobNumber, note = $("#ho-note");
   note.value = hoNote(jn);
   note.addEventListener("input", () => hoNote(jn, note.value));
@@ -4711,7 +4729,7 @@ function renderHandoff(d) {
   $("#ho-drive").addEventListener("click", async () => {
     // Nothing for the AI to work from: said before anything is sent.
     const cur = estData?.job?.jobNumber === d.job.jobNumber ? estData : d;
-    const lacks = ["revise", "add", "agreement", "selections", "supplement"].includes(handoffAct) && cur.has?.estimate === false ? "There's no estimate on this job yet for the AI to work from." : handoffAct === "convert" && cur.has?.xactimate === false ? "There's no Xactimate PDF in this job's files to convert." : handoffAct === "supplement" && cur.has?.xactimate === false ? "There's no estimate from the carrier in this job's files to compare with." : "";
+    const lacks = ["revise", "add", "agreement", "selections", "supplement"].includes(handoffAct) && cur.has?.estimate === false ? "There's no estimate on this job yet for the AI to work from." : handoffAct === "convert" && cur.has?.xactimate === false ? "There's no Xactimate PDF in this job's files to convert." : handoffAct === "supplement" && cur.has?.carrier === false ? "There's no estimate from the carrier in this job's files to compare with." : "";
     if (lacks && !confirm(`${lacks} Drop the PDF on this page first, or send it anyway?`)) return;
     try {
       const sent = $("#ho-note")?.value || "";

@@ -191,7 +191,7 @@ export function checkFacts(hub: Hub, est: Estimate, reports: ItelFact[] = [], by
         else if (prices.length) all.push({ extra: true, level: "look", where, what: `${tag} is priced ${money(price)} "per ITEL", but the job's ITEL report${prices.length === 1 ? " says" : "s say"} ${says(prices)}${fits.length > prices.length ? ", and that plus the list's installation doesn't come to it either" : ""}. Check the unit (per SY vs per SF) and whether it includes installation.` });
         else pricesOk++;
       }
-      else if (LAB.test(`${d} ${it.note ?? ""}`)) pricesOk++; // the list has only the labor for these; the report has the material
+      else if (LAB.test(`${d} ${it.note ?? ""}`)) { if (onList !== undefined && near(price, onList)) pricesOk++; } // the list has only the labor for these; the report has the material
       else if (it.price_source === "estimated") findings.push({ level: "look", where, what: `${tag} is priced by estimate (${money(price)}), not from the price list or price book. Confirm the number.` });
       else if (onList !== undefined && LABOR_MIN.test(d) && price > 0) {
         const f = laborMinimum(tag, price, onList, String(it.note ?? ""), est.price_list ?? "");

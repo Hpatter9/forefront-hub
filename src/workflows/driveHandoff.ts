@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import { readJson, writeJson } from "../core/jsonFile.js";
 import { safeFileName } from "../core/fileName.js";
 import path from "node:path";
 import { FOLDER, type DriveFile } from "../connectors/drive/index.js";
-import { isCustomerDoc, isForInsurance, isSupplementFile } from "../core/estimateNames.js";
+import { isCustomerDoc } from "../core/estimateNames.js";
 import type { Hub } from "../hub.js";
 import { askCard } from "./askCard.js";
 import { HANDOFF_ACTIONS, HANDOFF_DIR, handoffPackage, handoffPrompt, type HandoffAction } from "./claudeHandoff.js";
@@ -231,8 +232,8 @@ export async function pullFromDrive(hub: Hub, n?: number, o: { now?: number; onI
       const done = async (r: { jobNumber: number; files: string[] }) => { out.push(r); await o.onIn?.(r); };
       const dir = hub.jobs.path(job, "estimate");
       const replacing = existsSync(dir) && readdirSync(dir).some(isEstimateDoc) && fresh.some((f) => isEstimateDoc(f.name));
-      // A supplement (or the carrier's copy) saved over the one on the job: the old one is kept first.
-      if (!replacing && fresh.some((f) => (isSupplementFile(f.name) || isForInsurance(f.name)) && existsSync(path.join(dir, safe(f.name))))) {
+      // A supplement, the carrier's copy or a photo report saved over the one on the job: the old one is kept first.
+      if (!replacing && fresh.some((f) => existsSync(path.join(dir, safe(f.name))))) {
         const snap = hub.jobs.snapshotEstimate(job);
         if (snap) hub.say(`Kept the earlier files for #${job} in ${snap}`);
       }
@@ -252,11 +253,25 @@ export async function pullFromDrive(hub: Hub, n?: number, o: { now?: number; onI
   return out;
 }
 
+/** What the skill finds WRONG in an estimate.json that's waiting to come in, before Hunter says yes to it. */
+async function wrongWith(hub: Hub, job: number, fresh: Found[]): Promise<string[]> {
+  const f = fresh.find((x) => /^estimate\.json$/i.test(x.name));
+  if (!f) return [];
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "hub-incoming-"));
+  try {
+    const file = path.join(tmp, "estimate.json");
+    if (f.local) copyFileSync(path.join(hub.jobs.path(job, FROM), f.name), file);
+    else await drive(hub).download(f.id, file);
+    return (await hub.skill.checkEstimate(file))?.wrong ?? [];
+  } catch { return []; } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
 async function askAndBringIn(hub: Hub, job: number, fresh: Found[]): Promise<{ jobNumber: number; files: string[] } | null> {
   const dir = hub.jobs.path(job, "estimate");
   const isPdf = (f: string) => /\.pdf$/i.test(f) && isEstimateDoc(f);
   const half = fresh.some((f) => /^estimate\.json$/i.test(f.name)) && !fresh.some((f) => isPdf(f.name)) && readdirSync(dir).some(isPdf);
-  const { answer, typed } = await askCard(hub, `Claude finished #${job} ${hub.jobs.get(job).name}. Bring it into the job?`, [...fresh.map((f) => f.name), "", ...(half ? ["The new estimate.json came without its PDFs: the PDFs on the job would still show the old numbers.", ""] : []), "The estimate that's there now is kept in estimate/revisions."]);
+  const wrong = await wrongWith(hub, job, fresh);
+  const { answer, typed } = await askCard(hub, `Claude finished #${job} ${hub.jobs.get(job).name}. Bring it into the job?`, [...fresh.map((f) => f.name), "", ...(half ? ["The new estimate.json came without its PDFs: the PDFs on the job would still show the old numbers.", ""] : []), ...(wrong.length ? ["Careful: this estimate has errors, so its documents can't be made from it until they're fixed:", ...wrong.slice(0, 5).map((w) => `- ${w}`), ...(wrong.length > 5 ? [`- and ${wrong.length - 5} more`] : []), "Choose No and tell your AI chat to fix them, or Yes to bring it in anyway.", ""] : []), "The estimate that's there now is kept in estimate/revisions."]);
   if (answer === "expired") return null; // nobody answered: it's asked again later
   if (answer === "no") {
     updateJob(hub, job, (t) => { t.declined = { ...(t.declined ?? {}), ...Object.fromEntries(fresh.map((f) => [f.id, f.modifiedTime])) }; });

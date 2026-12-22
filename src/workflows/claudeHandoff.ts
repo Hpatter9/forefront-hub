@@ -42,13 +42,19 @@ function currentPdfs(hub: Hub, n: number): string[] {
   return found.length ? found : all.filter((f) => ESTIMATE_PDF.test(f)).slice(0, 2);
 }
 /** The Xactimate PDFs to convert: the ones named like it in files/ and email/ (Xactimate's own exports are "SMITH-DENVER-RC.pdf"), else whatever PDFs are in files/. */
-function xactimatePdfs(hub: Hub, n: number): string[] {
+function xactimatePdfs(hub: Hub, n: number, keep: (name: string) => boolean = () => true, /** Which PDFs in files/ will do when none is named like one. */ will: (name: string) => boolean = () => true): string[] {
   const files = hub.jobs.files(n, "files", /\.pdf$/i);
-  const named = [...files, ...hub.jobs.files(n, "email", /\.pdf$/i), ...hub.jobs.files(n, "sketch", /\.pdf$/i)].filter((f) => /xactimate|estimate|esx|carrier|insur|[-_ ]RC\b/i.test(path.basename(f)) && !/ - (Reconstruction|Itemized) [^/\\]*$/i.test(f) && !isSupplementRequest(f) && !isForInsurance(f) && !/entry sheet/i.test(path.basename(f))); // (not our own documents)
-  return (named.length ? named : files).slice(0, 3);
+  const named = [...files, ...hub.jobs.files(n, "email", /\.pdf$/i), ...hub.jobs.files(n, "sketch", /\.pdf$/i)].filter((f) => /xactimate|estimate|esx|carrier|insur|[-_ ]RC\b/i.test(path.basename(f)) && !/ - (Reconstruction|Itemized) [^/\\]*$/i.test(f) && !isSupplementRequest(f) && !isForInsurance(f) && !/entry sheet/i.test(path.basename(f)) && keep(path.basename(f))); // (not our own documents)
+  return (named.length ? named : files.filter((f) => keep(path.basename(f)) && will(path.basename(f)))).slice(0, 3);
+}
+/** The carrier's estimate to compare ours with: any of those but our own Xactimate layout, and never just "whatever PDF is there". */
+function carrierPdfs(hub: Hub, n: number): string[] {
+  const own = / - Xactimate Estimate\b/i, other = /itel|invoice|photo|agreement|contract|moisture|drying|\breport\b|w-?9/i;
+  return xactimatePdfs(hub, n, (f) => !own.test(f), (f) => !other.test(f));
 }
 /** Whether the job has what an action works on (the page asks before sending without it). */
-export const handoffHas = (hub: Hub, n: number) => ({ estimate: hub.jobs.files(n, "estimate", /^estimate\.json$/i).length > 0 || currentPdfs(hub, n).length > 0, xactimate: xactimatePdfs(hub, n).length > 0 });
+export const handoffHas = (hub: Hub, n: number) => ({ estimate: hub.jobs.files(n, "estimate", /^estimate\.json$/i).length > 0 || currentPdfs(hub, n).length > 0, xactimate: xactimatePdfs(hub, n).length > 0, carrier: carrierPdfs(hub, n).length > 0 });
+const theirs = (hub: Hub, n: number, action: HandoffAction) => (action === "supplement" ? carrierPdfs(hub, n) : xactimatePdfs(hub, n));
 
 export function handoffPrompt(hub: Hub, n: number, action: HandoffAction, note = "", /** The files just put together for this very request (handoffPackage), when they were. */ justPacked?: string[]): { prompt: string; attach: string[] } {
   const j = hub.jobs.exists(n) ? hub.jobs.get(n) : null;
@@ -61,7 +67,7 @@ export function handoffPrompt(hub: Hub, n: number, action: HandoffAction, note =
     : j
     ? [
         ...hub.jobs.files(n, "sketch", /\.(pdf|jpe?g|png)$/i).slice(0, 4),
-        ...(action === "convert" || action === "supplement" ? xactimatePdfs(hub, n) : []),
+        ...(action === "convert" || action === "supplement" ? theirs(hub, n, action) : []),
         ...(action === "revise" || action === "add" || action === "agreement" || action === "selections" || action === "supplement" ? hub.jobs.files(n, "estimate", /^estimate\.json$/i).slice(0, 1) : []),
         ...(NEEDS_ESTIMATE.has(action) ? currentPdfs(hub, n) : []),
       ].map(rel)
@@ -73,7 +79,7 @@ export function handoffPrompt(hub: Hub, n: number, action: HandoffAction, note =
   const names = attach.map((a) => path.basename(a));
   const json = names.includes("estimate.json"), pdfs = names.filter((f) => ESTIMATE_PDF.test(f));
   const stands = !NEEDS_ESTIMATE.has(action) ? "" : json ? `estimate.json is the estimate as it stands${pdfs.length ? ` (its PDFs are attached too)` : ""}.` : pdfs.length ? `The estimate as it stands is in the attached PDF${pdfs.length === 1 ? "" : "s"} (${pdfs.join(", ")}); there's no estimate.json for it.` : "There's no estimate on this job in Keystone: ask me for it before you start.";
-  const nothingToConvert = (action === "convert" || action === "supplement") && j && !xactimatePdfs(hub, n).length ? `Keystone found no ${action === "convert" ? "Xactimate PDF" : "estimate from the carrier"} on this job: ask me for it before you start.` : "";
+  const nothingToConvert = (action === "convert" || action === "supplement") && j && !theirs(hub, n, action).length ? `Keystone found no ${action === "convert" ? "Xactimate PDF" : "estimate from the carrier"} on this job: ask me for it before you start.` : "";
   const lines = [
     "Use the forefront-estimate skill.",
     "",
@@ -200,7 +206,7 @@ export async function handoffPackage(hub: Hub, n: number, o: { /** What the curr
     }
   };
   if (action === "convert" || action === "supplement") {
-    const pdfs = xactimatePdfs(hub, n);
+    const pdfs = theirs(hub, n, action);
     for (const f of pdfs) add(path.relative(root, f));
     if (!pdfs.length) missing.push(action === "convert" ? "There's no Xactimate PDF on this job to convert: drop it on the Estimator tab and send again." : "There's no estimate from the carrier on this job to compare with: drop its PDF on the Estimator tab and send again.");
   }

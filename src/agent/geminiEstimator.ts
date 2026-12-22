@@ -121,6 +121,7 @@ export function estimatorTools(hub: Hub, job: number): EstimatorTools {
           // Nothing gets replaced while the estimate has errors, so there's nothing to ask Hunter yet.
           const json = list.find((a) => /\.json$/i.test(a));
           const errors = json && existsSync(path.join(skillDir, "scripts", "check_estimate.py")) ? await runPython(hub, path.join(skillDir, "scripts", "check_estimate.py"), [json], jobDir) : "";
+          if (/^Couldn't start Python/.test(errors)) return { result: `${errors}\nNothing was rendered; the PDFs in the folder are still the old ones.` };
           if (/^WRONG:/m.test(errors)) return { result: `${errors}\nNothing was rendered; the PDFs in the folder are still the old ones. Fix the WRONG lines and run render.py again.` };
           await overwrite("Re-render the estimate PDFs");
         }
