@@ -270,7 +270,7 @@ describe("walks follow the calendar", () => {
     hub.jobs.upsert(7002, { name: "Walker", stage: "Lead", stageSince: ago(1), address: "99 Oak St, Denver" });
     await readCalendar(hub);
     expect(hub.jobs.get(7001).calendar).toMatchObject({ walkedAt: was, lastVisitAt: was });
-    hub.calendar.events = async (o: any) => { o.failed?.push("team"); return [{ id: "b", calendarId: "primary", title: "Call #7001", start: ago(-3), end: ago(-3.1 + 0.05), allDay: false } as any]; };
+    hub.calendar.events = async (o: any) => { if (!o.calendarIds || o.calendarIds.includes("team")) o.failed?.push("team"); return [{ id: "a", calendarId: "primary", title: "Scope walk Walker", start: was, end: was, allDay: false } as any, { id: "b", calendarId: "primary", title: "Call #7001", start: ago(-3), end: ago(-3.1 + 0.05), allDay: false } as any]; };
     await readCalendar(hub);
     expect(hub.jobs.get(7001).calendar).toMatchObject({ walkedAt: was, nextTitle: "Call #7001" });
   });

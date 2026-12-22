@@ -1752,7 +1752,7 @@ async function myDay(): Promise<{ text: string; tasks: Record<string, import("..
   const hm = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/Denver" });
   if (hub.calendar.connected()) {
     const ev = (await (await import("../workflows/myEvents.js")).myEvents(hub, { start: d0.toISOString(), end: d1.toISOString() }).catch(() => [])).sort((a, b) => a.start.localeCompare(b.start));
-    lines.push("My schedule (my own calendar, plus other people's events I'm invited to), today and the next 3 days:", ...(ev.length ? ev.map((e) => `- ${day(e.start)} ${e.allDay ? "all day" : `${hm(e.start)}-${hm(e.end)}`}: ${e.title}${e.location ? ` @ ${e.location}` : ""}${e.myResponse === "tentative" ? " (maybe)" : ""}`) : ["- nothing booked"]));
+    lines.push("My schedule (my own calendar only), today and the next 3 days:", ...(ev.length ? ev.map((e) => `- ${day(e.start)} ${e.allDay ? "all day" : `${hm(e.start)}-${hm(e.end)}`}: ${e.title}${e.location ? ` @ ${e.location}` : ""}${e.myResponse === "tentative" ? " (maybe)" : ""}`) : ["- nothing booked"]));
   } else lines.push("My calendar: not connected.");
   if (hub.tasks.connected()) {
     const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Denver" });

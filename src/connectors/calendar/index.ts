@@ -30,7 +30,8 @@ export interface CalEvent {
   jobNumber?: number;
   /** The series a repeating event belongs to (Google's recurringEventId). */
   recurringId?: string;
-  /** Hunter's own answer when he's an invitee: "accepted", "declined", "tentative", "needsAction". */
+  /** Hunter's own answer when he's an invitee: "accepted", "declined", "tentative", "needsAction". Only on his own
+   *  calendar: Google's `self` guest is whoever owns the calendar the event was read from, so on a coworker's it's the coworker. */
   myResponse?: string;
 }
 
@@ -96,7 +97,7 @@ export class GoogleCalendar implements CalendarClient {
       .sort((a, b) => Number(b.primary) - Number(a.primary) || a.name.localeCompare(b.name));
   }
 
-  private toEvent(calendarId: string, e: calendar_v3.Schema$Event, colors: Record<string, string>, calColor: string): CalEvent {
+  private toEvent(calendarId: string, e: calendar_v3.Schema$Event, colors: Record<string, string>, calColor: string, own: boolean): CalEvent {
     const allDay = !!e.start?.date;
     const text = `${e.summary ?? ""} ${e.location ?? ""} ${e.description ?? ""}`;
     return {
@@ -114,7 +115,7 @@ export class GoogleCalendar implements CalendarClient {
       attendees: (e.attendees ?? []).filter((a) => !a.self).map((a) => ({ email: a.email!, name: a.displayName ?? undefined, response: a.responseStatus ?? undefined })),
       jobNumber: jobRef(text),
       recurringId: e.recurringEventId ?? undefined,
-      myResponse: e.attendees?.find((a) => a.self)?.responseStatus ?? undefined,
+      myResponse: own ? e.attendees?.find((a) => a.self)?.responseStatus ?? undefined : undefined,
     };
   }
 
@@ -126,7 +127,8 @@ export class GoogleCalendar implements CalendarClient {
       ids.map(async (id) => {
         const { data } = await this.cal().events.list({ calendarId: id, timeMin: o.start, timeMax: o.end, singleEvents: true, orderBy: "startTime", maxResults: 500, q: o.q || undefined }).catch(() => { o.failed?.push(id); return { data: { items: [] as calendar_v3.Schema$Event[] } }; });
         const color = cals.find((c) => c.id === id)?.color ?? "#5b8def";
-        return (data.items ?? []).filter((e) => e.status !== "cancelled").map((e) => this.toEvent(id, e, colors, color));
+        const own = id === "primary" || !!cals.find((c) => c.id === id)?.primary;
+        return (data.items ?? []).filter((e) => e.status !== "cancelled").map((e) => this.toEvent(id, e, colors, color, own));
       }),
     );
     return lists.flat().sort((a, b) => a.start.localeCompare(b.start));
@@ -147,12 +149,12 @@ export class GoogleCalendar implements CalendarClient {
   async create(e: EventInput): Promise<CalEvent> {
     const calendarId = e.calendarId || "primary";
     const { data } = await this.cal().events.insert({ calendarId, requestBody: this.body(e), sendUpdates: e.attendees?.length ? "all" : "none" });
-    return this.toEvent(calendarId, data, await this.eventColors().catch(() => ({})), "#5b8def");
+    return this.toEvent(calendarId, data, await this.eventColors().catch(() => ({})), "#5b8def", calendarId === "primary");
   }
 
   async update(calendarId: string, id: string, e: Partial<EventInput>): Promise<CalEvent> {
     const { data } = await this.cal().events.patch({ calendarId, eventId: id, requestBody: this.body(e), sendUpdates: "none" });
-    return this.toEvent(calendarId, data, await this.eventColors().catch(() => ({})), "#5b8def");
+    return this.toEvent(calendarId, data, await this.eventColors().catch(() => ({})), "#5b8def", calendarId === "primary");
   }
 
   async remove(calendarId: string, id: string): Promise<void> {

@@ -2,7 +2,7 @@ import type { CalEvent } from "../connectors/calendar/index.js";
 import type { Job } from "../core/job.js";
 import { onStreet, streetKey } from "../core/street.js";
 import type { Hub } from "../hub.js";
-import { myCalendarIds, myEvents } from "./myEvents.js";
+import { myEvents } from "./myEvents.js";
 
 /**
  * What Hunter's calendar says about his jobs, so the dashboard and the brief stop asking for what's already done or
@@ -45,15 +45,14 @@ export const isWalk = (title: string) => (WALK.test(title) || SCOPE.test(title))
 export async function readCalendar(hub: Hub, now = Date.now()): Promise<number> {
   if (!hub.calendar.connected()) return 0;
   const jobs = hub.jobs.active();
-  // A read that failed says nothing about what's booked: every job keeps what it had until a read works. With only
-  // someone else's calendar missing, what was found still counts but nothing is taken back.
+  // Only his own calendar (myEvents): a coworker's walk never counts as his. A read that failed says nothing about
+  // what's booked: every job keeps what it had until a read works.
   const windowStart = new Date(now - 60 * 864e5).toISOString();
   const failed: string[] = [];
   let events: CalEvent[];
   try {
     events = await myEvents(hub, { start: windowStart, end: new Date(now + 45 * 864e5).toISOString(), failed });
-    const mine = failed.length ? await myCalendarIds(hub) : null;
-    if (mine && failed.some((id) => mine.has(id))) return 0;
+    if (failed.length) return 0;
   } catch { return 0; }
   // What's still on the calendar, by when it ended: a visit already on a job stays even when the event no longer says
   // which job (a second job with that name came in since).
@@ -84,17 +83,16 @@ export async function readCalendar(hub: Hub, now = Date.now()): Promise<number> 
     const was = j.calendar;
     // A walk stays known once it's older than the days read; within them the calendar decides, so one that was
     // moved or cancelled is taken back.
-    const kept = (at: string, still: Set<string>) => (at && (at < windowStart || failed.length || still.has(at)) ? at : "");
+    const kept = (at: string, still: Set<string>) => (at && (at < windowStart || still.has(at)) ? at : "");
     const newest = (a: string, b: string) => (a > b ? a : b);
     const walkedAt = newest(f.walkedAt, kept(was.walkedAt, pastWalks));
-    const booked = !f.nextAt && failed.length ? was : f;
-    const next = { walkedAt, lastVisitAt: newest(f.lastVisitAt, kept(was.lastVisitAt, past)), nextAt: booked.nextAt, nextTitle: booked.nextTitle };
+    const next = { walkedAt, lastVisitAt: newest(f.lastVisitAt, kept(was.lastVisitAt, past)), nextAt: f.nextAt, nextTitle: f.nextTitle };
     if (JSON.stringify(next) === JSON.stringify({ walkedAt: was.walkedAt, lastVisitAt: was.lastVisitAt, nextAt: was.nextAt, nextTitle: was.nextTitle })) continue;
     hub.jobs.upsert(j.jobNumber, { calendar: { ...next, checkedAt: new Date(now).toISOString() } });
     if (f.walkedAt && walkedAt === f.walkedAt && f.walkedAt !== was.walkedAt) {
       const day = new Date(f.walkedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Denver" });
       hub.jobs.log(j.jobNumber, `Walked: ${f.walkTitle} (${day}, from your calendar)`);
-    } else if (was.walkedAt && !walkedAt) hub.jobs.log(j.jobNumber, "Not walked after all: your calendar no longer shows that walk");
+    } else if (was.walkedAt && !walkedAt) hub.jobs.log(j.jobNumber, "Not walked after all: it isn't on your calendar");
     changed++;
   }
   return changed;
