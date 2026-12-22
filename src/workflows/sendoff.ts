@@ -3,6 +3,7 @@ import { createGeneratedDraft } from "./generated.js";
 import path from "node:path";
 import { intakeAddress } from "../connectors/homebase/types.js";
 import type { SendoffDraft } from "../core/job.js";
+import { isForInsurance, latestSupplement } from "../core/estimateNames.js";
 import type { Hub } from "../hub.js";
 import { downloadPhotos } from "./pull.js";
 import type { EmailWriter, PhotoInfo, Recipient } from "./writer.js";
@@ -26,15 +27,19 @@ export interface SendoffResult {
 
 export function estimateFiles(hub: Hub, jobNumber: number) {
   const pdfs = hub.jobs.files(jobNumber, "estimate", /\.pdf$/i);
-  const find = (suffix: string) => pdfs.find((f) => f.endsWith(suffix));
+  // The carrier's own copy ("<Last> - For Insurance - ...") is never the customer's document.
+  const find = (suffix: string) => pdfs.find((f) => f.endsWith(suffix) && !isForInsurance(f));
+  const forInsurance = pdfs.find((f) => f.endsWith("- Itemized Estimate.pdf") && isForInsurance(f));
   const json = hub.jobs.path(jobNumber, "estimate", "estimate.json");
   return {
     estimate: find("- Reconstruction Estimate.pdf"),
     agreement: find("- Reconstruction Agreement.pdf"),
     xactimate: find("- Xactimate Estimate.pdf"),
     itemized: find("- Itemized Estimate.pdf"),
-    /** The line-item document that goes to adjusters: the Itemized Estimate (Hunter, 2026-12), else the Xactimate one. */
-    lineItems: find("- Itemized Estimate.pdf") ?? find("- Xactimate Estimate.pdf"),
+    /** The line-item document that goes to adjusters: the carrier's own copy when one was made, the Itemized Estimate (Hunter, 2026-12), else the Xactimate one. */
+    lineItems: forInsurance ?? find("- Itemized Estimate.pdf") ?? find("- Xactimate Estimate.pdf"),
+    /** The newest "<Last> - Supplement Request <n>.pdf". Not the estimate, and never the job's amount. */
+    supplement: latestSupplement(pdfs),
     photoReport: find("- Photo Report.pdf"),
     estimateJson: existsSync(json) ? json : undefined,
   };
@@ -49,15 +54,17 @@ export async function sendoff(hub: Hub, jobNumber: number, o: SendoffOptions): P
   const job = hub.jobs.get(jobNumber);
   const files = estimateFiles(hub, jobNumber);
   const problems: string[] = [];
+  let broken = false; // the skill found something wrong with the estimate
 
   // ---- totals, from the skill's own math
   let total = job.estimate.total;
   let xactimateTotal: number | undefined;
   if (files.estimateJson) {
     // The estimate on file or nothing: an older total the job remembers must not go out with a new estimate.
-    const t = await hub.skill.jobTotal(files.estimateJson);
+    const t = await hub.skill.jobTotal(files.estimateJson).catch((e: Error) => { broken = true; problems.push(e.message); return undefined; });
     total = t?.customerTotal;
-    xactimateTotal = t?.xactimateTotal;
+    // (The carrier's own copy leaves out the owner's options, so its total isn't this one.)
+    xactimateTotal = files.lineItems && isForInsurance(files.lineItems) ? undefined : t?.xactimateTotal;
   }
   const est = files.estimateJson ? JSON.parse(readFileSync(files.estimateJson, "utf8")) : {};
 
@@ -77,7 +84,7 @@ export async function sendoff(hub: Hub, jobNumber: number, o: SendoffOptions): P
       plan.push({ kind, to: rule?.to ?? job.adjuster.email, attachments: [files.lineItems ?? ""] }); // + photo report below
     }
   }
-  if (total === undefined && o.to.includes("homeowner")) problems.push(files.estimateJson ? "Keystone couldn't add up the total of the estimate in estimate/estimate.json." : "No estimate total (no estimate/estimate.json).");
+  if (total === undefined && o.to.includes("homeowner") && !broken) problems.push(files.estimateJson ? "Keystone couldn't add up the total of the estimate in estimate/estimate.json." : "No estimate total (no estimate/estimate.json).");
   if (problems.length) throw new Error(`Can't draft the send-off for #${jobNumber}:\n  - ${problems.join("\n  - ")}`);
 
   const bcc = intakeAddress(jobNumber);

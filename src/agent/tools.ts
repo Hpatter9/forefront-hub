@@ -424,11 +424,16 @@ export function hubToolDefs(hub: Hub) {
     // ---------------------------------------------------------------- the skill's deterministic scripts
     tool(
       "estimate_status",
-      "The job's estimate files and totals (from the skill's render.py math, without touching the PDFs).",
+      "The job's estimate files and totals (from the skill's render.py math, without touching the PDFs). `problem`: the skill found something wrong with estimate.json, so there are no totals and the PDFs on file may not match it. Tell Hunter exactly what it says.",
       { jobNumber },
       wrap(async ({ jobNumber: n }) => {
         const f = estimateFiles(hub, n);
-        return { files: Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v ? path.basename(v) : null])), totals: f.estimateJson ? await hub.skill.totals(f.estimateJson) : null };
+        const files = Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v ? path.basename(v) : null]));
+        try {
+          return { files, totals: f.estimateJson ? await hub.skill.totals(f.estimateJson) : null };
+        } catch (e) {
+          return { files, totals: null, problem: (e as Error).message };
+        }
       }),
     ),
     tool(

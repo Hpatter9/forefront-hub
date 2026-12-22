@@ -5,6 +5,8 @@ import type { Message, ThreadSummary } from "../connectors/gmail/types.js";
 import { confirmOrReply } from "../core/approval.js";
 import { AT_OR_PAST_PROPOSAL } from "../core/job.js";
 import { HUB_ROOT } from "../core/config.js";
+import { isCustomerDoc, isForInsurance, isProductionHandoff, isSupplementRequest } from "../core/estimateNames.js";
+import { EstimateWrong } from "../connectors/skill/index.js";
 import type { Hub } from "../hub.js";
 import { runPython } from "../agent/geminiEstimator.js";
 import { allSigns, jobOfMail } from "./jobMail.js";
@@ -21,10 +23,12 @@ import { sync, toLocalDate } from "./sync.js";
  * date (a revised estimate); a job past it is left alone.
  */
 const PROPOSAL_SUBMITTED = "Proposal Submitted";
-/** PDFs that are the proposal itself (a photo report or a work order alone isn't one). */
-export const isProposalFile = (name: string) => /\.pdf$/i.test(name) && /(estimate|proposal|agreement|xactimate|\bbid\b|quote)/i.test(name) && !/(photo report|work order|invoice)/i.test(name);
+/** Never the proposal, whatever else the name says: a supplement asks the carrier for more, the entry sheet and the hand-off are Forefront's own. */
+const notProposal = (name: string) => /supplement|entry sheet/i.test(name) || isProductionHandoff(name);
+/** PDFs that are the proposal itself (a photo report, a work order or a supplement alone isn't one). */
+export const isProposalFile = (name: string) => /\.pdf$/i.test(name) && /(estimate|proposal|agreement|xactimate|\bbid\b|quote)/i.test(name) && !/(photo report|work order|invoice)/i.test(name) && !notProposal(name);
 /** PDFs in an email about an estimate that may be it under any name (Xactimate exports: "NAME-CITY-RC.pdf"). */
-export const maybeProposalFile = (name: string) => isProposalFile(name) || (/\.pdf$/i.test(name) && !/photo|itel|invoice|work order|report/i.test(name));
+export const maybeProposalFile = (name: string) => isProposalFile(name) || (/\.pdf$/i.test(name) && !/photo|itel|invoice|work order|report/i.test(name) && !notProposal(name));
 
 interface State {
   /** Sent emails already dealt with (asked about, or nothing to do), by Gmail message id. */
@@ -169,6 +173,8 @@ export async function sentProposals(hub: Hub, state = load(hub), only?: number):
 function isSentProposal(m: Message, me: string, _domain: string): boolean {
   if (addr(m.from) !== me || m.labelIds?.includes("DRAFT")) return false;
   const pdfs = m.attachments.map((a) => a.filename).filter((f) => /\.pdf$/i.test(f));
+  // A supplement to the carrier isn't the proposal, whatever else is attached (their estimate, our itemized one).
+  if (pdfs.some(isSupplementRequest) && !pdfs.some((f) => isCustomerDoc(f) && /reconstruction/i.test(f))) return false;
   // The PDF is called an estimate / proposal / agreement, or the email is about one and carries a PDF that isn't a
   // photo report, ITEL report or invoice (Xactimate exports have names like "YOUNG-COSPRINGS-RC.pdf").
   const named = pdfs.some(isProposalFile);
@@ -185,6 +191,8 @@ function isSentProposal(m: Message, me: string, _domain: string): boolean {
  * "Grand Total"). Undefined when none is there.
  */
 export function pdfTotal(text: string): number | undefined {
+  // A supplement's total is what's being added to the carrier's estimate, never the job's price.
+  if (/Total Supplement Requested|Supplement Request \d/i.test(text)) return undefined;
   const money = String.raw`\$?\s*([\d,]+\.\d{2})`;
   // Forefront's Itemized Estimate ends "Total Estimate <amount> <O&P> <total>": the last figure is the total.
   const itemized = text.match(new RegExp(String.raw`Total Estimate[ \t]+\$?[\d,]+\.\d{2}[ \t]+\$?[\d,]+\.\d{2}[ \t]+${money}`, "i"));
@@ -226,8 +234,10 @@ async function sentPdfAmount(hub: Hub, p: { jobNumber: number; messageId: string
     const saved = await hub.gmail.saveAttachments(p.messageId, dir, /\.pdf$/i);
     // The customer's estimate / agreement first, then any other proposal PDF (an Xactimate export).
     const customer = (f: string) => /reconstruction|agreement/i.test(path.basename(f));
-    const rest = saved.filter((f) => !customer(f));
-    for (const f of [...saved.filter(customer), ...rest.filter((x) => isProposalFile(path.basename(x))), ...rest.filter((x) => !isProposalFile(path.basename(x)) && maybeProposalFile(path.basename(x)))]) {
+    // (The carrier's own copy isn't the customer's price: then the estimate on file is.)
+    const ours = saved.filter((f) => !isForInsurance(f));
+    const rest = ours.filter((f) => !customer(f));
+    for (const f of [...ours.filter(customer), ...rest.filter((x) => isProposalFile(path.basename(x))), ...rest.filter((x) => !isProposalFile(path.basename(x)) && maybeProposalFile(path.basename(x)))]) {
       const amount = await readPdfTotal(hub, p.jobNumber, f);
       if (amount !== undefined) return { amount, file: path.basename(f) };
     }
@@ -240,7 +250,10 @@ async function estimateAmount(hub: Hub, n: number): Promise<number | undefined> 
   const job = hub.jobs.get(n);
   const f = estimateFiles(hub, n);
   // An estimate that's there but can't be added up isn't swapped for an older total: he's asked for the number.
-  if (f.estimateJson) return (await hub.skill.jobTotal(f.estimateJson).catch(() => undefined))?.customerTotal;
+  if (f.estimateJson) return (await hub.skill.jobTotal(f.estimateJson).catch((e: Error) => {
+    if (e instanceof EstimateWrong) hub.say(`#${n} ${job.name}: ${e.message}`);
+    return undefined;
+  }))?.customerTotal;
   return job.estimate.total ?? job.sendoff.proposalAmount;
 }
 

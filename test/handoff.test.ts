@@ -11,7 +11,7 @@ describe("estimates in the Claude app", () => {
     writeFileSync(hub.jobs.path(3226, "sketch", "Augustine floor plan.pdf"), "%PDF");
     const { prompt, attach } = handoffPrompt(hub, 3226, "estimate");
     expect(prompt.startsWith("Use the forefront-estimate skill.")).toBe(true);
-    for (const s of ["Job #3226 Augustine, 1071 Acapulco Ct", "Farmers, claim 5045106171-1", "Adjuster: Eileen Brandt", "CompanyCam project: 117697136", "Price list market: CODE8X", "Attached: Augustine floor plan.pdf", "Ask me the skill's questions"]) expect(prompt).toContain(s);
+    for (const s of ["Job #3226 Augustine, 1071 Acapulco Ct", "Farmers, claim 5045106171-1", "Adjuster: Eileen Brandt", "CompanyCam project: 117697136", "Price list market: CODE8X", "Attached: Augustine floor plan.pdf", "ask me the skill's questions that change the price"]) expect(prompt).toContain(s);
     expect(attach).toEqual(["sketch/Augustine floor plan.pdf"]); // the encrypted .ESX is never sent
     expect(handoffPrompt(hub, 3226, "revise", "Make the hallway LVP.").prompt).toContain("The change: Make the hallway LVP.");
   });

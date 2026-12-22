@@ -2004,7 +2004,7 @@ function openSendoff(v = view) {
   const missing = [];
   if (!c?.email && !l?.customer?.email) missing.push("no homeowner email");
   if (!adj?.email) missing.push("no adjuster (Details → Add adjuster)");
-  if (!est.some((f) => f.endsWith("- Reconstruction Estimate.pdf"))) missing.push("no Reconstruction Estimate PDF");
+  if (!est.some((f) => f.endsWith("- Reconstruction Estimate.pdf") && !/ - for (the )?(insurance|carrier|adjuster)\b/i.test(f))) missing.push("no Reconstruction Estimate PDF");
   // Adjusters get the Itemized Estimate; an older job may only have the Xactimate one (sendoff.ts attaches the same way).
   const itemized = est.some((f) => f.endsWith("- Itemized Estimate.pdf")), xact = est.some((f) => f.endsWith("- Xactimate Estimate.pdf"));
   $("#so-adjfile").textContent = !itemized && xact ? "Xactimate Estimate" : "Itemized Estimate";
@@ -4688,7 +4688,7 @@ function hoNote(n, text) {
   if (text) all[n] = text; else delete all[n];
   store.set("hoNotes", all);
 }
-const HANDOFF = [["estimate", "New estimate"], ["convert", "Convert Xactimate PDF"], ["agreement", "Agreement + selections"], ["selections", "Selections sign-off"], ["photos", "Photo report"], ["revise", "Revise"], ["add", "Add to the estimate"]];
+const HANDOFF = [["estimate", "New estimate"], ["convert", "Convert Xactimate PDF"], ["agreement", "Agreement + selections"], ["selections", "Selections sign-off"], ["photos", "Photo report"], ["revise", "Revise"], ["add", "Add to the estimate"], ["supplement", "Supplement: compare with the carrier's estimate"]];
 function renderHandoff(d) {
   const box = $("#est-log");
   box.innerHTML = `<div class="handoff">
@@ -4697,7 +4697,7 @@ function renderHandoff(d) {
       <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center"><button class="btn" type="button" id="ho-add">Add DocuSketch files</button><span class="small muted" id="ho-added"></span></div></div>
     <p style="margin:12px 0 4px"><b>2. What do you want?</b></p>
     <div class="hacts">${HANDOFF.map(([k, v]) => `<button type="button" class="${k === handoffAct ? "on" : ""}" data-hact="${k}">${esc(v)}</button>`).join("")}</div>
-    <textarea id="ho-note" rows="2" placeholder="${handoffAct === "add" ? "What the customer wants added (e.g. the basement bedroom and hall, new DocuSketch above)" : handoffAct === "revise" ? "What to change (e.g. make the hallway LVP instead of carpet)" : handoffAct === "agreement" ? "What they picked, with the product links (optional)" : "Anything to add for the AI (optional)"}"></textarea>
+    <textarea id="ho-note" rows="2" placeholder="${handoffAct === "add" ? "What the customer wants added (e.g. the basement bedroom and hall, new DocuSketch above)" : handoffAct === "revise" ? "What to change (e.g. make the hallway LVP instead of carpet)" : handoffAct === "supplement" ? "Anything to know: what the adjuster said, what you already agreed to (optional). Drop their estimate PDF above" : handoffAct === "agreement" ? "What they picked, with the product links (optional)" : "Anything to add for the AI (optional)"}"></textarea>
     <p style="margin:12px 0 4px"><b>3. Send it:</b> press <b>Send to AI</b>, then in your AI chat (Claude, ChatGPT or Antigravity) say what you want on job ${d.job.jobNumber}. When it finishes, the PDFs come back here by themselves about ten minutes after it's done saving (or, sooner, press <b>Get what the AI made</b>).${handoffAct === "add" || handoffAct === "revise" ? " Only what's new since the last send goes; the rest is listed, not sent again." : ""}</p>
     <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" type="button" id="ho-drive">Send to AI</button><button class="btn" type="button" id="ho-drive-get">Get what the AI made</button><button class="btn" type="button" id="ho-folder">Show the job's files</button></div>
   </div>`;
@@ -4711,7 +4711,7 @@ function renderHandoff(d) {
   $("#ho-drive").addEventListener("click", async () => {
     // Nothing for the AI to work from: said before anything is sent.
     const cur = estData?.job?.jobNumber === d.job.jobNumber ? estData : d;
-    const lacks = ["revise", "add", "agreement", "selections"].includes(handoffAct) && cur.has?.estimate === false ? "There's no estimate on this job yet for the AI to work from." : handoffAct === "convert" && cur.has?.xactimate === false ? "There's no Xactimate PDF in this job's files to convert." : "";
+    const lacks = ["revise", "add", "agreement", "selections", "supplement"].includes(handoffAct) && cur.has?.estimate === false ? "There's no estimate on this job yet for the AI to work from." : handoffAct === "convert" && cur.has?.xactimate === false ? "There's no Xactimate PDF in this job's files to convert." : handoffAct === "supplement" && cur.has?.xactimate === false ? "There's no estimate from the carrier in this job's files to compare with." : "";
     if (lacks && !confirm(`${lacks} Drop the PDF on this page first, or send it anyway?`)) return;
     try {
       const sent = $("#ho-note")?.value || "";

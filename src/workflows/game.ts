@@ -108,7 +108,7 @@ export function collectEvents(hub: Hub, since: string, brief?: { startedAt?: str
     }
     // An estimate rendered (its PDFs written) counts once per job per day.
     const days = new Map<string, string>();
-    for (const f of hub.jobs.files(n, "estimate", /\.pdf$/i)) {
+    for (const f of hub.jobs.files(n, "estimate", / - (Reconstruction|Xactimate|Itemized) (Estimate|Agreement)\.pdf$/i)) {
       try {
         const at = statSync(f).mtime.toISOString();
         if (at >= since && (!days.has(dayOf(at)) || at < days.get(dayOf(at))!)) days.set(dayOf(at), at);

@@ -9,7 +9,7 @@ import { aiProvider, aiReady, complete } from "./llm.js";
 
 /**
  * The send-off writer. The email text is easy work, so it goes to the everyday AI (Gemini, free), following the
- * skill's own step 6 (voice, subjects, variants) read straight from SKILL.md, so the rules still live only in the
+ * skill's own "Send-off email" section (voice, subjects, variants) read straight from SKILL.md, so the rules still live only in the
  * skill. The adjuster's report photos are picked by Gemini too: it looks at the skill's own contact sheets
  * (photo_sheets.py) and follows the skill's photo report rules. Either part falls back to the plain template;
  * nothing here uses the paid Claude API.
@@ -58,7 +58,7 @@ Return only the subject and the plain-text body (paragraphs separated by blank l
       const sheets = readdirSync(tmp).filter((f) => /^sheet_\d+\.jpg$/.test(f)).sort().slice(0, 12);
       const info = new Map(photos.map((p) => [p.file, p]));
       const out = await complete<{ photos: { number: number; caption: string; room?: string }[] }>(this.hub, {
-        system: `You pick photos for Forefront Building + Restoration's adjuster photo report. Follow these rules from Forefront's estimating skill:\n\n${skillStep6(this.hub.cfg.skillDir)}`,
+        system: `You pick photos for Forefront Building + Restoration's adjuster photo report. Follow these rules from Forefront's estimating skill:\n\n${photoRules(this.hub.cfg.skillDir)}`,
         prompt: `Job #${job.jobNumber}, ${job.address}${job.claimNumber ? `, claim ${job.claimNumber}` : ""}. The attached contact sheets show ${numbered.length} numbered photos (#1 to #${numbered.length}).
 CompanyCam details by number: ${JSON.stringify(numbered.map((n, i) => ({ number: i + 1, description: info.get(n)?.description || undefined, taken: info.get(n)?.capturedAt || undefined })))}
 ${readEstimate(this.hub, job.jobNumber, 8000) ? `The estimate (the scope the photos have to justify): ${readEstimate(this.hub, job.jobNumber, 8000)}` : ""}
@@ -93,6 +93,12 @@ export function skillStep6(skillDir: string): string {
   const md = readFileSync(f, "utf8");
   const m = md.match(/^## 6\.[^\n]*\n[\s\S]*?(?=^## (?!6\.)|(?![\s\S]))/m);
   return (m?.[0] ?? md).trim();
+}
+
+/** The skill's photo report rules: references/photo_report.md, else (an older skill) its send-off section. */
+export function photoRules(skillDir: string): string {
+  const f = path.join(skillDir, "references", "photo_report.md");
+  return existsSync(f) ? readFileSync(f, "utf8").trim() : skillStep6(skillDir);
 }
 
 function readEstimate(hub: Hub, n: number, max = 15000): string {

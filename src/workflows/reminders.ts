@@ -6,7 +6,7 @@ import { unlogged } from "./sync.js";
 import { noteAuthor } from "../connectors/homebase/types.js";
 import { AT_OR_PAST_PROPOSAL, type Job, type JobStore } from "../core/job.js";
 import type { Hub } from "../hub.js";
-import { STANDARD_FILES } from "./files.js";
+import { standardKind } from "./files.js";
 import { allSigns, jobMailQuery, summaryBelongs } from "./jobMail.js";
 
 /**
@@ -305,7 +305,7 @@ export function waitingOnInsurance(hub: Hub): InsuranceWait[] {
 const fileName = (f: string) => path.basename(f);
 /** The finished estimates in a job's estimate folder (not the agreement or a photo report on its own), newest first. */
 function estimateFiles(jobs: JobStore, j: Job): string[] {
-  return jobs.files(j.jobNumber, "estimate", /\.pdf$/i).filter((f) => STANDARD_FILES.some((s) => s.kind === "estimate" && fileName(f).endsWith(s.suffix)));
+  return jobs.files(j.jobNumber, "estimate", /\.pdf$/i).filter((f) => standardKind(fileName(f)) === "estimate");
 }
 
 /**

@@ -4,6 +4,7 @@ import { readJson, writeJson } from "../core/jsonFile.js";
 import { safeFileName } from "../core/fileName.js";
 import path from "node:path";
 import { FOLDER, type DriveFile } from "../connectors/drive/index.js";
+import { isCustomerDoc, isForInsurance, isSupplementFile } from "../core/estimateNames.js";
 import type { Hub } from "../hub.js";
 import { askCard } from "./askCard.js";
 import { HANDOFF_ACTIONS, HANDOFF_DIR, handoffPackage, handoffPrompt, type HandoffAction } from "./claudeHandoff.js";
@@ -58,7 +59,7 @@ export function driveLabel(file: string): string {
 const requestText = (hub: Hub, n: number, action: HandoffAction, note: string, where: string, alreadySent: string[], packed: string[]) => {
   const job = hub.jobs.get(n);
   const { prompt } = handoffPrompt(hub, n, action, note, packed);
-  return [`# Request for job #${n} ${job.name}`, "", `Sent from Keystone ${new Date().toLocaleString("en-US", { timeZone: "America/Denver" })} (Denver time).`, "", `**What Hunter wants:** ${HANDOFF_ACTIONS[action]?.label ?? action}${note.trim() ? `\n\n**His note:** ${note.trim()}` : ""}`, "", `When you're done, put the PDFs and estimate.json in ${where} (with the Google Drive connector). Keystone brings them into the job.`, "", "Everything for this job lives in Google Drive. Don't commit or push anything to a GitHub repository (no estimates, PDFs, estimate.json, photos or notes), even if you're working in a session with a repository attached: a scratch folder is fine while you work, then the results go to Drive.", "", ...(alreadySent.length ? ["## Sent before, not repeated", "", "These went in an earlier hand-off and haven't changed, so they aren't in this folder. The current estimate already reflects them. They're in the job's folder if you need to look one up:", "", ...alreadySent.map((f) => `- ${f}`), ""] : []), "## The request as Keystone words it", "", prompt].join("\n");
+  return [`# Request for job #${n} ${job.name}`, "", `Sent from Keystone ${new Date().toLocaleString("en-US", { timeZone: "America/Denver" })} (Denver time).`, "", `**What Hunter wants:** ${HANDOFF_ACTIONS[action]?.label ?? action}${note.trim() ? `\n\n**His note:** ${note.trim()}` : ""}`, "", `When you're done, put the PDFs and ${action === "supplement" ? "supplement.json" : "estimate.json"} in ${where} (with the Google Drive connector). Keystone brings them into the job.`, "", "Everything for this job lives in Google Drive. Don't commit or push anything to a GitHub repository (no estimates, PDFs, estimate.json, photos or notes), even if you're working in a session with a repository attached: a scratch folder is fine while you work, then the results go to Drive.", "", ...(alreadySent.length ? ["## Sent before, not repeated", "", "These went in an earlier hand-off and haven't changed, so they aren't in this folder. The current estimate already reflects them. They're in the job's folder if you need to look one up:", "", ...alreadySent.map((f) => `- ${f}`), ""] : []), "## The request as Keystone words it", "", prompt].join("\n");
 };
 
 /** The estimate on the job, as a fingerprint ("" when there isn't one). */
@@ -97,8 +98,8 @@ function recordSend(hub: Hub, n: number, action: HandoffAction, where: Pick<Trac
   const old = settled(hub, n, s.jobs[n]);
   const sentAt = new Date().toISOString();
   const same = old && (old.mode === where.mode);
-  // (A photo report or a selections sheet doesn't bring back a new estimate, so it settles nothing.)
-  const estimating = action !== "photos" && action !== "selections";
+  // (A photo report, a selections sheet or a supplement doesn't bring back a new estimate, so it settles nothing.)
+  const estimating = action !== "photos" && action !== "selections" && action !== "supplement";
   const pending = estimating
     ? { files: { ...(old?.pending?.files ?? {}), ...pkg.sources }, seen: [...new Set([...(old?.pending?.seen ?? []), ...pkg.seen])], sentAt, base: estimatePrint(hub, n) }
     : old?.pending;
@@ -145,7 +146,8 @@ export async function sendToDrive(hub: Hub, n: number, action: HandoffAction = "
 }
 
 const safe = (name: string) => safeFileName(path.basename(name));
-const isEstimateDoc = (name: string) => /^estimate\.json$/i.test(name) || / - (Reconstruction Estimate|Reconstruction Agreement|Xactimate Estimate|Itemized Estimate)\.pdf$/i.test(name);
+/** What replaces the estimate on the job. The carrier's copy, a supplement and the production hand-off sit beside it. */
+const isEstimateDoc = (name: string) => /^estimate\.json$/i.test(name) || isCustomerDoc(name);
 
 type Found = DriveFile & { local?: boolean };
 /** Jobs being looked at, or with a "Claude finished" card open: never two at once for the same job. */
@@ -229,6 +231,11 @@ export async function pullFromDrive(hub: Hub, n?: number, o: { now?: number; onI
       const done = async (r: { jobNumber: number; files: string[] }) => { out.push(r); await o.onIn?.(r); };
       const dir = hub.jobs.path(job, "estimate");
       const replacing = existsSync(dir) && readdirSync(dir).some(isEstimateDoc) && fresh.some((f) => isEstimateDoc(f.name));
+      // A supplement (or the carrier's copy) saved over the one on the job: the old one is kept first.
+      if (!replacing && fresh.some((f) => (isSupplementFile(f.name) || isForInsurance(f.name)) && existsSync(path.join(dir, safe(f.name))))) {
+        const snap = hub.jobs.snapshotEstimate(job);
+        if (snap) hub.say(`Kept the earlier files for #${job} in ${snap}`);
+      }
       if (!replacing) { await done(await bringIn(hub, job, fresh)); continue; }
       card = true;
       busy.set(key, "asking");

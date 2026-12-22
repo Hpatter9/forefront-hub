@@ -14,6 +14,19 @@ export interface ScriptResult {
   stderr: string;
 }
 
+/** "WRONG: Bathroom, ...: 640 SF ..." -> the lines themselves, from wherever the script printed them. */
+export const wrongLines = (r: { stdout: string; stderr: string }) => [...`${r.stdout}\n${r.stderr}`.matchAll(/^WRONG:\s*(.+?)\s*$/gm)].map((m) => m[1]);
+
+/** The skill refused the estimate: it lists what has to be fixed, and it made no documents. */
+export class EstimateWrong extends Error {
+  constructor(readonly wrong: string[]) {
+    super(`The estimate has ${wrong.length === 1 ? "something" : `${wrong.length} things`} to fix before its documents can be made (nothing was rendered):\n${wrong.map((w) => `    - ${w}`).join("\n")}`);
+  }
+}
+
+/** What check_estimate.py found: `wrong` has to be fixed, `look` is worth a look. */
+export interface SkillCheck { wrong: string[]; look: string[] }
+
 export interface ScopeTotal {
   title: string; // "Base Scope", "Optional — Pantry Repairs", or on a bid split by unit the unit ("Unit 101")
   customerTotal: number; // with markup: what the Reconstruction Estimate shows
@@ -56,12 +69,29 @@ export class EstimateSkill {
     });
   }
 
+  /**
+   * The skill's own check of an estimate (check_estimate.py). Null when it couldn't be run or didn't answer as it
+   * should: no Python on this PC, an older copy of the skill, a crash.
+   */
+  async checkEstimate(estimateJson: string): Promise<SkillCheck | null> {
+    if (!existsSync(path.join(this.scripts, "check_estimate.py"))) return null;
+    const r = await this.run("check_estimate.py", [estimateJson]).catch(() => null);
+    if (!r) return null;
+    const wrong = wrongLines({ stdout: r.stdout, stderr: "" }), look = [...r.stdout.matchAll(/^LOOK:\s*(.+?)\s*$/gm)].map((m) => m[1]);
+    // It exits 1 only with something WRONG to show, and says so when there's nothing at all.
+    const answered = r.code === 0 ? look.length > 0 || /Nothing wrong found/i.test(r.stdout) : r.code === 1 && wrong.length > 0;
+    return answered ? { wrong, look } : null;
+  }
+
   /** The totals render.py prints for estimate.json (rendered to a temp folder, so the job's PDFs aren't touched). */
   async totals(estimateJson: string): Promise<ScopeTotal[]> {
     const tmp = mkdtempSync(path.join(os.tmpdir(), "hub-totals-"));
     try {
       const r = await this.run("render.py", [estimateJson, "--out", tmp, "--only", "estimate"]);
-      if (r.code !== 0) throw new Error(`render.py failed: ${r.stderr || r.stdout}`);
+      if (r.code !== 0) {
+        const wrong = wrongLines(r);
+        throw wrong.length ? new EstimateWrong(wrong) : new Error(`render.py failed: ${r.stderr || r.stdout}`);
+      }
       return parseTotals(r.stdout);
     } finally {
       rmSync(tmp, { recursive: true, force: true });

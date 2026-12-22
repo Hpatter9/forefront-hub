@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { isForInsurance, isSupplementRequest, latestSupplement } from "../core/estimateNames.js";
 import type { Hub } from "../hub.js";
 import { jobDossier, sketchFiles, type JobDossier } from "./dossier.js";
 import { itelLine } from "./itel.js";
@@ -15,23 +16,26 @@ export const HANDOFF_DIR = "for-claude";
  * into Claude with the job's files attached, and drops the PDFs Claude makes back onto the Estimator tab.
  */
 export const HANDOFF_ACTIONS = {
-  estimate: { label: "New estimate", ask: "Write a new reconstruction estimate for this job. Everything Keystone has on it is attached: read \"Job brief.md\" first (the emails, texts and calls boiled down to dated points, a line about every photo, my notes and the team's), then DocuSketch's floor plans (they carry the measurements), my scope walk notes, and the photo contact sheets. Use the CompanyCam connector only if you need a photo full size. Tell me what you went through and what's missing. Ask me the skill's questions before you price anything." },
+  estimate: { label: "New estimate", ask: "Write a new reconstruction estimate for this job. Everything Keystone has on it is attached: read \"Job brief.md\" first (the emails, texts and calls boiled down to dated points, a line about every photo, my notes and the team's), then DocuSketch's floor plans (they carry the measurements), my scope walk notes, and the photo contact sheets. Use the CompanyCam connector only if you need a photo full size. Tell me what you went through and what's missing." },
   convert: { label: "Convert Xactimate PDF", ask: "Convert the attached Xactimate estimate PDF into our Reconstruction Estimate, Reconstruction Agreement and Xactimate documents." },
   agreement: { label: "Agreement + selections", ask: "Build the Reconstruction Agreement with material selections. Ask me what the homeowner picked, and set allowances for anything they still need to choose." },
   selections: { label: "Selections sign-off", ask: "Make the Material Selection Approval sheet for the homeowner to sign." },
   photos: { label: "Photo report", ask: "Make the photo report for the adjuster from the CompanyCam photos: pick the photos that show the damage and the scope, with a one-line caption each." },
   revise: { label: "Revise", ask: "Revise the estimate. The change:" },
   add: { label: "Add to the estimate", ask: "The customer wants more added to the estimate: keep every room, line and price on it as it is, and scope only what's new (the new DocuSketch files and anything else listed as new), as new rooms or lines. Then render all the documents again with both. What's being added:" },
+  supplement: { label: "Supplement: compare with the carrier's estimate", ask: "Compare the carrier's estimate with ours, following the skill's supplement steps. Show me the table of what we'd ask for, what we'd let go and your questions, and stop there. Once I've answered, make the Supplement Request and its photo report. Don't change our estimate unless I say so." },
 } as const;
 export type HandoffAction = keyof typeof HANDOFF_ACTIONS;
 
 /** What works on an estimate that's already there. */
-const NEEDS_ESTIMATE = new Set<HandoffAction>(["revise", "add", "agreement", "selections"]);
+const NEEDS_ESTIMATE = new Set<HandoffAction>(["revise", "add", "agreement", "selections", "supplement"]);
+/** What prices or builds an estimate: the price-changing questions come first. */
+const BUILDS = new Set<HandoffAction>(["estimate", "convert", "agreement", "revise", "add"]);
 const ESTIMATE_KINDS = [/ - Reconstruction Estimate\.pdf$/i, / - Reconstruction Agreement\.pdf$/i, / - Itemized Estimate\.pdf$/i, / - Xactimate Estimate\.pdf$/i];
 const ESTIMATE_PDF = /(estimate|agreement)[^/]*\.pdf$/i;
 /** The newest of each estimate document on the job (the Itemized one stands in for the older Xactimate one). */
 function currentPdfs(hub: Hub, n: number): string[] {
-  const all = hub.jobs.files(n, "estimate", /\.pdf$/i); // newest first
+  const all = hub.jobs.files(n, "estimate", /\.pdf$/i).filter((f) => !isForInsurance(f) && !isSupplementRequest(f)); // newest first
   const kinds = ESTIMATE_KINDS.map((rx) => all.find((f) => rx.test(f)));
   if (kinds[2]) kinds[3] = undefined;
   const found = kinds.filter((f): f is string => !!f);
@@ -40,7 +44,7 @@ function currentPdfs(hub: Hub, n: number): string[] {
 /** The Xactimate PDFs to convert: the ones named like it in files/ and email/ (Xactimate's own exports are "SMITH-DENVER-RC.pdf"), else whatever PDFs are in files/. */
 function xactimatePdfs(hub: Hub, n: number): string[] {
   const files = hub.jobs.files(n, "files", /\.pdf$/i);
-  const named = [...files, ...hub.jobs.files(n, "email", /\.pdf$/i)].filter((f) => /xactimate|estimate|esx|carrier|insur|[-_ ]RC\b/i.test(path.basename(f)) && !/ - (Reconstruction|Itemized) [^/\\]*$/i.test(f)); // (not our own documents)
+  const named = [...files, ...hub.jobs.files(n, "email", /\.pdf$/i), ...hub.jobs.files(n, "sketch", /\.pdf$/i)].filter((f) => /xactimate|estimate|esx|carrier|insur|[-_ ]RC\b/i.test(path.basename(f)) && !/ - (Reconstruction|Itemized) [^/\\]*$/i.test(f) && !isSupplementRequest(f) && !isForInsurance(f) && !/entry sheet/i.test(path.basename(f))); // (not our own documents)
   return (named.length ? named : files).slice(0, 3);
 }
 /** Whether the job has what an action works on (the page asks before sending without it). */
@@ -57,8 +61,8 @@ export function handoffPrompt(hub: Hub, n: number, action: HandoffAction, note =
     : j
     ? [
         ...hub.jobs.files(n, "sketch", /\.(pdf|jpe?g|png)$/i).slice(0, 4),
-        ...(action === "convert" ? xactimatePdfs(hub, n) : []),
-        ...(action === "revise" || action === "add" || action === "agreement" || action === "selections" ? hub.jobs.files(n, "estimate", /^estimate\.json$/i).slice(0, 1) : []),
+        ...(action === "convert" || action === "supplement" ? xactimatePdfs(hub, n) : []),
+        ...(action === "revise" || action === "add" || action === "agreement" || action === "selections" || action === "supplement" ? hub.jobs.files(n, "estimate", /^estimate\.json$/i).slice(0, 1) : []),
         ...(NEEDS_ESTIMATE.has(action) ? currentPdfs(hub, n) : []),
       ].map(rel)
     : [];
@@ -69,7 +73,7 @@ export function handoffPrompt(hub: Hub, n: number, action: HandoffAction, note =
   const names = attach.map((a) => path.basename(a));
   const json = names.includes("estimate.json"), pdfs = names.filter((f) => ESTIMATE_PDF.test(f));
   const stands = !NEEDS_ESTIMATE.has(action) ? "" : json ? `estimate.json is the estimate as it stands${pdfs.length ? ` (its PDFs are attached too)` : ""}.` : pdfs.length ? `The estimate as it stands is in the attached PDF${pdfs.length === 1 ? "" : "s"} (${pdfs.join(", ")}); there's no estimate.json for it.` : "There's no estimate on this job in Keystone: ask me for it before you start.";
-  const nothingToConvert = action === "convert" && j && !xactimatePdfs(hub, n).length ? "Keystone found no Xactimate PDF on this job: ask me for it before you start." : "";
+  const nothingToConvert = (action === "convert" || action === "supplement") && j && !xactimatePdfs(hub, n).length ? `Keystone found no ${action === "convert" ? "Xactimate PDF" : "estimate from the carrier"} on this job: ask me for it before you start.` : "";
   const lines = [
     "Use the forefront-estimate skill.",
     "",
@@ -90,7 +94,10 @@ export function handoffPrompt(hub: Hub, n: number, action: HandoffAction, note =
     HANDOFF_ACTIONS[action].ask + (note.trim() ? ` ${note.trim()}` : ""),
     "",
     walkFiles.length || packed.some((f) => /walk/i.test(f)) ? "I'm attaching my scope walk notes (a transcript of what I said and discussed on site): use them as my site notes for the scope." : "",
-    "When you're done, give me the PDFs (named with the customer's last name, as the skill says) and the estimate.json, so I can drop them into Keystone.",
+    BUILDS.has(action) ? "Before you write or build anything, ask me the skill's questions that change the price, all in one short list, and wait for my answers. If the skill's check says something is WRONG, fix it or give me its words exactly: don't hand back documents that don't match the estimate." : "",
+    action === "supplement"
+      ? "When you're done, give me the Supplement Request PDF, supplement.json and the photo report (and estimate.json with its PDFs only if I had you change our estimate), so I can drop them into Keystone."
+      : "When you're done, give me the PDFs (named with the customer's last name, as the skill says) and the estimate.json, so I can drop them into Keystone.",
   ];
   return { prompt: lines.filter((l, i, a) => l !== "" || (a[i - 1] ?? "") !== "").join("\n").trim(), attach };
 }
@@ -169,7 +176,8 @@ export async function handoffPackage(hub: Hub, n: number, o: { /** What the curr
   const prev = o.sent;
   const print = (from: string) => createHash("sha1").update(readFileSync(from)).digest("hex").slice(0, 16);
   // The base of an addition or revision always goes: the estimate as it stands and the sketch pages it prints.
-  const always = (rel: string) => /(^|\/)estimate\/(estimate\.json|[^/]*\.pdf)$/i.test(rel) || /^Estimate sketch /.test(rel);
+  const pictures = new Set<string>();
+  const always = (rel: string) => pictures.has(rel) || /(^|\/)estimate\/(estimate\.json|[^/]*\.pdf)$/i.test(rel) || /^Estimate sketch /.test(rel);
   /** Puts one file in the folder (once). True when it was copied in. */
   const add = (rel: string, as?: string): boolean => {
     const from = path.join(root, rel), key = rel.split(path.sep).join("/");
@@ -191,10 +199,16 @@ export async function handoffPackage(hub: Hub, n: number, o: { /** What the curr
       else skipped.push(`${path.basename(f)} (${why})`);
     }
   };
-  if (action === "convert") {
+  if (action === "convert" || action === "supplement") {
     const pdfs = xactimatePdfs(hub, n);
     for (const f of pdfs) add(path.relative(root, f));
-    if (!pdfs.length) missing.push("There's no Xactimate PDF on this job to convert: drop it on the Estimator tab and send again.");
+    if (!pdfs.length) missing.push(action === "convert" ? "There's no Xactimate PDF on this job to convert: drop it on the Estimator tab and send again." : "There's no estimate from the carrier on this job to compare with: drop its PDF on the Estimator tab and send again.");
+  }
+  if (action === "supplement") {
+    // An earlier supplement is where the next one starts.
+    const last = latestSupplement(hub.jobs.files(n, "estimate", /\.pdf$/i));
+    if (last) add(path.relative(root, last));
+    add("estimate/supplement.json");
   }
   // Measurements: the newest iPhone scan and its scope walk document (each covers every room so far), then
   // DocuSketch's PDFs (its .ESX is encrypted, so it isn't sent), then older scans.
@@ -216,6 +230,13 @@ export async function handoffPackage(hub: Hub, n: number, o: { /** What the curr
   try {
     const est = JSON.parse(readFileSync(path.join(root, "estimate", "estimate.json"), "utf8"));
     for (const s of est.sketches ?? []) if (typeof s?.image === "string") add(existsSync(path.join(root, "estimate", s.image)) ? path.join("estimate", s.image) : s.image, `Estimate sketch ${path.basename(s.image)}`);
+    // And the pictures on its selections, under their own names (that's how the skill finds them).
+    for (const s of est.selections ?? []) {
+      const pic = s?.picture ?? s?.image;
+      if (typeof pic !== "string" || !pic || /^https?:/i.test(pic)) continue;
+      const from = [path.join("estimate", pic), pic, path.join("estimate", path.basename(pic))].map((x) => path.normalize(x)).find((x) => !x.startsWith("..") && !path.isAbsolute(x) && existsSync(path.join(root, x)));
+      if (from) { pictures.add(from.split(path.sep).join("/")); add(from); }
+    }
   } catch { /* no estimate yet */ }
   addUpTo(d.notes.walks.map((w) => w.file), 4, "an older walk: its summary is in Job brief.md", (f) => `Walk ${path.basename(f)}`);
   for (const s of d.photos.sheets ?? []) add(s, `Photos ${path.basename(s)}`);

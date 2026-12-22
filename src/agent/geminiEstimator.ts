@@ -5,7 +5,9 @@ import { z } from "zod";
 import type { FunctionDecl, Part, Turn } from "../connectors/gemini/index.js";
 import type { Hub } from "../hub.js";
 import { BUSY_RX, BUSY_WAITS, limitsFor, slim } from "./llm.js";
+import { isEstimateDoc, isSupplementRequest } from "../core/estimateNames.js";
 import { systemPrompt } from "./run.js";
+import { inside, outputProblem, plainArgs, SCRIPT_RULES, SCRIPTS } from "./skillScripts.js";
 import { hubToolDefs } from "./tools.js";
 
 /**
@@ -17,16 +19,11 @@ import { hubToolDefs } from "./tools.js";
  * The same guard as Claude's applies: writes stay inside the job folder, the skill is never edited, and replacing
  * an existing estimate asks Hunter first and keeps the old version in estimate/revisions.
  */
-export const SCRIPTS = ["read_scan.py", "read_xactimate.py", "price_lookup.py", "render.py", "photo_sheets.py", "photo_report.py"];
+export { SCRIPTS };
 /** Keystone tools the estimator may also use (everything about the job, and Gmail drafts; nothing that sends or schedules). */
 const HUB_TOOLS = ["job_review", "job_get", "job_update", "homebase_get_job", "job_timeline", "gmail_search", "gmail_read_thread", "gmail_create_draft", "docusketch_find_sketch", "companycam_download_photos", "estimate_status", "photo_report", "shop_stock", "contacts_find"];
 const MEDIA: Record<string, string> = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif", ".pdf": "application/pdf" };
 const TEXT_MAX = 40_000;
-
-const inside = (file: string, dir: string) => {
-  const rel = path.relative(path.resolve(dir), path.resolve(file));
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-};
 
 export interface EstimatorTools {
   decls: FunctionDecl[];
@@ -46,12 +43,16 @@ export function estimatorTools(hub: Hub, job: number): EstimatorTools {
     return full;
   };
   const rel = (f: string) => (inside(f, skillDir) ? `skill/${path.relative(skillDir, f)}` : path.relative(jobDir, f)).split(path.sep).join("/");
-  const hasEstimate = () => existsSync(path.join(jobDir, "estimate")) && readdirSync(path.join(jobDir, "estimate")).some((f) => / - (Reconstruction Estimate|Reconstruction Agreement|Xactimate Estimate|Itemized Estimate)\.pdf$/.test(f));
+  const holds = (dir: string, what: (f: string) => boolean) => existsSync(dir) && readdirSync(dir).some(what);
+  /** The old files are kept before something replaces them. */
+  const keepOld = () => {
+    const snap = hub.jobs.snapshotEstimate(job);
+    if (snap) hub.say(`Saved the previous estimate to ${snap}`);
+  };
   /** Replacing the estimate: Hunter says yes first, and the old files are kept. */
   const overwrite = async (what: string) => {
     if (!(await hub.approver.confirm(`${what}? This overwrites the current estimate; the old files go to estimate/revisions/.`))) throw new Error("Hunter said not to overwrite the estimate. Ask what he wants instead.");
-    const snap = hub.jobs.snapshotEstimate(job);
-    if (snap) hub.say(`Saved the previous estimate to ${snap}`);
+    keepOld();
   };
 
   const hubDefs = (hubToolDefs(hub) as any[]).filter((d) => HUB_TOOLS.includes(d.name));
@@ -98,21 +99,32 @@ export function estimatorTools(hub: Hub, job: number): EstimatorTools {
       run: async ({ path: p, content }) => {
         const f = resolve(p, true);
         if (path.basename(f) === "estimate.json" && existsSync(f)) await overwrite("Change estimate.json");
+        else if (f === path.join(jobDir, "estimate", "supplement.json") && existsSync(f)) keepOld();
         mkdirSync(path.dirname(f), { recursive: true });
         writeFileSync(f, content);
         return { result: `Wrote ${rel(f)} (${content.length} characters).` };
       },
     },
     run_script: {
-      description: `Run one of the estimating skill's scripts with Python, from this job's folder: ${SCRIPTS.join(", ")}. Give the arguments exactly as the skill's instructions show them, as a list; file paths are relative to the job folder ("sketch/Job.ESX", "estimate/estimate.json", "--out", "estimate"). Returns what the script printed.`,
+      description: `Run one of the estimating skill's scripts with Python, from this job's folder: ${SCRIPTS.join(", ")}. Give the arguments exactly as the skill's instructions show them, as a list; file paths are relative to the job folder ("estimate/estimate.json", "--out", "estimate"). Returns what the script printed. "Exit code 1" first means it did not do its job: with WRONG lines, render.py made nothing.`,
       schema: { script: z.string(), args: z.array(z.string()).default([]) },
       run: async ({ script, args }) => {
         const name = path.basename(String(script));
         if (!SCRIPTS.includes(name)) return { result: `Only these scripts can be run: ${SCRIPTS.join(", ")}.` };
-        const list = (args as string[]).map(String);
+        const list = plainArgs((args as string[]).map(String));
         // Paths in the arguments must stay inside the job folder or the skill.
         for (const a of list) if ((path.isAbsolute(a) || a.includes("..")) && !inside(path.resolve(jobDir, a), jobDir) && !inside(path.resolve(jobDir, a), skillDir)) return { result: `That path is outside the job folder: ${a}` };
-        if (name === "render.py" && hasEstimate() && !(list.includes("--only") && list[list.indexOf("--only") + 1] === "selections")) await overwrite("Re-render the estimate PDFs");
+        const problem = outputProblem(name, list, jobDir, jobDir);
+        if (problem) return { result: problem };
+        const outDir = path.resolve(jobDir, list.includes("--out") ? list[list.indexOf("--out") + 1] ?? "." : ".");
+        if (name === "render.py" && holds(outDir, isEstimateDoc) && !(list.includes("--only") && list[list.indexOf("--only") + 1] === "selections")) {
+          // Nothing gets replaced while the estimate has errors, so there's nothing to ask Hunter yet.
+          const json = list.find((a) => /\.json$/i.test(a));
+          const errors = json && existsSync(path.join(skillDir, "scripts", "check_estimate.py")) ? await runPython(hub, path.join(skillDir, "scripts", "check_estimate.py"), [json], jobDir) : "";
+          if (/^WRONG:/m.test(errors)) return { result: `${errors}\nNothing was rendered; the PDFs in the folder are still the old ones. Fix the WRONG lines and run render.py again.` };
+          await overwrite("Re-render the estimate PDFs");
+        }
+        if (name === "supplement_pdf.py" && !list.includes("--check") && outDir === path.join(jobDir, "estimate") && holds(outDir, isSupplementRequest)) keepOld();
         return { result: await runPython(hub, path.join(skillDir, "scripts", name), list, jobDir) };
       },
     },
@@ -183,7 +195,8 @@ How to work here:
 - Measurements: when the job has a Keystone Scan file (sketch/room-scan-*.json, measured with the iPhone's LiDAR) run read_scan.py on it first and use its numbers and its floor-plan .png as the sketch, as the skill says. Otherwise they come from DocuSketch's floor plans (its PDF with the measurements, its measurement images, or a zip of them unpacked under photos/) and the walk transcript. DocuSketch's .ESX is encrypted and can't be read: don't try it, and never stop or ask for one.
 - ITEL reports: job_review's "itel" lists every ITEL report on the job (in files/ITEL) with the material and rooms it covers. Look at each PDF with view_files before using it, follow the skill's "ITEL pricing" rule (a report applies only to the material and rooms it covers), and tell Hunter which lines you priced from which report.
 - When the skill has questions for Hunter, ask them in a short numbered list and stop; don't guess. When you've rendered documents, say which files you wrote and the totals in two or three lines.
-- Email: draft only when he asks (the send-off, a reply, a note to the adjuster). Write it per the skill's step 6 (subject, voice, variant) and make it with gmail_create_draft: jobNumber ${job}, kind "homeowner" or "adjuster" for an estimate send-off ("other" for anything else), attachments as paths in the job folder ("estimate/<file>.pdf"), threadId to reply in an existing thread (find it with gmail_search). It is only a draft: Hunter reviews and sends it from Gmail. The job's Homebase log address is BCC'd for you, and his signature is added, so leave both out. Skip the skill's base64 steps; the tool attaches the files itself. Then tell him who each draft is to and what's attached.
+- Email: draft only when he asks (the send-off, a reply, a note to the adjuster). Write it per the skill's "Send-off email" section (subject, voice, variant) and make it with gmail_create_draft: jobNumber ${job}, kind "homeowner" or "adjuster" for an estimate send-off ("other" for anything else), attachments as paths in the job folder ("estimate/<file>.pdf"), threadId to reply in an existing thread (find it with gmail_search). It is only a draft: Hunter reviews and sends it from Gmail. The job's Homebase log address is BCC'd for you, and his signature is added, so leave both out. The tool attaches the files itself. Then tell him who each draft is to and what's attached.
+${SCRIPT_RULES}
 - If a script fails, read its message, fix the input and run it again; if you can't, tell Hunter exactly what it said.
 
 Right now it's ${new Date().toLocaleString("en-US", { timeZone: "America/Denver", weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })} (Denver time).

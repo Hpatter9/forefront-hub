@@ -4,7 +4,8 @@ import path from "node:path";
 import type { DocumentKind } from "../connectors/homebase/types.js";
 import { unzip } from "../core/zip.js";
 import type { Hub } from "../hub.js";
-import { STANDARD_FILES } from "./files.js";
+import { isSupplementFile } from "../core/estimateNames.js";
+import { standardKind } from "./files.js";
 
 /**
  * Files Hunter adds by hand (dragged onto Keystone or picked with Add files): saved in the job folder where they
@@ -14,8 +15,9 @@ export function placeFor(name: string): { sub: "sketch" | "photos" | "estimate" 
   const n = name.toLowerCase();
   if (n.endsWith(".esx")) return { sub: "sketch", kind: "scope" };
   if (/\.(jpe?g|png|heic|webp|gif)$/.test(n)) return { sub: "photos", kind: "photo" };
-  const std = STANDARD_FILES.find((s) => name.endsWith(s.suffix));
-  if (std) return { sub: "estimate", kind: std.kind };
+  const std = standardKind(name);
+  if (std) return { sub: "estimate", kind: std };
+  if (isSupplementFile(name)) return { sub: "estimate", kind: "other" }; // supplement.json
   if (/agreement|contract|work auth|authorization/.test(n)) return { sub: "files", kind: "contract" };
   if (/invoice/.test(n)) return { sub: "files", kind: "invoice" };
   if (/estimate|xactimate|supplement|\bsupp\b/.test(n)) return { sub: "files", kind: "estimate" };
@@ -52,8 +54,9 @@ export async function addFile(hub: Hub, jobNumber: number, name: string, data: B
   const safe = safeFileName(path.basename(name));
   const placed = placeFor(safe);
   // Dropped as DocuSketch files (the Estimator tab): its floor plan PDF, measurement images and "all images" zip go in
-  // sketch/, where the hand-off to Claude takes the DocuSketch files from. Keystone's own estimate files still go home.
-  const sub = o.docusketch && placed.sub !== "estimate" && path.basename(safe).toLowerCase() !== "estimate.json" ? "sketch" : placed.sub;
+  // sketch/, where the hand-off to Claude takes the DocuSketch files from. Keystone's own estimate files still go home, and a
+  // PDF named as an estimate (the carrier's, one to convert) goes with the job's files, where the hand-off looks for it.
+  const sub = o.docusketch && placed.sub !== "estimate" && !(placed.kind === "estimate" && /\.pdf$/i.test(safe)) && path.basename(safe).toLowerCase() !== "estimate.json" ? "sketch" : placed.sub;
   const kind = sub === "sketch" ? "scope" : placed.kind;
   const dir = hub.jobs.path(jobNumber, sub);
   mkdirSync(dir, { recursive: true });

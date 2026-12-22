@@ -1,6 +1,7 @@
 import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sdk";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { isEstimateDoc } from "../core/estimateNames.js";
 import type { Hub } from "../hub.js";
 
 /**
@@ -32,12 +33,14 @@ export function makeGuard(hub: Hub): CanUseTool {
       if (/\b(rm\s+-rf|Remove-Item\b.*-Recurse|rmdir\s+\/s|del\s+\/s|format\s+[a-z]:|git\s+push|curl\b.*-X\s*(POST|PUT|DELETE))/i.test(cmd)) {
         return deny("That command isn't allowed from Keystone agent.");
       }
-      const out = cmd.match(/render\.py\b[^\n]*?--out\s+("([^"]+)"|'([^']+)'|(\S+))/);
+      // The readers and the comparison save a result file: never on top of the estimate or the supplement.
+      if (/(?:read_\w+|compare_estimates)\.py\b[^\n]*--(?:json|out)(?:\s+|=)["']?(?:[^"'\n]*[\\/])?(?:estimate|supplement)\.json\b/i.test(cmd)) return deny("That would write over the estimate. Give the result another name.");
+      const out = cmd.match(/render\.py\b[^\n]*?--ou?t?(?:\s+|=)("([^"]+)"|'([^']+)'|(\S+))/);
       // --only selections writes just the sign-off sheet, so it doesn't touch the estimate PDFs.
       const onlySelections = /--only\s+["']?selections["']?(\s|$)/.test(cmd);
       if (out && !onlySelections) {
         const dir = out[2] ?? out[3] ?? out[4];
-        if (existsSync(dir) && readdirSync(dir).some((f) => / - (Reconstruction Estimate|Reconstruction Agreement|Xactimate Estimate|Itemized Estimate)\.pdf$/.test(f))) {
+        if (existsSync(dir) && readdirSync(dir).some(isEstimateDoc)) {
           return estimateOverwrite(hub, path.join(dir, "estimate.json"), input, `Re-render the estimate PDFs in ${dir}`);
         }
       }

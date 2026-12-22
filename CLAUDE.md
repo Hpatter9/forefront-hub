@@ -172,6 +172,11 @@
   `draftsOn()` in autopilot.ts: only HUB_AUTOPILOT_DRAFTS=on brings it back. With it off the autopilot asks the AI
   nothing; it still closes tasks whose email he already answered. Tasks made from new emails (`src/agent/emailTasks.ts`)
   are off the same way (HUB_EMAIL_TASKS=on brings them back). The Gmail one-line summaries stay on: he likes them. Don't add new automatic Gemini work without asking.
+- Estimate file names are read in one place, `src/core/estimateNames.ts`: the customer's documents, the carrier's own copy
+  ("... - For Insurance - ..."), "<Last> - Supplement Request <n>.pdf" (never the job's amount) and "<Last> - Production
+  Handoff.txt". The skill's scripts an AI may run are in `src/agent/skillScripts.ts`. render.py makes nothing when it finds
+  something WRONG: show Hunter its lines, never report the old PDFs as new. `estimateCheck.ts` uses the skill's
+  check_estimate.py, and its own copy only when that can't run.
 - The skill's fourth PDF, "<Last> - Itemized Estimate.pdf" (Forefront's own line-item layout, which replaced the
   Xactimate Estimate in emails), is tracked like the other estimate files (files.ts, studio.ts DOCS, guard,
   driveHandoff). Since 2026-12 (Hunter) it is what adjusters get: send-off and the supplement template attach `lineItems` (Itemized, else Xactimate for older jobs); `pdfTotal` reads its "Total Estimate <amount> <O&P> <total>" line by the last figure.

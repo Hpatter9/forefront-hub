@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { safeFileName } from "../core/fileName.js";
+import { isProductionHandoff, isSupplementRequest } from "../core/estimateNames.js";
 import { copyFileSync, mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
@@ -43,7 +44,10 @@ export function sha256(file: string): string {
   return createHash("sha256").update(readFileSync(file)).digest("hex");
 }
 
-function standardKind(name: string): DocumentKind | undefined {
+/** How a file the skill writes is filed in Homebase; undefined for anything else. A supplement isn't the estimate, so it isn't filed as one. */
+export function standardKind(name: string): DocumentKind | undefined {
+  if (isSupplementRequest(name)) return "other";
+  if (isProductionHandoff(name)) return "scope";
   return STANDARD_FILES.find((s) => name.endsWith(s.suffix))?.kind;
 }
 
@@ -115,7 +119,7 @@ export async function syncFiles(hub: Hub, jobNumber: number): Promise<FileSyncRe
 
 function localOnly(hub: Hub, jobNumber: number, homebaseShas: Set<string>): LocalOnlyFile[] {
   return hub.jobs
-    .files(jobNumber, "estimate", /\.pdf$/i)
+    .files(jobNumber, "estimate", /\.(pdf|txt|md)$/i)
     .map((file) => ({ file, name: path.basename(file), kind: standardKind(path.basename(file)) }))
     .filter((f): f is LocalOnlyFile => !!f.kind && !homebaseShas.has(sha256(f.file)));
 }

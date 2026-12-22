@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { Message } from "../connectors/gmail/types.js";
+import { isForInsurance } from "../core/estimateNames.js";
 import type { Hub } from "../hub.js";
 import { matchJob, threadsSince } from "../workflows/inbox.js";
 import { isAutomated } from "../workflows/reminders.js";
@@ -60,7 +61,7 @@ For each: the quantity with waste in the estimate's unit, and the MATERIAL budge
 async function planWithGemini(hub: Hub, n: number, say: (m: string) => void): Promise<{ source: string; categories: PlanCategory[] }> {
   const job = hub.jobs.get(n);
   const json = hub.jobs.path(n, "estimate", "estimate.json");
-  const pdfs = [...hub.jobs.files(n, "estimate", /\.pdf$/i).filter((f) => /Reconstruction Estimate|Xactimate/i.test(path.basename(f))), ...hub.jobs.files(n, "files", /\.pdf$/i).filter((f) => /xactimate|estimate/i.test(path.basename(f)))];
+  const pdfs = [...hub.jobs.files(n, "estimate", /\.pdf$/i).filter((f) => /Reconstruction Estimate|Xactimate/i.test(path.basename(f)) && !/entry sheet/i.test(path.basename(f)) && !isForInsurance(f)), ...hub.jobs.files(n, "files", /\.pdf$/i).filter((f) => /xactimate|estimate/i.test(path.basename(f)) && !/supplement/i.test(path.basename(f)))];
   const useJson = existsSync(json);
   if (!useJson && !pdfs.length) throw new Error("No estimate on this job yet (estimate/estimate.json or an estimate PDF). Write the estimate first, or add categories by hand.");
   const source = useJson ? "estimate/estimate.json" : path.basename(pdfs[0]);

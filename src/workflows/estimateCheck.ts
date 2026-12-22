@@ -4,15 +4,16 @@ import path from "node:path";
 import { complete } from "../agent/llm.js";
 import type { Hub } from "../hub.js";
 import { jobConversation } from "./conversation.js";
+import { EstimateSkill, type SkillCheck } from "../connectors/skill/index.js";
 import { savedNotes } from "./pull.js";
 import { withoutPrices } from "./subReport.js";
 
 /**
  * A free second look at an estimate after it's written, so mistakes are caught without paying Claude to re-read
  * its own work. Two parts:
- *  1. Facts, checked by plain code against the skill's own files: every line's unit price against the job's price
- *     list and Forefront's price book, quantities against the room's measurements in the estimate, and slips
- *     (zero quantities, missing units, the same line twice).
+ *  1. Facts: the skill's own check_estimate.py (prices, quantities, rooms, wording, labor minimums), plus what only
+ *     Keystone knows (the job's ITEL reports) and the same line twice. Without Python, or with an older skill, plain
+ *     code here checks the prices, quantities and slips against the skill's own files instead. Never both.
  *  2. A read-through by the everyday AI (Gemini): the estimate's scope (prices removed) against what was actually
  *     said in the walk transcripts, notes, emails and texts: work that was asked for and isn't there, work nobody
  *     mentioned, measurements that disagree.
@@ -30,6 +31,8 @@ export interface EstimateCheck {
   /** Lines whose price matched the price list or price book exactly. */
   pricesOk: number;
   findings: Finding[];
+  /** The skill found something that has to be fixed first: render.py makes no documents until it is. */
+  blocked?: boolean;
   /** The read-through against the walk, notes, emails and texts ("" when it couldn't be done, with why in `reviewNote`). */
   review: Finding[];
   reviewNote: string;
@@ -91,11 +94,11 @@ const money = (n: number) => `$${n.toFixed(2)}`;
 const near = (a: number, b: number[]) => b.some((x) => Math.abs(a - x) < 0.011);
 const says = (b: number[]) => [...new Set(b)].map(money).join(" or ");
 
-interface Item { description?: string; note?: string; quantity?: number; unit?: string; unit_price?: number; price_source?: string; trade?: string }
+interface Item { checked?: string; description?: string; note?: string; quantity?: number; unit?: string; unit_price?: number; price_source?: string; trade?: string }
 interface Estimate { price_list?: string; rooms?: { name?: string; floor_sf?: number; wall_sf?: number; ceiling_sf?: number; floor_perimeter_lf?: number }[]; sections?: { name?: string; option?: string; items?: Item[] }[] }
 
 /** An ITEL report as the check needs it; `unread` when Keystone hasn't summarised it, so its price isn't known. */
-export interface ItelFact { material: string; unitPrice: number | null; unit: string; file: string; unread?: boolean }
+export interface ItelFact { material: string; unitPrice: number | null; unit: string; file: string; includesInstall?: "yes" | "no" | "unknown"; unread?: boolean }
 
 const LABOR_MIN = /\blabor minimum\s*$/i;
 /**
@@ -120,21 +123,53 @@ function listMinimumFor(desc: string, list: Map<string, number[]>): { name: stri
   return hits.length === 1 ? hits[0] : null;
 }
 
-/** The facts: prices against the skill's price files, quantities against the room's own measurements, plain slips. */
-export function checkFacts(hub: Hub, est: Estimate, reports: ItelFact[] = []): Pick<EstimateCheck, "lines" | "pricesOk" | "findings"> {
+/** The list's labor-only wording for a material a lab priced ("Carpet - per specs from independent carpet analysis"). */
+const LAB = /\bspecs from ind/i;
+const words = (s: string) => s.toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 3);
+/**
+ * The unit prices an ITEL line can have, per the line's own unit: the report's price, or (unless the report's price
+ * already includes installation) that plus the list's install-only item for the same material. Looked up, not decided.
+ */
+function itelPrices(line: string, unit: string, r: ItelFact, list: Map<string, number[]>): number[] {
+  if (r.unitPrice == null) return [];
+  const per = (u: string) => (/^(sy|sq\.? ?y|square y)/i.test(u.trim()) ? "SY" : /^(sf|sq\.? ?f|square f)/i.test(u.trim()) ? "SF" : u.trim().toUpperCase());
+  const from = per(r.unit), to = per(unit);
+  const report = from === "SY" && to === "SF" ? r.unitPrice / 9 : from === "SF" && to === "SY" ? r.unitPrice * 9 : r.unitPrice;
+  if (r.includesInstall === "yes") return [report];
+  const both = /^r&r\b/i.test(line.trim()), about = new Set([...words(r.material), ...words(line)]);
+  const install = [...list].flatMap(([k, v]) => {
+    const [name, u] = k.split("|");
+    const what = name.split(/[- ]*per specs/)[0];
+    if (!LAB.test(name) || /^remove\b/.test(name) || (!both && /^r&r\b/.test(name)) || !words(what).some((w) => about.has(w))) return [];
+    return per(u) === to ? v : per(u) === "SF" && to === "SY" ? v.map((x) => x * 9) : [];
+  });
+  return [report, ...install.map((x) => report + x)];
+}
+
+/**
+ * The facts: prices against the skill's price files, quantities against the room's own measurements, plain slips.
+ * `bySkill`: the skill's own check has already covered those, so only the ITEL reports, repeated lines and the count
+ * of matching prices are left to do.
+ */
+export function checkFacts(hub: Hub, est: Estimate, reports: ItelFact[] = [], bySkill = false): Pick<EstimateCheck, "lines" | "pricesOk" | "findings"> {
   const p = priceFiles(hub.cfg.skillDir);
   const list = p.list.get(est.price_list ?? "") ?? new Map<string, number[]>();
-  const findings: Finding[] = [];
+  const all: (Finding & { extra?: boolean })[] = [];
+  // A line the estimator has looked at and explained ("checked") is worth a look, not wrong: the skill's own rule.
+  let checked = false;
+  const findings = { push: (f: Finding) => void all.push(checked && f.level === "wrong" ? { ...f, level: "look" } : f) };
   const itel = reports.filter((x) => !x.unread), unread = reports.filter((x) => x.unread).map((x) => x.file.split("/").pop());
   let lines = 0, pricesOk = 0;
   const rooms = new Map((est.rooms ?? []).map((r) => [String(r.name ?? "").trim().toLowerCase(), r]));
-  if (est.price_list && !p.list.has(est.price_list)) findings.push({ level: "look", where: "Price list", what: `The estimate uses price list ${est.price_list}, which isn't in the skill's price file, so list prices couldn't be checked.` });
+  const noList = !!est.price_list && !p.list.has(est.price_list);
+  if (noList) findings.push({ level: "look", where: "Price list", what: `The estimate uses price list ${est.price_list}, which isn't in the skill's price file, so list prices couldn't be checked.` });
   for (const s of est.sections ?? []) {
     const where = String(s.name ?? "Section");
     const room = rooms.get(where.trim().toLowerCase());
     const seen = new Map<string, number>();
     for (const it of s.items ?? []) {
       lines++;
+      checked = !!String(it.checked ?? "").trim();
       const d = String(it.description ?? "").trim(), u = String(it.unit ?? "").trim(), q = Number(it.quantity), price = Number(it.unit_price);
       const tag = `${where}: ${d || "(no description)"}`;
       if (!d) findings.push({ level: "wrong", where, what: "A line has no description." });
@@ -149,11 +184,14 @@ export function checkFacts(hub: Hub, est: Estimate, reports: ItelFact[] = []): P
       if (it.price_source === "xactimate") { pricesOk++; }
       else if (it.price_source === "itel") {
         const prices = itel.map((r) => r.unitPrice).filter((x): x is number => x != null);
-        if (!reports.length) findings.push({ level: "wrong", where, what: `${tag} says it's priced from an ITEL report, but there's no ITEL report on the job.` });
-        else if (unread.length && !(prices.length && near(price, prices))) findings.push({ level: "look", where, what: `${tag} is priced from an ITEL report (${money(price)}), and Keystone hasn't read ${unread.join(", ")} yet. Check the price against the PDF.` });
-        else if (prices.length && !near(price, prices)) findings.push({ level: "look", where, what: `${tag} is priced ${money(price)} "per ITEL", but the job's ITEL report${prices.length === 1 ? " says" : "s say"} ${says(prices)}. Check the unit (per SY vs per SF) and whether it includes installation.` });
+        const fits = itel.flatMap((r) => itelPrices(d, u, r, list));
+        if (!reports.length) all.push({ extra: true, level: checked ? "look" : "wrong", where, what: `${tag} says it's priced from an ITEL report, but there's no ITEL report on the job.` });
+        else if (near(price, fits)) pricesOk++;
+        else if (unread.length) all.push({ extra: true, level: "look", where, what: `${tag} is priced from an ITEL report (${money(price)}), and Keystone hasn't read ${unread.join(", ")} yet. Check the price against the PDF.` });
+        else if (prices.length) all.push({ extra: true, level: "look", where, what: `${tag} is priced ${money(price)} "per ITEL", but the job's ITEL report${prices.length === 1 ? " says" : "s say"} ${says(prices)}${fits.length > prices.length ? ", and that plus the list's installation doesn't come to it either" : ""}. Check the unit (per SY vs per SF) and whether it includes installation.` });
         else pricesOk++;
       }
+      else if (LAB.test(`${d} ${it.note ?? ""}`)) pricesOk++; // the list has only the labor for these; the report has the material
       else if (it.price_source === "estimated") findings.push({ level: "look", where, what: `${tag} is priced by estimate (${money(price)}), not from the price list or price book. Confirm the number.` });
       else if (onList !== undefined && LABOR_MIN.test(d) && price > 0) {
         const f = laborMinimum(tag, price, onList, String(it.note ?? ""), est.price_list ?? "");
@@ -168,7 +206,7 @@ export function checkFacts(hub: Hub, est: Estimate, reports: ItelFact[] = []): P
       } else if (inBook !== undefined) {
         if (near(price, inBook)) pricesOk++;
         else findings.push({ level: "wrong", where, what: `${tag} is priced ${money(price)}; the price book's usual price is ${says(inBook)} per ${u}.` });
-      } else if (d && price > 0) findings.push({ level: "look", where, what: `${tag} isn't in the price list or the price book (wording or unit differs?), so its ${money(price)} couldn't be checked.` });
+      } else if (d && price > 0 && !(noList && it.price_source === "price_list")) findings.push({ level: "look", where, what: `${tag} isn't in the price list or the price book (wording or unit differs?), so its ${money(price)} couldn't be checked.` });
       // Quantity against the room it's in, when the section is a measured room.
       if (room && q > 0) {
         const lower = d.toLowerCase(), U = u.toUpperCase();
@@ -181,18 +219,19 @@ export function checkFacts(hub: Hub, est: Estimate, reports: ItelFact[] = []): P
         else if (U === "LF" && /baseboard|base shoe|quarter round|cove base/.test(lower)) over(perim, "perimeter");
       }
     }
+    checked = false;
     // A material an ITEL report covers, priced some other way.
     for (const it of s.items ?? []) {
-      if (it.price_source === "itel" || it.price_source === "xactimate" || /^remove|^r&r? |detach/i.test(String(it.description ?? ""))) continue;
+      if (it.price_source === "itel" || it.price_source === "xactimate" || it.checked || itel.some((r) => near(Number(it.unit_price), itelPrices(String(it.description ?? ""), String(it.unit ?? ""), r, list))) || /^remove|^r&r? |detach/i.test(String(it.description ?? ""))) continue;
       const d = String(it.description ?? "").toLowerCase();
       const r = itel.find((x) => { const words = x.material.toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 4); return words.length > 0 && words.every((w) => d.includes(w)); });
-      if (r) findings.push({ level: "look", where, what: `${where}: ${it.description} isn't priced from the ITEL report for ${r.material} (${r.file.split("/").pop()}). If the report covers this room, the skill's ITEL rule applies.` });
+      if (r) all.push({ extra: true, level: "look", where, what: `${where}: ${it.description} isn't priced from the ITEL report for ${r.material} (${r.file.split("/").pop()}). If the report covers this room, the skill's ITEL rule applies.` });
     }
-    for (const [k, n] of seen) if (n > 1) findings.push({ level: "look", where, what: `"${k.split("|")[0]}" is on the list ${n} times in this section.` });
+    for (const [k, n] of seen) if (n > 1) all.push({ extra: true, level: "look", where, what: `"${k.split("|")[0]}" is on the list ${n} times in this section.` });
     if (!(s.items ?? []).length) findings.push({ level: "look", where, what: "This section has no line items." });
   }
   if (!lines) findings.push({ level: "wrong", where: "Estimate", what: "The estimate has no line items." });
-  return { lines, pricesOk, findings };
+  return { lines, pricesOk, findings: all.filter((f) => !bySkill || f.extra).map(({ extra: _, ...f }) => f) };
 }
 
 const REVIEW_SCHEMA = {
@@ -241,16 +280,37 @@ Do not comment on prices, wording, order, or things the sources are silent about
   }
 }
 
+/** The skill's own lines as findings: "Bathroom, Paint the walls: ..." goes under its room. */
+function skillFindings(est: Estimate, r: SkillCheck): Finding[] {
+  const names = [...new Set([...(Array.isArray(est.sections) ? est.sections : []), ...(Array.isArray(est.rooms) ? est.rooms : [])].map((s) => String(s?.name ?? "").trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
+  const one = (level: Finding["level"]) => (line: string): Finding => {
+    const where = names.find((n) => line.toLowerCase().startsWith(n.toLowerCase()) && /^[,:]\s/.test(line.slice(n.length)));
+    return where ? { level, where, what: line.slice(where.length).replace(/^[,:]\s+/, "") } : { level, where: "", what: line };
+  };
+  return [...r.wrong.map(one("wrong")), ...r.look.map(one("look"))];
+}
+
+/** Each thing said once, by the skill's check when it could run, else by the plain check here. */
+async function facts(hub: Hub, file: string, est: Estimate, itel: ItelFact[]): Promise<Pick<EstimateCheck, "lines" | "pricesOk" | "findings" | "blocked">> {
+  const skill = await new EstimateSkill(hub.cfg.skillDir, hub.cfg.python).checkEstimate(file);
+  if (!skill) return checkFacts(hub, est, itel);
+  const own = ((): ReturnType<typeof checkFacts> => {
+    // (An estimate in the wrong shape: the skill has said what's wrong with it.)
+    try { return checkFacts(hub, est, itel, true); } catch { return { lines: 0, pricesOk: 0, findings: [] }; }
+  })();
+  return { ...own, findings: [...skillFindings(est, skill), ...own.findings], blocked: skill.wrong.length > 0 };
+}
+
 export async function checkEstimate(hub: Hub, n: number, o: { review?: boolean } = {}): Promise<EstimateCheck | null> {
   const f = hub.jobs.path(n, "estimate", "estimate.json");
   if (!existsSync(f)) return null;
   let est: Estimate;
   try { est = JSON.parse(readFileSync(f, "utf8")); } catch (e) { return { at: new Date().toISOString(), lines: 0, pricesOk: 0, findings: [{ level: "wrong", where: "Estimate", what: `estimate.json can't be read: ${(e as Error).message}` }], review: [], reviewNote: "" }; }
   const { itelReports } = await import("./itel.js");
-  const itel = (await itelReports(hub, n, { cachedOnly: true }).catch(() => [])).map((r): ItelFact => (r.summary ? { material: r.summary.material, unitPrice: r.summary.unitPrice, unit: r.summary.unit, file: r.file } : { material: "", unitPrice: null, unit: "", file: r.file, unread: true }));
-  const facts = checkFacts(hub, est, itel);
+  const itel = (await itelReports(hub, n, { cachedOnly: true }).catch(() => [])).map((r): ItelFact => (r.summary ? { material: r.summary.material, unitPrice: r.summary.unitPrice, unit: r.summary.unit, includesInstall: r.summary.includesInstall, file: r.file } : { material: "", unitPrice: null, unit: "", file: r.file, unread: true }));
+  const found = await facts(hub, f, est, itel);
   const r = o.review === false ? { review: [], note: "" } : await reviewAgainstSources(hub, n, est);
-  return { at: new Date().toISOString(), ...facts, review: r.review, reviewNote: r.note };
+  return { at: new Date().toISOString(), ...found, review: r.review, reviewNote: r.note };
 }
 
 /** The check as a short message for the Estimator's chat. */
@@ -260,6 +320,7 @@ export function checkText(c: EstimateCheck): string {
   const line = (x: Finding) => `- ${x.where ? `**${x.where}:** ` : ""}${x.what.replace(new RegExp(`^${x.where.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:\\s*`), "")}`;
   return [
     `**Keystone's check (free, no Claude used)**`,
+    c.blocked ? "**The documents can't be made until what looks wrong below is fixed.** Any PDFs already on the job are from before." : "",
     `${c.pricesOk} of ${c.lines} line${c.lines === 1 ? "" : "s"} match the price list or price book exactly.${!all.length ? " Nothing else stood out." : ""}`,
     wrong.length ? `\n**Looks wrong (${wrong.length})**\n${wrong.map(line).join("\n")}` : "",
     look.length ? `\n**Worth a look (${look.length})**\n${look.map(line).join("\n")}` : "",

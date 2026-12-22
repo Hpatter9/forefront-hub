@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { asLater } from "../core/approval.js";
 import type { Job } from "../core/job.js";
+import { isForInsurance } from "../core/estimateNames.js";
 import type { Hub } from "../hub.js";
 import { askAmount, cardOpen, CHANGED, claimCard, isProposalFile, maybeProposalFile, readPdfTotal, rememberAsked } from "./proposalSent.js";
 
@@ -24,12 +25,14 @@ export function proposalFiles(hub: Hub, n: number): ProposalFile[] {
     for (const e of Object.values(index)) {
       if (!isProposalFile(e.file) && !isProposalFile(`${e.title ?? ""}.pdf`)) continue;
       if (!/\.pdf$/i.test(e.file)) continue;
+      // A supplement, or the copy made for the carrier, isn't the customer's price (either name may say so).
+      if ([e.file, `${e.title ?? ""}.pdf`].some((x) => /supplement/i.test(x) || isForInsurance(x))) continue;
       const f = path.join(hb, e.file);
       if (existsSync(f)) out.push({ file: f, at: e.createdAt || statSync(f).mtime.toISOString(), where: "on the job in Homebase" });
     }
   } catch { /* no Homebase documents read yet */ }
   const sent = hub.jobs.path(n, "estimate", "sent");
-  if (existsSync(sent)) for (const f of readdirSync(sent).filter(maybeProposalFile)) out.push({ file: path.join(sent, f), at: statSync(path.join(sent, f)).mtime.toISOString(), where: "sent to the customer" });
+  if (existsSync(sent)) for (const f of readdirSync(sent).filter((x) => maybeProposalFile(x) && !isForInsurance(x))) out.push({ file: path.join(sent, f), at: statSync(path.join(sent, f)).mtime.toISOString(), where: "sent to the customer" });
   // Newest first; on the same day the customer's own estimate / agreement before an Xactimate export.
   const customer = (f: string) => (/reconstruction|agreement/i.test(path.basename(f)) ? 0 : 1);
   return out.sort((a, b) => b.at.slice(0, 10).localeCompare(a.at.slice(0, 10)) || customer(a.file) - customer(b.file) || b.at.localeCompare(a.at));

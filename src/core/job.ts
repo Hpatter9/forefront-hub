@@ -345,9 +345,9 @@ export class JobStore {
       .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
   }
 
-  /** Copy estimate/*.pdf + estimate.json to estimate/revisions/vN before they are overwritten. Returns the folder. */
+  /** Copy the estimate folder's PDFs, JSON and text files (the production hand-off) to estimate/revisions/vN before they are overwritten. Returns the folder. */
   snapshotEstimate(jobNumber: number): string | null {
-    const files = this.files(jobNumber, "estimate", /\.(pdf|json)$/i);
+    const files = this.files(jobNumber, "estimate", /\.(pdf|json|txt)$/i);
     if (!files.length) return null;
     const revs = this.path(jobNumber, "estimate", "revisions");
     mkdirSync(revs, { recursive: true });

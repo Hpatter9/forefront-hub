@@ -36,7 +36,8 @@ export interface SubOrder {
 }
 
 const IMAGE = /\.(jpe?g|png|webp)$/i;
-const MONEY = /price|total|amount|cost|markup|overhead|profit|tax|subtotal|rcv|acv|deprec|o&p|billing|deposit|allowance|^printed$|^op(_pct)?$/i;
+// ("material" is a line's own material cost per unit; "checked" is a note to ourselves that usually argues a price.)
+const MONEY = /price|total|amount|cost|markup|overhead|profit|tax|subtotal|rcv|acv|deprec|o&p|billing|deposit|payment|allowance|^material$|^checked$|^printed$|^op(_pct)?$/i;
 
 /** The estimate with every price, total and percentage taken out: what's left is rooms, items and quantities. */
 export function withoutPrices(x: unknown): unknown {

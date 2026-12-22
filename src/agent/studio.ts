@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { readJson, writeJson } from "../core/jsonFile.js";
 import path from "node:path";
 import type { Turn } from "../connectors/gemini/index.js";
+import { isForInsurance, isProductionHandoff, latestSupplement } from "../core/estimateNames.js";
 import type { Hub } from "../hub.js";
 import { agentOptions, systemPrompt } from "./run.js";
 import { SERVER } from "./tools.js";
@@ -55,6 +56,7 @@ export const DOCS = [
   { key: "itemized", label: "Itemized Estimate", suffix: " - Itemized Estimate.pdf" },
   { key: "selections", label: "Selections sign-off", suffix: " - Material Selection Approval.pdf" },
   { key: "photos", label: "Photo report", suffix: " - Photo Report.pdf" },
+  { key: "supplement", label: "Supplement request", suffix: "" }, // numbered: the newest one
   { key: "subs", label: "Sub work order", suffix: " - Sub Work Order.pdf" },
 ] as const;
 
@@ -75,6 +77,7 @@ Claude costs Hunter money for every step and everything you read, so work econom
 - Look prices up in batches: several items in one price_lookup.py run where you can, and never look the same item up twice.
 - Don't narrate between steps or repeat the estimate back in full; say what changed and the totals.
 - Don't re-render until the estimate.json is complete; one render per change.
+- render.py exits 1 with WRONG lines and makes nothing when the estimate has errors: fix them and render again. If you can't settle one, give Hunter those lines word for word; never say it's done or point at the old PDFs.
 - After you render, Keystone checks the estimate for free (prices against the price book, quantities against the rooms, and the scope against Hunter's notes) and shows him the result. Don't spend steps re-checking arithmetic yourself; get the scope, quantities and wording right the first time.
 When the skill has questions for Hunter, ask them here in a short numbered list and wait for his answers; don't guess. Files he drops into this chat are saved in the job folder and named in his message. After rendering, say which files you wrote and the totals in two or three lines. Don't draft or send email from this tab unless he asks.`;
 
@@ -111,15 +114,15 @@ export class Studio {
     const info = (f: string) => ({ path: rel(f), name: path.basename(f), modified: statSync(f).mtime.toISOString() });
     const est = this.hub.jobs.files(job, "estimate", /\.pdf$/i);
     const docs = DOCS.map((d) => {
-      const f = est.find((x) => path.basename(x).endsWith(d.suffix));
+      const f = d.key === "supplement" ? latestSupplement(est) : est.find((x) => path.basename(x).endsWith(d.suffix) && !isForInsurance(x));
       return { key: d.key, label: d.label, file: f ? info(f) : null };
-    });
+    }).filter((d) => d.key !== "supplement" || d.file); // (only on a job that has one)
     const known = new Set(docs.flatMap((d) => (d.file ? [d.file.path] : [])));
     const json = this.hub.jobs.files(job, "estimate", /^estimate\.json$/i)[0];
     const revDir = this.hub.jobs.path(job, "estimate", "revisions");
     return {
       docs,
-      otherPdfs: [...est, ...this.hub.jobs.files(job, "files", /\.pdf$/i)].map(info).filter((x) => !known.has(x.path)).slice(0, 12),
+      otherPdfs: [...est, ...this.hub.jobs.files(job, "estimate", /\.(txt|md)$/i).filter(isProductionHandoff), ...this.hub.jobs.files(job, "files", /\.pdf$/i)].map(info).filter((x) => !known.has(x.path)).slice(0, 12),
       estimateJson: json ? info(json) : null,
       has: handoffHas(this.hub, job),
       revisions: existsSync(revDir) ? readdirSync(revDir).filter((d) => /^v\d+$/.test(d)).length : 0,
@@ -174,6 +177,12 @@ export class Studio {
     const { checkEstimate, checkText } = await import("../workflows/estimateCheck.js");
     const c = await checkEstimate(this.hub, job);
     if (!c) return null;
+    if (c.blocked) {
+      const wrong = c.findings.filter((x) => x.level === "wrong").map((x) => (x.where ? `${x.where}: ${x.what}` : x.what));
+      const said = `#${job}'s estimate has ${wrong.length === 1 ? "something" : `${wrong.length} things`} to fix, so its documents can't be made yet. ${wrong.slice(0, 3).join(" | ")}${wrong.length > 3 ? ` | and ${wrong.length - 3} more` : ""}`;
+      this.hub.say(said);
+      this.hub.notice?.(said);
+    }
     const s = this.load(job);
     const turn = { role: "check" as const, text: checkText(c), at: new Date().toISOString() };
     s.turns.push(turn);

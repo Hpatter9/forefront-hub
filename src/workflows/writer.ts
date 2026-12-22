@@ -1,7 +1,7 @@
 import type { Job } from "../core/job.js";
 
 /**
- * The two judgment calls in a send-off: the email text (Hunter's voice, per the skill's step 6) and which photos
+ * The two judgment calls in a send-off: the email text (Hunter's voice, per the skill's send-off email section) and which photos
  * go in the adjuster's photo report. The live writer is the Claude agent running the forefront-estimate skill
  * (src/agent/writer.ts); TemplateWriter is a plain fallback for mock mode and tests.
  */

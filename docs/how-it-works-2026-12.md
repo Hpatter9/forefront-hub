@@ -57,7 +57,9 @@ Drive hand-off (replace the matching parts of the Drive hand-off and Estimator t
 - With the job folders in Drive, every open job's from-claude is watched, sent from this PC or not. Leftovers there on the first run aren't asked about; the button still brings them in.
 - The request names only what's really attached. Convert sends the Xactimate PDFs in files/; Revise / Add / Agreement send the estimate PDFs when there's no estimate.json. Newest iPhone scan and scope walk PDF go first; the brief lists everything left out.
 Photo sheets (jobDigest.ts): 96 photos at most, IMPORTANT first, then phone photos, then the rest; a phone photo also in CompanyCam shows once. Sheets are made without the AI too (`described: false`), and the brief says how many didn't fit.
-Estimate check: a "... Labor Minimum" below the list is right when its note reads "$<list minimum> less $<labor>" and adds up; Keystone only checks the sum, the rule is the skill's. The price book's old "<trade> labor minimum" is a "look" when the list has its own. An ITEL report not summarised yet is a "look", not "missing".
+Estimate check (estimateCheck.ts): the facts come from the skill's own check_estimate.py (`hub.skill.checkEstimate`); Keystone adds only the ITEL reports, repeated lines and the count of matching prices, so nothing is said twice. Without Python or with an older skill it falls back to its own `checkFacts`. An ITEL line may be the report's price alone or plus the list's install-only item ("... per specs from ind..."), SF or SY. WRONG lines set `blocked`: Hunter gets a notice that the documents can't be made yet.
+In that fallback, a "... Labor Minimum" below the list is right when its note reads "$<list minimum> less $<labor>" and adds up; Keystone only checks the sum, the rule is the skill's. The price book's old "<trade> labor minimum" is a "look" when the list has its own. An ITEL report not summarised yet is a "look", not "missing".
+Supplement: "compare with the carrier's estimate" is a hand-off choice. It sends the carrier's PDF (files/, email/ or sketch/, by name), our estimate, supplement.json and the last Supplement Request, and doesn't count as a new estimate. Only that request mentions supplements. Every request that prices or builds asks the price-changing questions first.
 Price lists (priceUpkeep.ts): only the newest month per market is offered, never paired with another month's components or trade summary. Marked loaded only after it loads; a failure shows on screen and is offered again a day later.
 Walk recordings (walks.ts): same-minute recordings get "(2)" names. ffmpeg runs in the background, and the trim always starts from the original recording (an already cut copy only loses silences). The list is re-read before each save, so what Hunter does meanwhile stands. A used-up Gemini limit waits for the reset and doesn't count toward the six tries; finished pieces wait in `<stateDir>/walks/pieces` for up to 14 days.
 Homebase files that share a name each keep their own file: the date in front, then "(2)".
@@ -132,11 +134,16 @@ No CLAUDE.md in the estimator repo. For Keystone's CLAUDE.md:
 - Contract words live in both assets/company.json and estimator/company_defaults.json: change both.
 - If Hunter's PC has a data/company.json that overrides agreement_terms or waivers, the old contract words stay there until it is changed too.
 
+- What a file is comes from its name, in one place (`src/core/estimateNames.ts`): the customer's documents; the carrier's copy ("<Last> - For Insurance - Itemized Estimate.pdf", goes to the adjuster, never read as the customer's price); "<Last> - Supplement Request <n>.pdf" with supplement.json (Homebase kind other, attached by the supplement email, never the job's amount); "<Last> - Production Handoff.txt" (Homebase kind scope). `pdfTotal` refuses a supplement's text.
+- estimate.json fields Keystone doesn't use are kept as they are. `material` and `checked` are left out of anything that must not show a price (`withoutPrices`).
+
 ## Skill scripts
 
 For Keystone's CLAUDE.md (the estimator repo has none):
 - Skill price lookup: a `now` price marked * means that copy of the price book has no current prices (the GitHub copy); the PC's refreshed copy has them. With --list, that list's items come first and old labor minimums are folded into the list's line.
 - Converted Xactimate PDFs: read_xactimate.py writes each line's `printed` O&P and the job's `printed_total`. render.py keeps the printed O&P until the line changes (other lines round O&P once), and warns (on stderr) when the total moved. read_xactimate.py is generated: edit estimator/ingest/xactimate_pdf.py and skill_build.py, then run skill_build.regenerate_scripts().
+- `src/agent/skillScripts.ts` lists the scripts the Gemini writer and the Claude app bridge may run, where each writes (`outputs`) and the shared rules (`SCRIPT_RULES`). Results stay in the job folder and never land on estimate.json or supplement.json. A new script in SKILL.md goes on that list (a test compares them).
+- render.py exits 1 with WRONG lines and writes nothing. `hub.skill.totals` then throws `EstimateWrong` with those lines (the send-off stops, estimate_status says so); a writer's re-render is checked before Hunter is asked to overwrite. Go by the exit code; read_xactimate.py's JSON is not to be used after exit 1.
 - read_scan.py prints the scanner's per-room `check` warnings under "CHECK THESE SIZES" and totals rooms that share a `space`.
 
 ## Reviewer additions
