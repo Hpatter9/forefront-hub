@@ -21,7 +21,8 @@ permissions:
   contents: write
 jobs:
   build:
-    runs-on: macos-15
+    # The Intel Macs: the arm64 ones (macos-15) had none free for over an hour on 2026-12-29. GitHub keeps these until fall 2027.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Make the Xcode project
