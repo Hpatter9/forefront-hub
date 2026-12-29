@@ -377,7 +377,7 @@ struct JobScanView: View {
         }
       }
     }
-    Text("Sends the measurements, the floor plan, the 3D models, the photos and the photo walkthrough to this job's Documents in Homebase and its Google Drive folder. Keystone on the laptop puts them in the job and the photos in CompanyCam.")
+    Text("Sends the measurements, the floor plan, the photos and the photo walkthrough to this job's Documents in Homebase and its Google Drive folder. The 3D models go to Google Drive only. Keystone on the laptop puts them in the job and the photos in CompanyCam.")
       .font(.system(size: 15)).foregroundStyle(K.muted)
   }
 

@@ -41,14 +41,14 @@
   volume, editable ceiling height via `RoomScan.setCeiling`, notes), the 3D model (USDZ from
   `CapturedRoom.export`) in a plain SceneKit viewer (`Viewers.swift` `ModelViewer`: no AR; Angled / From above / Front), and
   `FloorPlan` (the sketch png sent to Homebase, also shown by the Floor plan button in `FloorPlanViewer`) drawn like a sketch (1 ft grid, door swings, windows,
-  fixtures to size). Send uploads json + png + each room's usdz; the laptop files all three into <job>/sketch.
+  fixtures to size). Send uploads json + png to Homebase (each room's usdz goes to Google Drive only); the laptop files them into <job>/sketch.
   While scanning (`Capture.swift`), the controller is also the RoomCaptureSession delegate: a live card (timer, walls /
   doors / windows / fixtures found with a haptic tap on each new one, floor SF and ceiling as they fill in via
   `Measure.room` on each update), coaching from the session's instructions (no floor plan while scanning), and a
   summary with "Use this room" / "Throw away" once Apple has processed the room.
   Whole house (`CaptureMode.house`, "Scan the whole house"): one ARSession through `RoomCaptureView(frame:arSession:)`,
   "Next room" = `captureSession.stop(pauseARSession: false)` then run again, "Finish" stitches the rooms with
-  `StructureBuilder` into `JobScan.houseModel` (usdz, "Whole house in 3D", sent too); rooms are named from Apple's
+  `StructureBuilder` into `JobScan.houseModel` (usdz, "Whole house in 3D", sent to Google Drive too); rooms are named from Apple's
   room sections (`Measure.roomType`). A house of any size (Hunter: it "stops working and expanding the scan after a
   bit", and a restart lost the positions): RoomPlan stops adding to one room past ~30 ft / a few minutes, so
   `watchScan` ends the piece itself (210 s, 550 SF or 26 ft across) and carries on in the same ARSession; an empty

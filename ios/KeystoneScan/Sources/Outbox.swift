@@ -19,7 +19,7 @@ struct OutItem: Codable, Identifiable {
   let fromScan: Bool
   /// The scan photo it is (its id), so the photo gets its check mark.
   let photo: String?
-  /// Done with each place (`drive` also when it doesn't go there).
+  /// Done with each place (also when it doesn't go there: `drive` with no Google sign-in, `homebase` for a 3D model).
   var homebase: Bool
   var drive: Bool
   /// Why the last try didn't work.
@@ -109,6 +109,7 @@ struct OutRecord: Codable {
     if FileManager.default.fileExists(atPath: stateFile.path) {
       if let d = try? Data(contentsOf: stateFile), let s = try? dec.decode(Saved.self, from: d) {
         items = s.items; records = s.records
+        skipHomebaseForModels()
         return
       }
       // Unreadable: set aside, never written over.
@@ -121,6 +122,32 @@ struct OutRecord: Codable {
       if !photos.isEmpty && !photos.contains(where: { $0.sent == true }) { continue }
       records[s.jobNumber] = OutRecord(stamp: "", signature: Self.signature(s), wantsDrive: false, assumed: true)
     }
+    save()
+  }
+
+  /// 3D models go to Google Drive only, never Homebase (Hunter's choice).
+  private static func driveOnly(_ name: String) -> Bool { name.lowercased().hasSuffix(".usdz") }
+
+  /// Models left waiting for Homebase by an earlier version of the app stop waiting for it. One that still has to go to
+  /// Google Drive stays in line for that.
+  private func skipHomebaseForModels() {
+    var touched = false
+    for i in items.indices where Self.driveOnly(items[i].name) && !items[i].homebase {
+      items[i].homebase = true
+      items[i].homebaseWhy = nil
+      touched = true
+    }
+    for n in Array(records.keys) {
+      guard var r = records[n] else { continue }
+      let models = r.files.keys.filter { Self.driveOnly($0) && r.files[$0]?.homebase == false }
+      if models.isEmpty { continue }
+      for k in models { r.files[k]?.homebase = true }
+      if r.sentAt == nil && gone(r) { r.sentAt = Date() }
+      records[n] = r
+      touched = true
+    }
+    guard touched else { return }
+    drop(items.filter { $0.homebase && $0.drive })
     save()
   }
 
@@ -257,7 +284,7 @@ struct OutRecord: Codable {
         went = rec.photos[p] ?? OutRecord.Went(name: piece.name)
         rec.photos[p] = went
       } else {
-        went = rec.files[piece.name] ?? OutRecord.Went(name: piece.name)
+        went = rec.files[piece.name] ?? OutRecord.Went(name: piece.name, homebase: Self.driveOnly(piece.name))
         rec.files[piece.name] = went
       }
       if went.homebase && (went.drive || !hasDrive) { continue }
@@ -524,8 +551,13 @@ struct OutRecord: Codable {
     let when = (r.sentAt ?? Date()).formatted(date: .abbreviated, time: .shortened)
     if !isCurrent(scan) { return "Changed since it was sent. Send it again so the office has this version." }
     guard gone(r) else { return "Some of this wasn't sent. Send to Homebase sends the rest." }
-    var said = "✓ Sent \(when): \(scan.rooms.count) room\(scan.rooms.count == 1 ? "" : "s"), all in Homebase"
-    said += r.wantsDrive ? " and the job's Google Drive folder." : ". Not in Google Drive: this phone has no Google sign-in (connect it again from the laptop)."
+    var said = "✓ Sent \(when): \(scan.rooms.count) room\(scan.rooms.count == 1 ? "" : "s"), in Homebase"
+    let models = r.files.keys.contains { Self.driveOnly($0) }
+    if r.wantsDrive {
+      said += " and the job's Google Drive folder." + (models ? " The 3D models are in Google Drive only." : "")
+    } else {
+      said += ". Not in Google Drive\(models ? ", so the 3D models are only on this phone" : ""): this phone has no Google sign-in (connect it again from the laptop)."
+    }
     if !r.photos.isEmpty { said += " The photos go on to CompanyCam from Keystone." }
     return said
   }
