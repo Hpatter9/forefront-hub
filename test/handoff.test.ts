@@ -106,12 +106,13 @@ describe("what goes in the hand-off folder", () => {
       put(`sketch/room-scan-6100-2026120${d}-0900.json`, `{"d":${d}}`);
       put(`sketch/room-scan-6100-2026120${d}-0900.png`, `png ${d}`);
       put(`sketch/scope-walk-6100-2026120${d}-0900.pdf`, `%PDF ${d}`);
+      put(`sketch/room-scan-6100-2026120${d}-0900-Main-level.png`, `main ${d}`);
     }
     put("sketch/DocuSketch plan.pdf", "%PDF ds");
     const r = await send("estimate");
-    expect(r.files).toEqual(expect.arrayContaining(["room-scan-6100-20261206-0900.json", "room-scan-6100-20261206-0900.png", "scope-walk-6100-20261206-0900.pdf", "DocuSketch plan.pdf"]));
+    expect(r.files).toEqual(expect.arrayContaining(["room-scan-6100-20261206-0900.json", "room-scan-6100-20261206-0900.png", "room-scan-6100-20261206-0900-Main-level.png", "scope-walk-6100-20261206-0900.pdf", "DocuSketch plan.pdf"]));
     expect(r.files.filter((f) => /\(2\)/.test(f))).toEqual([]);
-    expect(r.skipped.length).toBe(19 - 10);
+    expect(r.skipped.length).toBe(25 - 10);
     expect(r.brief).toMatch(/Left out of this folder[\s\S]*room-scan-6100-20261201-0900\.png/);
   });
 

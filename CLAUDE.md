@@ -57,6 +57,8 @@
   this house" (`HouseResume`, `findPlace`) relocalizes in that map before scanning, and the house model is rebuilt
   from old + new rooms. Untested on a phone when written. No microphone in the scanner: Hunter records the whole walk separately (he
   turned "talk while you scan" down).
+  Levels, one plan per level, sizes fixed by hand, automatic cabinets and closets (2026-12-30): see "iPhone scanner" in
+  docs/how-it-works-2026-12.md. Each level is a fresh scan. Untested on a phone when written.
   Photos while scanning: `CaptureController` takes a still from the scan's own camera (`arSession.currentFrame`,
   turned upright, JPEG) on the shutter button and on tap to mark. Automatic stills (every ~1.5 m moved or ~40° turned)
   are OFF (`autoPhotos`, Hunter 2026-12: they didn't work well; he takes photos in CompanyCam after the scan); kept per room (`RoomScan.photos`, Documents/scans/<job>/photos/, shown on the

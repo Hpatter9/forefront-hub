@@ -221,9 +221,11 @@ export async function handoffPackage(hub: Hub, n: number, o: { /** What the curr
   const sketch = sketchFiles(hub, n);
   const byStamp = (rx: RegExp) => sketch.filter((x) => rx.test(x)).sort((a, b) => scanStamp(b).localeCompare(scanStamp(a)));
   const scans = byStamp(/(^|\/)room-scan-[^/]*\.json$/i), scanPics = byStamp(/(^|\/)room-scan-[^/]*\.png$/i), walkDocs = byStamp(/(^|\/)(scope-walk|photo-walkthrough)-[^/]*\.pdf$/i);
-  const newest = [scans[0], scanPics[0], walkDocs[0]].filter((x): x is string => !!x);
+  // A house on several levels has a picture of each level beside the whole one, all with the scan's stamp.
+  const newestPics = scanPics.filter((x) => scanStamp(x) === scanStamp(scanPics[0]!));
+  const newest = [scans[0], ...newestPics, walkDocs[0]].filter((x): x is string => !!x);
   const ours = new Set([...scans, ...scanPics, ...walkDocs]);
-  addUpTo([...newest, ...sketch.filter((x) => /\.pdf$/i.test(x) && !ours.has(x)), ...[...scans.slice(1), ...walkDocs.slice(1), ...scanPics.slice(1)]], 10, "an older scan or one sketch file too many");
+  addUpTo([...newest, ...sketch.filter((x) => /\.pdf$/i.test(x) && !ours.has(x)), ...[...scans.slice(1), ...walkDocs.slice(1), ...scanPics.slice(newestPics.length)]], Math.max(10, newestPics.length + 7), "an older scan or one sketch file too many");
   // DocuSketch's floor plans with the measurements on them are what quantities come from:
   // always in (one copy of each; the .jpg when both a .jpg and a .png exist).
   const plans = sketch.filter((x) => /(^|[\\/])(image_wall_measurements|measurements|common)_[^/]*\.(jpe?g|png)$/i.test(x));
@@ -263,4 +265,4 @@ export async function handoffPackage(hub: Hub, n: number, o: { /** What the curr
 }
 
 /** "room-scan-9001-20261206-1410.json" -> "20261206-1410", so the newest scan sorts first. */
-const scanStamp = (f: string) => path.basename(f).replace(/\.[a-z]+$/i, "").split("-").filter((x) => /^\d+$/.test(x)).slice(1).join("-");
+const scanStamp = (f: string) => /-(\d{8}-\d{4,6})(?=[-. ]|$)/.exec(path.basename(f))?.[1] ?? "";
