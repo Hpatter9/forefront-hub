@@ -125,7 +125,19 @@ enum Walkthrough {
     let title = scan.jobNumber > 0 ? "#\(scan.jobNumber) \(scan.jobName)" : scan.jobName
     // Every room is in the document (it's the measurements and sketch for the office and mitigation, too); rooms
     // with photos also get their walkthrough pages.
-    let rooms = Array(scan.rooms.enumerated())
+    // Level by level, each room with its closets after it, every sketch turned the way its level's plan is.
+    var ordered: [RoomScan] = []
+    var plans: [(level: String, rooms: [RoomScan])] = []
+    for level in scan.levels {
+      let on = scan.on(level)
+      var turned: [UUID: RoomScan] = [:]
+      for group in FloorPlan.groups(on.rooms) {
+        for r in group { turned[r.id] = r }
+        if group.count > 1 { plans.append((level: level, rooms: group)) }
+      }
+      ordered += on.listed.map { turned[$0.id] ?? $0 }
+    }
+    let rooms = Array(ordered.enumerated())
     let units = UserDefaults.standard.string(forKey: "units") ?? "ftin"
     let time = DateFormatter(); time.dateStyle = .medium; time.timeStyle = .short
 
@@ -149,8 +161,19 @@ enum Walkthrough {
         y = warn.maxY + 8
       }
       heads()
+      var level: String?
       for (ri, r) in rooms {
-        let nameHeight = (r.name as NSString).boundingRect(with: CGSize(width: 215, height: 400), options: .usesLineFragmentOrigin, attributes: [.font: UIFont.systemFont(ofSize: 14)], context: nil).height
+        let name = r.name + (scan.parent(of: r).map { " (part of \($0.name))" } ?? "")
+        // Each level's rooms under its name and totals.
+        if scan.hasLevels, level != (r.level ?? "") {
+          level = r.level ?? ""
+          let on = scan.on(level ?? "")
+          if y > 540 { ctx.beginPage(); _ = text("Scope walk, rooms continued", CGPoint(x: 48, y: 40), 20, bold: true); y = 80; heads() }
+          y += 6
+          _ = text("\(JobScan.levelTitle(level ?? "")): floor \(Fmt.sf(on.floorSF)) · walls \(Fmt.sf(on.wallsNetSF)) net · ceiling \(Fmt.sf(on.ceilingSF)) · baseboard \(Fmt.lf(on.baseboardLF))", CGPoint(x: 48, y: y), 13, bold: true)
+          y += 22
+        }
+        let nameHeight = (name as NSString).boundingRect(with: CGSize(width: 215, height: 400), options: .usesLineFragmentOrigin, attributes: [.font: UIFont.systemFont(ofSize: 14)], context: nil).height
         let rowHeight = max(22, nameHeight + 5)
         // A big house carries on over the page.
         if y + rowHeight > 590 {
@@ -159,13 +182,34 @@ enum Walkthrough {
           y = 80
           heads()
         }
-        _ = text(r.name, CGPoint(x: 48, y: y), 14, color: link, width: 215)
+        _ = text(name, CGPoint(x: 48, y: y), 14, color: link, width: 215)
         ctx.setDestinationWithName("room\(ri)", for: CGRect(x: 48, y: y, width: 700, height: rowHeight - 4))
         let n = r.photos?.count ?? 0
         let mark = (r.check ?? []).isEmpty ? "" : " *"
         let cells = [Fmt.sf(r.floorAreaSF) + mark, Fmt.sf(r.netWallAreaSF), Fmt.sf(r.ceilingAreaSF), Fmt.lf(r.perimeterLF), Fmt.len(r.ceilingHeightFt, units), n > 0 ? "\(n)" : ""]
         for (i, c) in cells.enumerated() { _ = text(c, CGPoint(x: cols[i + 1].1, y: y), 13, width: 90) }
         y += rowHeight
+      }
+
+      // A page for each plan: the level's rooms in their places. Tap a room for its own page.
+      for (level, group) in plans {
+        ctx.beginPage()
+        _ = text(level.isEmpty ? "Floor plan" : level, CGPoint(x: 36, y: 24), 22, bold: true, width: 560)
+        ctx.setDestinationWithName("cover", for: text("‹ All rooms", CGPoint(x: 640, y: 30), 13, color: link, width: 130))
+        _ = text("Drawn to scale on a 1-foot grid. Tap a room for its sizes.", CGPoint(x: 36, y: 54), 12, color: muted)
+        let wide: CGFloat = 1800, size = CGSize(width: wide, height: FloorPlan.planSize(group, width: wide, most: 1300).height)
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+        var names: [UUID: CGRect] = [:]
+        let picture = UIGraphicsImageRenderer(size: size, format: format).image { c in
+          UIColor.white.setFill(); c.cgContext.fill(CGRect(origin: .zero, size: size))
+          names = FloorPlan.drawPlan(group, in: CGRect(origin: .zero, size: size), c.cgContext)
+        }
+        let area = fit(size, in: CGRect(x: 30, y: 74, width: 732, height: 526)), k = area.width / size.width
+        picture.draw(in: area)
+        for (ri, r) in rooms {
+          guard let n = names[r.id] else { continue }
+          ctx.setDestinationWithName("room\(ri)", for: CGRect(x: area.minX + n.minX * k, y: area.minY + n.minY * k, width: n.width * k, height: n.height * k).insetBy(dx: -8, dy: -8))
+        }
       }
 
       for (idx, item) in rooms.enumerated() {
@@ -175,7 +219,7 @@ enum Walkthrough {
         // The room's sketch with the pins.
         ctx.beginPage()
         ctx.addDestination(withName: "room\(ri)", at: CGPoint(x: 0, y: 0))
-        _ = text(room.name, CGPoint(x: 36, y: 24), 22, bold: true)
+        _ = text(room.name + (room.level.map { " · \($0)" } ?? ""), CGPoint(x: 36, y: 24), 22, bold: true, width: 590)
         let starred = photos.filter { $0.important == true }.count
         _ = text(photos.isEmpty ? "Sketch and measurements" : "\(photos.count) photo\(photos.count == 1 ? "" : "s") · tap a dot to see it\(starred > 0 ? " · red = marked important (\(starred))" : "")", CGPoint(x: 36, y: 54), 12, color: muted, width: 300)
         let back = text("‹ All rooms", CGPoint(x: 640, y: 30), 13, color: link, width: 130)
@@ -215,6 +259,10 @@ enum Walkthrough {
         line("Perimeter", Fmt.lf(room.perimeterLF))
         line("Baseboard", Fmt.lf(room.baseboardLF))
         line("Walls + ceiling", Fmt.sf(room.drywallSF))
+        let closets = scan.closets(of: room)
+        if !closets.isEmpty { head("With \(closets.map(\.name).joined(separator: ", "))"); note(room.withClosets(closets)) }
+        if let c = room.cabinets { head("Cabinets"); note(c.line) }
+        if let f = room.fixed, !f.isEmpty { head("Put right by hand"); note(f.joined(separator: "; ")) }
         if !room.walls.isEmpty {
           head("Walls")
           note(room.walls.enumerated().map { "\($0.offset + 1): \(Fmt.len($0.element.lengthFt, units))\($0.element.curved == true ? " curved" : "")" }.joined(separator: "   "))

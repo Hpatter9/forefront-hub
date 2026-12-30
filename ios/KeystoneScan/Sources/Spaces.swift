@@ -143,8 +143,10 @@ enum Spaces {
     return out
   }
 
-  /// On the same floor of the house (upstairs sits right over downstairs seen from above).
+  /// On the same floor of the house (upstairs sits right over downstairs seen from above). Two levels he named
+  /// differently never are; within one, a step of more than 2.5 ft still splits it (he walked up without New level).
   static func sameLevel(_ a: RoomScan, _ b: RoomScan) -> Bool {
+    if a.level != nil && b.level != nil && a.level != b.level { return false }
     if a.floorFt == nil || b.floorFt == nil { return true }
     return abs((a.floorFt ?? 0) - (b.floorFt ?? 0)) <= 2.5
   }

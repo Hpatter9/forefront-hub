@@ -16,6 +16,7 @@ struct SavedPart: Codable {
   /// The whole-house visit it belongs to; nil for a single room.
   var setId: String?
   var startedAt: Date
+  var level: String? = nil
 }
 
 /// The folder a running scan writes to: Documents/scans/<job>/unfinished/<start time>/, with a file per finished part
@@ -93,7 +94,7 @@ extension ScanStore {
     let files = FileManager.default
     let photoFolder = l.folder.appendingPathComponent("photos", isDirectory: true)
     var pieces: [CapturedPiece] = []
-    var setId: String?
+    var setId: String?, level: String?
     var unread = 0
     let names = ((try? files.contentsOfDirectory(atPath: l.folder.path)) ?? []).filter { $0.hasPrefix("part-") }.sorted()
     let already = Set(scan.rooms.flatMap { $0.pieces ?? [] })
@@ -101,6 +102,7 @@ extension ScanStore {
       guard let d = try? Data(contentsOf: l.folder.appendingPathComponent(name)), let p = try? JSONDecoder().decode(SavedPart.self, from: d) else { unread += 1; continue }
       if already.contains(p.id.uuidString) { continue }
       setId = setId ?? p.setId
+      level = level ?? p.level
       pieces.append(CapturedPiece(id: p.id, room: p.room, notes: "", suggestedName: p.suggestedName, photos: p.photos, continues: p.continues, interrupted: p.interrupted))
     }
     // Photos of the part he was in the middle of go with the part before it.
@@ -125,7 +127,7 @@ extension ScanStore {
       if unread > 0 { return (s, "\(unread) part\(unread == 1 ? "" : "s") of that scan couldn't be read, so \(unread == 1 ? "it needs" : "they need") scanning again.") }
       return (s, ok ? (loose.isEmpty ? "✓ That scan is on the job." : "✓ Photos recovered.") : Self.fullPhone)
     }
-    let added = add(CaptureResult(pieces: pieces, house: nil, setId: setId, keptIn: unread == 0 ? l.folder : nil, photoFolder: photoFolder), to: s)
+    let added = add(CaptureResult(pieces: pieces, house: nil, setId: setId, keptIn: unread == 0 ? l.folder : nil, photoFolder: photoFolder, level: level), to: s)
     guard unread > 0 else { return added }
     return (added.scan, added.note + " \(unread) part\(unread == 1 ? "" : "s") couldn't be read: compare the rooms with the house and scan what's missing.")
   }
@@ -171,6 +173,7 @@ extension ScanStore {
       if !piece.notes.isEmpty { room.notes = piece.notes }
       room.pieces = [piece.id.uuidString]
       room.frame = result.setId
+      room.level = result.level
       if piece.interrupted { room.doubts = ["Keystone was left while this room was being scanned"] }
       let photos = movePhotos(piece.photos, from: result.photoFolder, job: n)
       room.photos = photos.kept
@@ -260,7 +263,7 @@ extension ScanStore {
   private func keepSet(_ id: String, _ result: CaptureResult, in s: inout JobScan) {
     let n = s.jobNumber, files = FileManager.default
     var houses = s.houses ?? []
-    if !houses.contains(where: { $0.id == id }) { houses.append(HouseSet(id: id, startedAt: Date())) }
+    if !houses.contains(where: { $0.id == id }) { houses.append(HouseSet(id: id, startedAt: Date(), level: result.level)) }
     guard let i = houses.firstIndex(where: { $0.id == id }) else { return }
     let new = result.pieces.map { HousePiece(id: $0.id.uuidString, room: $0.room) }
     var pieces = readPieces(n, id) ?? []
@@ -285,18 +288,19 @@ extension ScanStore {
     s.houseModel = houses.last(where: { $0.model != nil })?.model
   }
 
-  func canResumeHouse(_ n: Int) -> Bool {
+  /// Whether a level (nil: an older scan's house, from before levels) can be carried on with.
+  func canResumeHouse(_ n: Int, _ level: String?) -> Bool {
     let files = FileManager.default
-    if files.fileExists(atPath: oldRoomsFile(n).path) && files.fileExists(atPath: oldMapFile(n).path) { return true }
-    return (scans[n]?.houses ?? []).contains { !$0.pieces.isEmpty && files.fileExists(atPath: mapFile(n, $0.id).path) }
+    if level == nil, files.fileExists(atPath: oldRoomsFile(n).path) && files.fileExists(atPath: oldMapFile(n).path) { return true }
+    return (scans[n]?.houses ?? []).contains { $0.level == level && !$0.pieces.isEmpty && files.fileExists(atPath: mapFile(n, $0.id).path) }
   }
 
-  /// The newest visit that has a map, to carry on with. nil when it can't be opened.
-  func houseResume(_ n: Int) -> HouseResume? {
+  /// The newest visit to that level that has a map, to carry on with. nil when it can't be opened.
+  func houseResume(_ n: Int, _ level: String?) -> HouseResume? {
     guard var s = scans[n] else { return nil }
     if s.houses == nil { migrateHouse(&s); save(s) }
     for visit in (s.houses ?? []).reversed() {
-      if visit.pieces.isEmpty { continue } // every room of that visit was removed
+      if visit.level != level || visit.pieces.isEmpty { continue } // every room of that visit was removed
       guard let m = try? Data(contentsOf: mapFile(n, visit.id)) else { continue }
       guard let pieces = readPieces(n, visit.id), !pieces.isEmpty, let map = try? NSKeyedUnarchiver.unarchivedObject(ofClass: ARWorldMap.self, from: m) else { return nil }
       return HouseResume(setId: visit.id, rooms: pieces.map(\.room), worldMap: map)
@@ -312,16 +316,19 @@ extension ScanStore {
   }
 
   /// Every whole-house 3D model of the job, newest first, with the words to tell them apart in a file name and title.
-  func houseModels(_ s: JobScan) -> [(url: URL, file: String, title: String)] {
+  func houseModels(_ s: JobScan) -> [(url: URL, file: String, title: String, level: String?)] {
     let names: [String] = s.houses.map { $0.compactMap(\.model) } ?? [s.houseModel].compactMap { $0 }
     let old: [String] = (s.houses ?? []).filter { $0.stale == true }.compactMap(\.model)
     let urls = names.map { modelFolder(s.jobNumber).appendingPathComponent($0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
-    var out: [(url: URL, file: String, title: String)] = []
+    var out: [(url: URL, file: String, title: String, level: String?)] = []
     for u in urls.reversed() {
-      let i = out.count
-      let title = urls.count == 1 ? "Whole house" : i == 0 ? "Whole house, latest visit" : "Whole house, earlier visit \(i)"
+      // Each level has its own; a second visit to a level (or, before levels, to the house) is "earlier".
+      let level = s.houses?.first { $0.model == u.lastPathComponent }?.level
+      let i = out.filter { $0.level == level }.count, what = level ?? "Whole house"
+      let title = i > 0 ? "\(what), earlier visit \(i)" : urls.reversed().filter { v in s.houses?.first { $0.model == v.lastPathComponent }?.level == level }.count > 1 ? "\(what), latest visit" : what
+      let slug = level.map { $0.replacingOccurrences(of: "[^A-Za-z0-9]+", with: "-", options: .regularExpression).lowercased() }.map { "level-\($0)" } ?? "whole-house"
       let missing = old.contains(u.lastPathComponent) ? " (without the newest rooms)" : ""
-      out.append((url: u, file: i == 0 ? "whole-house" : "whole-house-earlier-\(i)", title: title + missing))
+      out.append((url: u, file: i == 0 ? slug : "\(slug)-earlier-\(i)", title: title + missing, level: level))
     }
     return out
   }
@@ -335,6 +342,7 @@ extension ScanStore {
     let gone = Set(room.pieces ?? [])
     let n = s.jobNumber
     s.rooms.removeAll { $0.id == id }
+    for i in s.rooms.indices where s.rooms[i].partOf == id { s.rooms[i].partOf = nil } // its closets are rooms of their own again
     for (i, visit) in (s.houses ?? []).enumerated() where visit.pieces.contains(where: { gone.contains($0) }) {
       if let left = readPieces(n, visit.id)?.filter({ !gone.contains($0.id) }) { _ = writePieces(left, n, visit.id) }
       s.houses?[i].pieces.removeAll { gone.contains($0) }

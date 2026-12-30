@@ -23,11 +23,6 @@ final class ScanStore: ObservableObject {
     let u = photoFolder(n).appendingPathComponent(p.file)
     return FileManager.default.fileExists(atPath: u.path) ? u : nil
   }
-  func houseURL(_ s: JobScan) -> URL? {
-    guard let m = s.houseModel else { return nil }
-    let u = modelFolder(s.jobNumber).appendingPathComponent(m)
-    return FileManager.default.fileExists(atPath: u.path) ? u : nil
-  }
 
   private func load(_ n: Int) -> JobScan? {
     guard let d = try? Data(contentsOf: file(n)) else { return nil }
@@ -194,6 +189,15 @@ struct JobScanView: View {
   @State private var capturing = false
   @State private var captureMode = CaptureMode.room
   @State private var captureResume: HouseResume?
+  /// The level being scanned, the room a closet is being scanned for, and the questions around them.
+  @State private var captureLevel: String?
+  @State private var closetOf: UUID?
+  @State private var pickLevel = false
+  @State private var typeLevel = false
+  @State private var levelText = ""
+  @State private var again: String?
+  @State private var upNext: String?
+  @State private var pickHouse = false
   @State private var pending: CaptureResult?
   @State private var leftovers: [Leftover] = []
   @State private var confirmTrash = false
@@ -236,20 +240,13 @@ struct JobScanView: View {
       }
 
       if RoomCaptureSession.isSupported {
-        if !(scan?.rooms.isEmpty ?? true), store.canResumeHouse(job.jobNumber) {
-          KButton(title: "Keep scanning this house", icon: "house.fill", kind: .primary) {
-            let place = store.houseResume(job.jobNumber)
-            scan = store.scans[job.jobNumber] ?? scan
-            guard let place else { status = "The earlier scan can't be opened to carry on with. Its rooms are kept. Use Start a new whole-house scan for the rest."; return }
-            captureResume = place; captureMode = .house; capturing = true
-          }
-          KButton(title: "Start a new whole-house scan", icon: "house", kind: .line) { captureResume = nil; captureMode = .house; capturing = true }
-        } else {
-          KButton(title: "Scan the whole house", icon: "house.fill", kind: .primary) { captureResume = nil; captureMode = .house; capturing = true }
+        ForEach(resumable, id: \.self) { level in
+          KButton(title: level.isEmpty ? "Keep scanning this house" : "Keep scanning: \(level)", icon: "house.fill", kind: .line) { carryOn(level.isEmpty ? nil : level) }
         }
-        KButton(title: "Scan one room", icon: "viewfinder", kind: .line) { captureMode = .room; capturing = true }
+        KButton(title: (scan?.rooms.isEmpty ?? true) ? "Scan the whole house" : "Scan a level", icon: "square.stack.3d.up.fill", kind: .primary) { pickLevel = true }
+        KButton(title: "Scan one room", icon: "viewfinder", kind: .line) { closetOf = nil; captureLevel = nil; captureMode = .room; capturing = true }
         if scan?.rooms.isEmpty ?? true {
-          Text("Whole house: walk it all in one go. Tap Next room at each doorway; a big area saves itself in parts as you go, so the scan never fills up. Finish puts the house together, and you can come back later with Keep scanning this house.")
+          Text("Whole house: walk one level at a time. Tap Next room at each doorway; a big area saves itself in parts as you go, so the scan never fills up. Before the stairs, tap New level: that level is finished, and the next one starts fresh when you get there.")
             .font(.system(size: 16)).foregroundStyle(K.muted)
         }
       } else {
@@ -265,12 +262,20 @@ struct JobScanView: View {
           walk = ShownWalk(data: Walkthrough.pdf(scan) { store.photoURL(job.jobNumber, $0) }, title: "Scope walk \(title)")
         }
 
-        KCap("Rooms (\(scan.rooms.count))")
-        ForEach(scan.rooms) { r in
-          Button { openRoom = r.id } label: {
-            KRow(title: r.name, sub: "\(Fmt.sf(r.floorAreaSF)) floor · ceiling \(Fmt.len(r.ceilingHeightFt, units)) · \(r.doors.count) door\(r.doors.count == 1 ? "" : "s") · \(r.windows.count) window\(r.windows.count == 1 ? "" : "s")", badge: (r.notes ?? "").isEmpty ? nil : "note.text")
+        ForEach(scan.levels, id: \.self) { level in
+          let on = scan.on(level)
+          KCap(scan.hasLevels ? "\(JobScan.levelTitle(level)) (\(on.rooms.count))" : "Rooms (\(on.rooms.count))")
+          ForEach(on.listed) { r in
+            Button { openRoom = r.id } label: {
+              KRow(title: r.name, sub: rowText(r, in: scan), badge: (r.notes ?? "").isEmpty ? nil : "note.text")
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, on.parent(of: r) == nil ? 0 : 22)
           }
-          .buttonStyle(.plain)
+          if scan.levels.count > 1 {
+            Text("Floor \(Fmt.sf(on.floorSF)) · walls \(Fmt.sf(on.wallsNetSF)) · ceilings \(Fmt.sf(on.ceilingSF)) · baseboard \(Fmt.lf(on.baseboardLF))")
+              .font(.system(size: 16)).foregroundStyle(K.muted)
+          }
         }
 
         KCap(isDraft ? "Whole scan" : "Whole job")
@@ -281,6 +286,11 @@ struct JobScanView: View {
           KStat("Ceilings", Fmt.sf(scan.ceilingSF))
           KStat("Drywall (walls + ceilings)", Fmt.sf(scan.drywallSF))
           KStat("Baseboard", Fmt.lf(scan.baseboardLF))
+          if scan.rooms.contains(where: { $0.cabinets != nil }) {
+            let c = scan.rooms.compactMap(\.cabinets)
+            KStat("Cabinets, base · upper", "\(Fmt.lf(c.reduce(0) { $0 + $1.baseLF })) · \(Fmt.lf(c.reduce(0) { $0 + $1.upperLF }))")
+            KStat("Countertop", Fmt.sf(c.reduce(0) { $0 + $1.counterSF }))
+          }
           KStat("Doors · windows", "\(scan.rooms.reduce(0) { $0 + $1.doors.count }) · \(scan.rooms.reduce(0) { $0 + $1.windows.count })")
         }
 
@@ -299,7 +309,7 @@ struct JobScanView: View {
     }
     .navigationDestination(item: $openRoom) { id in
       if let b = roomBinding(id) {
-        RoomDetailView(room: b, model: store.modelURL(job.jobNumber, b.wrappedValue), photoURL: { store.photoURL(job.jobNumber, $0) }) {
+        RoomDetailView(room: b, all: scan?.rooms ?? [], model: store.modelURL(job.jobNumber, b.wrappedValue), photoURL: { store.photoURL(job.jobNumber, $0) }, addCloset: { scanCloset(of: id) }) {
           guard let s = scan else { return }
           scan = store.removeRoom(id, from: s)
           rebuildHouse()
@@ -310,6 +320,29 @@ struct JobScanView: View {
     }
     .confirmationDialog("Remove every room on this \(isDraft ? "scan" : "job")?", isPresented: $confirmClear, titleVisibility: .visible) {
       Button("Remove all", role: .destructive) { guard var s = scan else { return }; s.rooms = []; s.houseModel = nil; s.houses = nil; store.save(s); store.forgetHouse(job.jobNumber); scan = s }
+    }
+    .confirmationDialog("Which level?", isPresented: $pickLevel, titleVisibility: .visible) {
+      ForEach(LevelPicker.choices(scan?.levels ?? []), id: \.self) { l in Button(l) { start(l) } }
+      Button("Other…") { levelText = ""; typeLevel = true }
+    }
+    .alert("What is the level called?", isPresented: $typeLevel) {
+      TextField("Third floor, garage…", text: $levelText)
+      Button("Start") { let l = levelText.trimmingCharacters(in: .whitespacesAndNewlines); if !l.isEmpty { start(l) } }
+      Button("Cancel", role: .cancel) {}
+    }
+    .confirmationDialog("\(again ?? "") is already scanned", isPresented: Binding(get: { again != nil }, set: { if !$0 { again = nil } }), titleVisibility: .visible, presenting: again) { l in
+      Button("Add rooms to it") { carryOn(l) }
+      Button("Scan it fresh (the rooms there now stay)") { begin(l) }
+      Button("Cancel", role: .cancel) {}
+    }
+    .alert("Next: \(upNext ?? "")", isPresented: Binding(get: { upNext != nil }, set: { if !$0 { upNext = nil } }), presenting: upNext) { l in
+      Button("Start scanning") { start(l) }
+      Button("Not now", role: .cancel) {}
+    } message: { _ in
+      Text("The last level is saved. Go there first, stand in the first room, then start.")
+    }
+    .confirmationDialog("Which level in 3D?", isPresented: $pickHouse, titleVisibility: .visible) {
+      ForEach(Array((scan.map { store.houseModels($0) } ?? []).enumerated()), id: \.offset) { _, h in Button(h.title) { model = ShownModel(url: h.url, title: h.title) } }
     }
     .confirmationDialog("Which room in 3D?", isPresented: $pickModel, titleVisibility: .visible) {
       ForEach(scan?.rooms ?? []) { r in
@@ -333,11 +366,12 @@ struct JobScanView: View {
       JobPicker { j in picking = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { picked = j } }
     }
     .fullScreenCover(isPresented: $capturing) {
-      CaptureScreen(mode: captureMode, resume: captureMode == .house ? captureResume : nil, keepIn: store.unfinishedFolder(job.jobNumber)) { result in
+      CaptureScreen(mode: captureMode, resume: captureMode == .house ? captureResume : nil, keepIn: store.unfinishedFolder(job.jobNumber), level: captureLevel) { result in
         capturing = false
-        guard let result, !result.pieces.isEmpty else { return }
+        guard let result, !result.pieces.isEmpty else { closetOf = nil; return }
+        if captureMode == .room, let id = closetOf { return keepCloset(result, of: id) }
         if captureMode == .room, let piece = result.pieces.first {
-          pending = result; roomName = piece.suggestedName.map(numbered) ?? ""; naming = true
+          pending = result; pending?.level = scan?.rooms.last?.level; roomName = piece.suggestedName.map(numbered) ?? ""; naming = true
         } else {
           keepHouse(result)
         }
@@ -400,6 +434,11 @@ struct JobScanView: View {
         Text("Feet and inches (12' 6\")").tag("ftin")
         Text("Decimal feet (12.5 ft)").tag("decimal")
       }
+      if let scan, scan.rooms.contains(where: { $0.level == nil }) {
+        Menu("Set the level of rooms without one") {
+          ForEach(LevelPicker.choices(scan.levels), id: \.self) { l in Button(l) { setLevels(l) } }
+        }
+      }
       if !(scan?.rooms.isEmpty ?? true) {
         Divider()
         Button(role: .destructive) { confirmClear = true } label: { Label("Remove every room", systemImage: "trash") }
@@ -407,9 +446,19 @@ struct JobScanView: View {
     } label: { KRoundLabel(icon: "ellipsis") }
   }
 
+  /// Rooms scanned before there were levels, all at once. Their house goes with them, so it can still be added to.
+  private func setLevels(_ level: String) {
+    guard var s = scan else { return }
+    for i in s.rooms.indices where s.rooms[i].level == nil { s.rooms[i].level = level }
+    for i in (s.houses ?? []).indices where s.houses?[i].level == nil { s.houses?[i].level = level }
+    s.refreshChecks(); store.save(s); scan = s
+  }
+
   private func show3D() {
     guard let scan else { return }
-    if let house = store.houseURL(scan) { model = ShownModel(url: house, title: "Whole house"); return }
+    let houses = store.houseModels(scan)
+    if houses.count > 1 { pickHouse = true; return }
+    if let house = houses.first { model = ShownModel(url: house.url, title: house.title); return }
     let rooms = scan.rooms.filter { store.modelURL(job.jobNumber, $0) != nil }
     if rooms.count == 1, let r = rooms.first, let u = store.modelURL(job.jobNumber, r) { model = ShownModel(url: u, title: r.name) }
     else if rooms.isEmpty { status = "There's no 3D model for these rooms." }
@@ -422,7 +471,10 @@ struct JobScanView: View {
       get: { scan?.rooms.first(where: { $0.id == id }) ?? room },
       set: { new in
         guard var s = scan, let i = s.rooms.firstIndex(where: { $0.id == id }) else { return }
-        s.rooms[i] = new; s.refreshChecks(); store.save(s); scan = s
+        s.rooms[i] = new
+        // A closet goes where its room goes.
+        for k in s.rooms.indices where s.rooms[k].partOf == id && s.rooms[k].id != id { s.rooms[k].level = new.level }
+        s.refreshChecks(); store.save(s); scan = s
       }
     )
   }
@@ -431,6 +483,7 @@ struct JobScanView: View {
     NavigationStack {
       KScreen(title: "Which room was that?", leadingIcon: "trash", leading: { confirmTrash = true }) {
         KField(label: "Room name", placeholder: "Kitchen", text: $roomName)
+        KCard { LevelPicker(has: scan?.levels ?? [], level: Binding(get: { pending?.level }, set: { pending?.level = $0 })) }
         KButton(title: "Save this room", icon: "checkmark", kind: .primary) { keep() }
           .disabled(roomName.trimmingCharacters(in: .whitespaces).isEmpty)
         KCap("Pick one")
@@ -480,6 +533,66 @@ struct JobScanView: View {
     scan = r.scan; status = r.note
     leftovers = store.leftovers(job.jobNumber)
     if result.house == nil { rebuildHouse() }
+    // He tapped New level: it starts once the scanner has closed, and only when this level is safely saved.
+    if let next = result.nextLevel, r.note != ScanStore.fullPhone {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { upNext = next }
+    }
+  }
+
+  // MARK: - Levels and closets
+
+  /// The levels that can be carried on with ("" is a house scanned before there were levels).
+  private var resumable: [String] {
+    guard let scan, !scan.rooms.isEmpty else { return [] }
+    var out: [String] = []
+    for l in LevelPicker.choices(scan.levels + (scan.houses ?? []).compactMap(\.level)) + [""] where !out.contains(l) && store.canResumeHouse(job.jobNumber, l.isEmpty ? nil : l) { out.append(l) }
+    return out
+  }
+
+  /// A level he picked: scanned fresh, unless it's already there and he'd rather add to it.
+  private func start(_ level: String) {
+    if store.canResumeHouse(job.jobNumber, level) {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { again = level } // after the question that was up has closed
+    } else {
+      begin(level)
+    }
+  }
+
+  private func begin(_ level: String?) {
+    closetOf = nil; captureResume = nil; captureLevel = level; captureMode = .house
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { capturing = true }
+  }
+
+  private func carryOn(_ level: String?) {
+    let place = store.houseResume(job.jobNumber, level)
+    scan = store.scans[job.jobNumber] ?? scan
+    guard let place else { status = "The earlier scan can't be opened to carry on with. Its rooms are kept. Use Scan a level for the rest."; return }
+    closetOf = nil; captureResume = place; captureLevel = level; captureMode = .house
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { capturing = true }
+  }
+
+  private func rowText(_ r: RoomScan, in scan: JobScan) -> String {
+    let closets = scan.closets(of: r)
+    let with = closets.isEmpty ? "" : " (\(Fmt.sf(closets.reduce(r.floorAreaSF) { $0 + $1.floorAreaSF })) with closet\(closets.count == 1 ? "" : "s"))"
+    return "\(Fmt.sf(r.floorAreaSF)) floor\(with) · ceiling \(Fmt.len(r.ceilingHeightFt, units)) · \(r.doors.count) door\(r.doors.count == 1 ? "" : "s") · \(r.windows.count) window\(r.windows.count == 1 ? "" : "s")"
+  }
+
+  /// A closet scanned from its room's page: measured on its own, counted with the room.
+  private func scanCloset(of id: UUID) {
+    closetOf = id; captureResume = nil; captureLevel = scan?.rooms.first { $0.id == id }?.level; captureMode = .room
+    openRoom = nil
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { capturing = true }
+  }
+
+  private func keepCloset(_ result: CaptureResult, of id: UUID) {
+    closetOf = nil
+    let now = scan ?? store.scan(for: job), had = Set(now.rooms.map(\.id))
+    let r = store.add(result, to: now, name: "\(now.rooms.first { $0.id == id }?.name ?? "Room") closet")
+    var s = r.scan
+    for i in s.rooms.indices where !had.contains(s.rooms[i].id) { s.rooms[i].partOf = id }
+    let saved = store.save(s)
+    scan = s; status = saved ? r.note : ScanStore.fullPhone
+    leftovers = store.leftovers(job.jobNumber)
   }
 
   /// A room was taken out of the house, a scan was recovered, or the house couldn't be put together (or Keystone was
@@ -559,8 +672,10 @@ struct RoomDetailView: View {
   @AppStorage("units") private var units = "ftin"
   @Environment(\.dismiss) private var dismiss
   @Binding var room: RoomScan
+  var all: [RoomScan] = []
   let model: URL?
   var photoURL: (RoomScan.Photo) -> URL? = { _ in nil }
+  var addCloset: () -> Void = {}
   let delete: () -> Void
 
   @State private var shown: ShownModel?
@@ -570,6 +685,13 @@ struct RoomDetailView: View {
   @State private var confirmDelete = false
   @State private var adding: RoomScan.Extra?
   @State private var viewing: RoomScan.Photo?
+  @State private var sizing: SizeEdit?
+  @State private var confirmUnfix = false
+
+  private var closets: [RoomScan] { all.filter { $0.partOf == room.id && $0.id != room.id } }
+  private var parent: RoomScan? { room.partOf.flatMap { id in all.first { $0.id == id && $0.id != room.id } } }
+  /// Rooms this one could be a closet of (not one that is a closet itself).
+  private var couldHold: [RoomScan] { all.filter { $0.id != room.id && $0.partOf == nil } }
 
   var body: some View {
     KScreen(title: room.name, subtitle: "\(Fmt.sf(room.floorAreaSF)) floor", leading: { dismiss() }) {
@@ -577,9 +699,31 @@ struct RoomDetailView: View {
       HStack(spacing: 10) {
         if let model { KButton(title: "3D view", icon: "cube", kind: .line) { shown = ShownModel(url: model, title: room.name) } }
         KButton(title: "Floor plan", icon: "square.grid.3x3", kind: .line) {
-          plan = ShownPlan(image: (room.photos ?? []).isEmpty ? FloorPlan.image(JobScan(jobNumber: 0, jobName: room.name, address: "", rooms: [room])) : Walkthrough.plan(room).image, title: room.name)
+          plan = ShownPlan(image: (room.photos ?? []).isEmpty ? FloorPlan.image(JobScan(jobNumber: 0, jobName: room.name, address: "", rooms: [room])) : Walkthrough.plan(FloorPlan.spun(room, Levels.turn([room]))).image, title: room.name)
         }
       }
+
+      KCard {
+        LevelPicker(has: all.compactMap(\.level).filter { !$0.isEmpty }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }, level: $room.level)
+        if closets.isEmpty && !couldHold.isEmpty {
+          Menu {
+            ForEach(couldHold) { r in Button(r.name) { room.partOf = r.id; if r.level != nil { room.level = r.level } } }
+            if room.partOf != nil { Button("None, it's its own room") { room.partOf = nil } }
+          } label: {
+            HStack {
+              Text("Closet of").font(.system(size: 17)).foregroundStyle(K.muted)
+              Spacer()
+              Text(parent?.name ?? "Not a closet").font(.system(size: 17, weight: .medium)).foregroundStyle(K.ink)
+              Image(systemName: "chevron.up.chevron.down").font(.system(size: 14)).foregroundStyle(K.accent)
+            }
+            .contentShape(Rectangle())
+          }
+        }
+        if !closets.isEmpty {
+          Text("With \(closets.map(\.name).joined(separator: ", ")): \(room.withClosets(closets))").font(.system(size: 16)).foregroundStyle(K.ink)
+        }
+      }
+      if parent == nil && RoomCaptureSession.isSupported { KButton(title: "Add a closet to this room", icon: "door.left.hand.closed", kind: .line) { addCloset() } }
 
       RoomChecks(room: $room)
 
@@ -606,10 +750,30 @@ struct RoomDetailView: View {
         KStat("Volume", "\(Int(room.volumeCF).formatted()) CF")
       }
 
-      KCap("Walls (\(room.walls.count))")
+      if let c = room.cabinets {
+        KCap("Cabinets and countertop")
+        KCard {
+          KEdit("Base cabinets", String(format: "%.1f LF", c.baseLF)) { sizing = .cabinets }
+          KEdit("Upper cabinets", String(format: "%.1f LF", c.upperLF)) { sizing = .cabinets }
+          if c.tallLF > 0 { KEdit("Full-height cabinets", String(format: "%.1f LF", c.tallLF)) { sizing = .cabinets } }
+          KEdit("Countertop", String(format: "%.1f SF", c.counterSF)) { sizing = .cabinets }
+          Text(c.typed == true ? "Typed by you." : "Worked out from the cabinets the scanner saw. Check it against the room.").font(.system(size: 15)).foregroundStyle(K.muted)
+        }
+      }
+
+      if let fixed = room.fixed, !fixed.isEmpty {
+        KCap("Put right by hand")
+        KCard {
+          ForEach(Array(fixed.enumerated()), id: \.offset) { _, f in Text(f).font(.system(size: 16)).foregroundStyle(K.ink) }
+          Text("The 3D model still shows the scanner's sizes.").font(.system(size: 15)).foregroundStyle(K.muted)
+          KButton(title: "Go back to the scanner's sizes", icon: "arrow.uturn.backward", kind: .line) { confirmUnfix = true }
+        }
+      }
+
+      KCap("Walls (\(room.walls.count)), tap one to fix it")
       KCard {
         ForEach(Array(room.walls.enumerated()), id: \.offset) { i, w in
-          KStat("Wall \(i + 1)\(w.curved == true ? " · curved" : "")\(w.areaSF != nil ? " · shaped top" : "")", "\(Fmt.len(w.lengthFt, units)) × \(Fmt.len(w.heightFt, units)) · \(Fmt.sf(w.areaSF ?? w.lengthFt * w.heightFt))")
+          KEdit("Wall \(i + 1)\(w.curved == true ? " · curved" : "")\(w.areaSF != nil ? " · shaped top" : "")", "\(Fmt.len(w.lengthFt, units)) × \(Fmt.len(w.heightFt, units)) · \(Fmt.sf(w.areaSF ?? w.lengthFt * w.heightFt))") { sizing = .wall(i) }
         }
       }
 
@@ -617,11 +781,12 @@ struct RoomDetailView: View {
       if !ow.isEmpty {
         KCap("Doors, windows and openings (\(ow.count))")
         KCard {
-          ForEach(Array(ow.enumerated()), id: \.offset) { _, o in
-            KStat(o.kind.capitalized + (room.wallNumber(of: o).map { " · wall \($0)" } ?? ""), "\(Fmt.len(o.widthFt, units)) × \(Fmt.len(o.heightFt, units))")
+          ForEach(Array(ow.enumerated()), id: \.offset) { i, o in
+            KEdit(o.kind.capitalized + (room.wallNumber(of: o).map { " · wall \($0)" } ?? ""), "\(Fmt.len(o.widthFt, units)) × \(Fmt.len(o.heightFt, units))") { sizing = .hole(i) }
           }
         }
       }
+      if !room.walls.isEmpty { KButton(title: "Add a door or window", icon: "plus", kind: .line) { sizing = .hole(nil) } }
 
       if !room.objects.isEmpty {
         KCap("Fixtures the scanner saw (\(room.objects.count))")
@@ -686,6 +851,10 @@ struct RoomDetailView: View {
         if room.photos?.isEmpty == true { room.photos = nil }
       }
     }
+    .sheet(item: $sizing) { e in SizeForm(room: $room, edit: e) }
+    .confirmationDialog("Go back to the scanner's sizes?", isPresented: $confirmUnfix, titleVisibility: .visible) {
+      Button("Go back", role: .destructive) { room.unfix() }
+    }
     .sheet(item: $adding) { x in
       ExtraForm(extra: x, isNew: !(room.extras ?? []).contains { $0.id == x.id }) { saved in
         var list = room.extras ?? []
@@ -699,7 +868,7 @@ struct RoomDetailView: View {
       Button("Save") { if let v = Measure.parseFeet(heightText), v > 3, v < 40 { room.setCeiling(v) } }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("Every wall gets this height and the wall areas are worked out again. Type 8' 3\" or 8.25.")
+      Text("Every wall gets this height; under a slope they all move by the same amount, so the slope stays. Type 8' 3\" or 8.25.")
     }
     .confirmationDialog("Remove \(room.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
       Button("Remove", role: .destructive) { dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { delete() } }

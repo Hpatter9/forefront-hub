@@ -189,7 +189,9 @@ struct OutRecord: Codable {
     let rooms = all["rooms"] as? [[String: Any]] ?? []
     all["rooms"] = rooms.map { room -> [String: Any] in
       var kept = room
-      for k in ["check", "pieces", "frame", "floorFt"] { kept.removeValue(forKey: k) }
+      for k in ["check", "pieces", "frame", "floorFt", "scanned"] { kept.removeValue(forKey: k) }
+      // Worked out by the app, unless he typed them.
+      if (room["cabinets"] as? [String: Any])?["typed"] == nil { kept.removeValue(forKey: "cabinets") }
       if let photos = room["photos"] as? [[String: Any]] { kept["photos"] = photos.map { p -> [String: Any] in p.filter { $0.key != "sent" } } }
       return kept
     }
@@ -221,6 +223,19 @@ struct OutRecord: Codable {
       guard let png = FloorPlan.image(scan).pngData() else { throw NSError(domain: "Scan", code: 1, userInfo: [NSLocalizedDescriptionKey: "Couldn't draw the floor plan."]) }
       return png
     })))
+    // A house on several levels: a plan of each as well, for the estimate's sketch page of that level.
+    if scan.levels.count > 1 {
+      var had: Set<String> = []
+      for level in scan.levels where !level.isEmpty {
+        var file = Self.safe(level), i = 2
+        while had.contains(file.lowercased()) { file = "\(Self.safe(level))-\(i)"; i += 1 }
+        had.insert(file.lowercased())
+        out.append(Piece(name: "\(base)-\(file).png", title: "Floor plan, \(level) (Keystone)", mime: "image/png", docKind: "scope", folder: "sketch", photo: nil, content: .data({
+          guard let png = FloorPlan.image(scan.on(level)).pngData() else { throw NSError(domain: "Scan", code: 1, userInfo: [NSLocalizedDescriptionKey: "Couldn't draw the floor plan."]) }
+          return png
+        })))
+      }
+    }
     let usdz = "model/vnd.usdz+zip"
     // Two rooms with one name: Bedroom, then Bedroom-2.
     var taken: Set<String> = Set(["whole-house"] + store.houseModels(scan).map(\.file))

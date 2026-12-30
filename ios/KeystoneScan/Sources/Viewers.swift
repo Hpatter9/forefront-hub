@@ -152,7 +152,7 @@ struct FloorPlanViewer: View {
       ZoomImage(image: image)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(K.line, lineWidth: 1))
-      Text("Pinch to zoom. Each room is drawn on its own, to a 1-foot grid.").font(.system(size: 15)).foregroundStyle(K.muted)
+      Text("Pinch to zoom. Rooms scanned together are in their real places, on a 1-foot grid.").font(.system(size: 15)).foregroundStyle(K.muted)
     }
     .padding(.horizontal, 18).padding(.vertical, 12)
     .background(K.bg.ignoresSafeArea())

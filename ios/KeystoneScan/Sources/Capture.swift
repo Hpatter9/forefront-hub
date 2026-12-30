@@ -30,6 +30,9 @@ struct CaptureResult {
   var keptIn: URL? = nil
   var photoFolder: URL
   var interrupted = false
+  /// The level this was scanned on, and the one he tapped New level for (scanned next, on its own).
+  var level: String? = nil
+  var nextLevel: String? = nil
 }
 
 /// A whole-house scan to carry on with: the rooms already captured and the map the phone made of the place.
@@ -54,6 +57,9 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   /// Carry on an earlier whole-house scan: the phone first finds its place in the saved map, so the new rooms land
   /// where they belong beside the old ones.
   var resume: HouseResume?
+  /// The level of the house being scanned. Every level is a scan of its own: New level finishes this one.
+  var level: String?
+  private var nextLevel: String?
   /// Where finished parts and photos are written as he goes (the job's "unfinished" folder).
   var keepIn: URL?
 
@@ -117,6 +123,13 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   private lazy var nextButton: UIButton = button("Next room", K.ui(0x0f2748, 0.95), K.ui(0x7fd0ff), border: K.ui(0x7fd0ff)) { [weak self] in self?.nextRoom() }
   private lazy var doneButton: UIButton = button(mode == .house ? "Finish" : "Done with this room", K.ui(0x7fd0ff), K.ui(0x06203c)) { [weak self] in self?.done() }
 
+  private lazy var levelButton: UIButton = {
+    let b = button("New level", K.ui(0x0f2748, 0.95), K.ui(0xeaf3ff), border: K.ui(0x7fd0ff)) { [weak self] in self?.newLevel() }
+    b.configuration?.image = UIImage(systemName: "square.stack.3d.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold))
+    b.configuration?.imagePadding = 8
+    return b
+  }()
+
   override init(nibName: String?, bundle: Bundle?) { super.init(nibName: nibName, bundle: bundle) }
   required init?(coder: NSCoder) { super.init(coder: coder) }
 
@@ -166,7 +179,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     countsLabel.font = .systemFont(ofSize: 19, weight: .semibold); countsLabel.textColor = K.ui(0xeaf3ff); countsLabel.adjustsFontSizeToFitWidth = true
     countsLabel.attributedText = countsText()
     sizeLabel.font = .monospacedDigitSystemFont(ofSize: 17, weight: .regular); sizeLabel.textColor = K.ui(0xeaf3ff); sizeLabel.numberOfLines = 2
-    sizeLabel.text = mode == .house ? "Walk the whole house. Tap Next room at each doorway. Tap the picture on anything important." : "Walk slowly around the edge. Tap the picture on anything important."
+    sizeLabel.text = mode == .house ? "Walk this whole level. Tap Next room at each doorway, and New level before the stairs. Tap the picture on anything important." : "Walk slowly around the edge. Tap the picture on anything important."
     let stack = UIStackView(arrangedSubviews: [titleLabel, countsLabel, sizeLabel])
     stack.axis = .vertical; stack.spacing = 4
     stack.translatesAutoresizingMaskIntoConstraints = false
@@ -190,6 +203,16 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     bar.axis = .horizontal; bar.spacing = 10; bar.distribution = mode == .house ? .fillEqually : .fillProportionally
     bar.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(bar)
+
+    if mode == .house {
+      levelButton.translatesAutoresizingMaskIntoConstraints = false
+      view.addSubview(levelButton)
+      NSLayoutConstraint.activate([
+        levelButton.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 14),
+        levelButton.bottomAnchor.constraint(equalTo: bar.topAnchor, constant: -20),
+        levelButton.heightAnchor.constraint(equalToConstant: 52),
+      ])
+    }
 
     NSLayoutConstraint.activate([
       card.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 14),
@@ -314,11 +337,11 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     case .finding: what = "FINDING MY PLACE"
     case .scanning: what = "SCANNING"
     case .endingRoom, .finishing: what = "WORKING OUT THE ROOM"
-    case .building: what = "PUTTING THE HOUSE TOGETHER"
+    case .building: what = "PUTTING THIS LEVEL TOGETHER"
     case .done: what = "DONE"
     }
     let room = (phase == .building || phase == .done) ? pieces.count : roomNumber
-    titleLabel.text = "\(mode == .house ? "ROOM \(room) · " : "")\(what) · \(s / 60):\(String(format: "%02d", s % 60))\(photos.isEmpty ? "" : " · \(photos.count) photo\(photos.count == 1 ? "" : "s")")"
+    titleLabel.text = "\(level.map { $0.uppercased() + " · " } ?? "")\(mode == .house ? "ROOM \(room) · " : "")\(what) · \(s / 60):\(String(format: "%02d", s % 60))\(photos.isEmpty ? "" : " · \(photos.count) photo\(photos.count == 1 ? "" : "s")")"
   }
 
   private func countsText() -> NSAttributedString {
@@ -345,6 +368,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     nextButton.isEnabled = enabled
     doneButton.isEnabled = enabled
     shutterButton.isHidden = !(enabled && phase == .scanning)
+    levelButton.isHidden = !(enabled && phase == .scanning)
   }
 
   // MARK: - Photos
@@ -502,11 +526,39 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     captureView.captureSession.stop(pauseARSession: false)
   }
 
+  /// This level is done: finish it as Finish does, then the job's screen starts the next one fresh. (Following the
+  /// phone up a staircase is where a scan loses its place, so nothing is scanned on the stairs.)
+  private func newLevel() {
+    guard phase == .scanning else { return }
+    let a = UIAlertController(title: "Which level is next?", message: "This level is finished and saved first. Then go there and start: each level is a fresh scan.", preferredStyle: .alert)
+    for name in Levels.usual where name != level {
+      a.addAction(UIAlertAction(title: name, style: .default) { _ in self.finish(then: name) })
+    }
+    a.addAction(UIAlertAction(title: "Other…", style: .default) { _ in
+      let other = UIAlertController(title: "What is it called?", message: nil, preferredStyle: .alert)
+      other.addTextField { $0.placeholder = "Third floor, garage…"; $0.autocapitalizationType = .sentences }
+      other.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+      other.addAction(UIAlertAction(title: "Next", style: .default) { [weak other] _ in
+        let name = (other?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { self.finish(then: name) }
+      })
+      self.present(other, animated: true)
+    })
+    a.addAction(UIAlertAction(title: "Keep scanning here", style: .cancel))
+    present(a, animated: true)
+  }
+
+  private func finish(then next: String) {
+    nextLevel = next
+    // The scanner may have closed a part by itself while he was choosing: done() finishes from there too.
+    done()
+  }
+
   private func done() {
     switch phase {
     case .done:
       // Single room: its summary was showing; take it back to the app.
-      if let p = lastRoom { onFinish?(CaptureResult(pieces: [p], house: nil, keptIn: keeper.folder, photoFolder: keeper.photoFolder, interrupted: everInterrupted)) }
+      if let p = lastRoom { onFinish?(CaptureResult(pieces: [p], house: nil, keptIn: keeper.folder, photoFolder: keeper.photoFolder, interrupted: everInterrupted, level: level)) }
     case .scanning:
       phase = .finishing
       endedAt = Date()
@@ -681,7 +733,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
 
   /// Writes a finished part to the phone. False when it couldn't (a full phone).
   private func keep(_ p: CapturedPiece, _ number: Int) -> Bool {
-    let part = SavedPart(id: p.id, room: p.room, suggestedName: p.suggestedName, photos: p.photos, continues: p.continues, interrupted: p.interrupted, setId: mode == .house ? setId : nil, startedAt: started)
+    let part = SavedPart(id: p.id, room: p.room, suggestedName: p.suggestedName, photos: p.photos, continues: p.continues, interrupted: p.interrupted, setId: mode == .house ? setId : nil, startedAt: started, level: level)
     do { try keeper.save(part, number: number); return true } catch { return false }
   }
 
@@ -706,6 +758,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
       phase = .endingRoom
       let a = UIAlertController(title: "Nothing was measured", message: "You took \(photos.count) photo\(photos.count == 1 ? "" : "s"). Scan the room again to keep \(photos.count == 1 ? "it" : "them").", preferredStyle: .alert)
       a.addAction(UIAlertAction(title: "Scan it again", style: .default) { _ in
+        self.nextLevel = nil
         self.doneButton.configuration?.title = "Finish"
         self.startRoom(keepPhotos: true)
       })
@@ -722,11 +775,11 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     clock?.invalidate()
     setButtons(enabled: false)
     cancelButton.isEnabled = false
-    doneButton.configuration?.title = "Putting the house together…"
+    doneButton.configuration?.title = "Putting it together…"
     tick()
     // Every room of the house, earlier visits first, so the model is the whole house and not just today's part.
     let rooms = (resume?.rooms ?? []) + pieces.map(\.room)
-    let base = CaptureResult(pieces: pieces, house: nil, setId: setId, keptIn: keeper.folder, photoFolder: keeper.photoFolder, interrupted: everInterrupted)
+    let base = CaptureResult(pieces: pieces, house: nil, setId: setId, keptIn: keeper.folder, photoFolder: keeper.photoFolder, interrupted: everInterrupted, level: level, nextLevel: nextLevel)
     // The phone's map of the place is kept, so the scan can be carried on later in the same positions.
     arSession.getCurrentWorldMap { map, _ in
       let saved = map.flatMap { try? NSKeyedArchiver.archivedData(withRootObject: $0, requiringSecureCoding: true) }
@@ -759,12 +812,14 @@ struct CaptureScreen: UIViewControllerRepresentable {
   var mode: CaptureMode = .room
   var resume: HouseResume? = nil
   var keepIn: URL? = nil
+  var level: String? = nil
   var onFinish: (CaptureResult?) -> Void
   func makeUIViewController(context: Context) -> CaptureController {
     let c = CaptureController(nibName: nil, bundle: nil)
     c.mode = mode
     c.resume = resume
     c.keepIn = keepIn
+    c.level = level
     c.onFinish = onFinish
     return c
   }

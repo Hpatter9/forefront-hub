@@ -1,48 +1,8 @@
-import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { hole, type P, rect, scanner, wall } from "./swift-plain.js";
 
-// Keystone Scan's arithmetic for a big room scanned in overlapping parts is Swift (ios/KeystoneScan/Sources/Spaces.swift)
-// and there's no Swift compiler here, so the file is turned into JavaScript and the real code is run on made-up rooms.
-// It is written in plain loops for this; GitHub's Mac compiles it as Swift.
-function load(): any {
-  let s = readFileSync(new URL("../ios/KeystoneScan/Sources/Spaces.swift", import.meta.url), "utf8");
-  s = s
-    .replace(/^import .*$/gm, "")
-    .replace(/enum Spaces \{/, "const S = {};")
-    .replace(/\}\s*$/, "return S;")
-    .replace(/static let (\w+) = /g, "const $1 = S.$1 = ")
-    .replace(/static func (\w+)\(([^)]*)\) -> [^{]+\{/g, (_m, name, args) =>
-      `S.${name} = ${name}; function ${name}(${args.split(/, (?=_ )/).map((a: string) => a.replace(/^_ (\w+):.*/, "$1")).join(", ")}) {`)
-    .replace(/\.\.\./g, "…")
-    .replace(/for (\w+) in (.+?)\.\.<(.+?) \{/g, "for (let $1 = $2; $1 < $3; $1++) {")
-    .replace(/for (\w+) in (.+?) \{/g, "for (const $1 of $2) {")
-    .replace(/\b(let|var) (\w+): (?:\[+\w+(?:\.\w+)?\]+|Double) = /g, "$1 $2 = ")
-    .replace(/(?<!\()\blet (\w+) = /g, "const $1 = ")
-    .replace(/\bvar (\w+) = (.+)$/gm, "let $1 = copy($2)")
-    .replace(/([\w)\]]) !?== nil/g, (m) => m.replace("nil", "null"))
-    .replace(/!= nil/g, "!= null").replace(/== nil/g, "== null").replace(/\bnil\b/g, "null")
-    .replace(/append\(contentsOf: (\w+(?:\.\w+)?)\)/g, "push(...$1)")
-    .replace(/\.append\(/g, ".push(")
-    .replace(/\.contains\(/g, ".includes(")
-    .replace(/\.count\b/g, ".length")
-    .replace(/\.sort \{ \$0(\S*) < \$1\S* \}/g, ".sort((a, b) => a$1 - b$1)")
-    .replace(/"([^"\n]*\\\([^"\n]*)"/g, (_m, t) => "`" + t.replace(/\\\(([\w.]+)\)/g, "${$1}") + "`")
-    .replace(/\bif (.+?) \{/g, "if ($1) {")
-    .replace(/\\\((\w+)\)/g, "$1");
-  const js = `
-    const { abs, min, max } = Math, Int = Math.trunc, Double = Number, String = globalThis.String;
-    Number.prototype.rounded ??= function () { return Math.sign(this) * Math.round(Math.abs(this)); };
-    Number.prototype.squareRoot ??= function () { return Math.sqrt(this); };
-    const copy = (v) => (v && typeof v === "object" ? (Array.isArray(v) ? [...v] : { ...v }) : v);
-    ${s}`;
-  return new Function(js)();
-}
-
-const S = load();
-type P = [number, number];
-const rect = (x0: number, y0: number, x1: number, y1: number): P[] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
-const wall = (a: P, b: P, h = 8) => ({ lengthFt: Math.round(Math.hypot(a[0] - b[0], a[1] - b[1]) * 10) / 10, heightFt: h, start: a, end: b });
-const hole = (kind: string, x: number, y: number, along: P, w: number, h: number) => ({ kind, widthFt: w, heightFt: h, center: [x, y], along });
+// Keystone Scan's arithmetic for a big room scanned in overlapping parts (ios/KeystoneScan/Sources/Spaces.swift).
+const S = scanner().Spaces;
 /** A part as the phone measured it: its floor, the walls it saw and what's in them. */
 function part(outline: P[], walls: any[], more: any = {}): any {
   const area = Math.abs(S.signedArea(outline));

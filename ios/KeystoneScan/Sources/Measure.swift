@@ -21,6 +21,33 @@ struct RoomScan: Codable, Identifiable {
     var along: [Double]? = nil
     /// Stairs: about how many steps (the rise over a 7½" step).
     var steps: Int? = nil
+    /// How high its bottom hangs off the floor: a base cabinet from an upper (Levels.cabinets).
+    var bottomFt: Double? = nil
+  }
+  /// Cabinets and counters, worked out from the scanner's boxes (`typed`: he put a number right by hand).
+  struct Cabinets: Codable, Equatable {
+    var baseLF: Double
+    var upperLF: Double
+    var tallLF: Double
+    var counterSF: Double
+    var typed: Bool? = nil
+  }
+  /// The sizes as the scanner measured them, kept from the first one he changes, to go back to.
+  struct Sizes: Codable {
+    var walls: [Wall]
+    var doors: [Opening]
+    var windows: [Opening]
+    var openings: [Opening]
+    var objects: [Thing]
+    var outline: [[Double]]
+    var partOutlines: [[[Double]]]?
+    var floorAreaSF: Double
+    var ceilingAreaSF: Double
+    var ceilingTyped: Bool?
+    var ceilingHeightFt: Double
+    var perimeterLF: Double
+    var wallAreaSF: Double
+    var netWallAreaSF: Double
   }
   /// What the scanner can't see, added by hand or measured with the camera: stairs, railings (with balusters), and
   /// anything else worth a length or a count.
@@ -106,11 +133,40 @@ struct RoomScan: Codable, Identifiable {
   var doubts: [String]? = nil
   var check: [String]? = nil
   var checked: Bool? = nil
+  /// The level of the house it's on ("Basement", "Main level", "Upper level" or his own name).
+  var level: String? = nil
+  /// The room this closet (or alcove) belongs to: it's measured on its own and counted with that room.
+  var partOf: UUID? = nil
+  var cabinets: Cabinets? = nil
+  /// What he put right by hand, in words, and the sizes from before.
+  var fixed: [String]? = nil
+  var scanned: Sizes? = nil
 }
 
 extension RoomScan {
+  /// Changes the sizes by hand (Fixes.swift), keeping what the scanner measured and a line saying what changed.
+  mutating func fix(_ line: String, _ change: (RoomScan) -> RoomScan) {
+    let before = scanned ?? Sizes(walls: walls, doors: doors, windows: windows, openings: openings, objects: objects, outline: outline, partOutlines: partOutlines,
+                                  floorAreaSF: floorAreaSF, ceilingAreaSF: ceilingAreaSF, ceilingTyped: ceilingTyped, ceilingHeightFt: ceilingHeightFt,
+                                  perimeterLF: perimeterLF, wallAreaSF: wallAreaSF, netWallAreaSF: netWallAreaSF)
+    self = change(self)
+    scanned = before
+    fixed = (fixed ?? []) + [line]
+  }
+
+  /// Back to what the scanner measured.
+  mutating func unfix() {
+    fixed = nil
+    guard let s = scanned else { return }
+    walls = s.walls; doors = s.doors; windows = s.windows; openings = s.openings; objects = s.objects
+    outline = s.outline; partOutlines = s.partOutlines
+    floorAreaSF = s.floorAreaSF; ceilingAreaSF = s.ceilingAreaSF; ceilingTyped = s.ceilingTyped; ceilingHeightFt = s.ceilingHeightFt
+    perimeterLF = s.perimeterLF; wallAreaSF = s.wallAreaSF; netWallAreaSF = s.netWallAreaSF
+    scanned = nil
+    measuredCeilingFt = nil
+  }
+
   private func r1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
-  private func r2(_ v: Double) -> Double { (v * 100).rounded() / 100 }
   /// Door and opening widths: where there's no baseboard.
   var doorwaysLF: Double { (doors + openings).reduce(0) { $0 + $1.widthFt } }
   /// Baseboard / shoe: the floor's edge less the doorways.
@@ -130,17 +186,14 @@ extension RoomScan {
     return (floorAreaSF * height).rounded()
   }
 
-  /// Hunter knows better: every wall gets this height and the wall areas are worked out again.
+  /// Hunter knows better: every wall gets this height (under a slope each goes up or down as much, so the slope stays) and
+  /// the wall areas are worked out again.
   mutating func setCeiling(_ ft: Double) {
     guard ft > 0 else { return }
-    if measuredCeilingFt == nil { measuredCeilingFt = ceilingHeightFt }
+    let was = ceilingHeightFt
     if slopedCeiling == nil && hasSlope { slopedCeiling = true }
-    // Two decimals, so a taped 8' 3" (8.25) stays 8' 3".
-    let typed = r2(ft)
-    ceilingHeightFt = typed
-    walls = walls.map { var w = $0; w.heightFt = typed; w.areaSF = nil; return w }
-    wallAreaSF = r1(walls.reduce(0) { $0 + $1.lengthFt * typed })
-    netWallAreaSF = r1(max(0, wallAreaSF - openingsSF))
+    fix("Ceiling \(Measure.feetInches(was)) to \(Measure.feetInches(ft))") { Fixes.ceiling($0, ft) }
+    if measuredCeilingFt == nil { measuredCeilingFt = was }
   }
 
   /// The real ceiling area of a sloped ceiling, typed by Hunter.
@@ -169,8 +222,32 @@ extension JobScan {
   /// Works out every room's warnings again (after a room is added, changed or removed).
   mutating func refreshChecks() {
     let lines = Spaces.checks(rooms)
-    for i in rooms.indices { rooms[i].check = lines[i].isEmpty ? nil : lines[i] }
+    for i in rooms.indices {
+      rooms[i].check = lines[i].isEmpty ? nil : lines[i]
+      if rooms[i].cabinets?.typed == true { continue }
+      let c = Levels.cabinets(rooms[i])
+      rooms[i].cabinets = c.count == 4 ? .init(baseLF: c[0], upperLF: c[1], tallLF: c[2], counterSF: c[3]) : nil
+    }
   }
+  /// The levels scanned, bottom up; [""] or a "" at the end is rooms without one.
+  var levels: [String] { Levels.names(rooms) }
+  /// Whether levels say anything on this job (older scans have none).
+  var hasLevels: Bool { rooms.contains { $0.level != nil } }
+  /// One level's rooms as a scan of their own, for its plan and totals.
+  func on(_ level: String) -> JobScan {
+    var s = self
+    s.rooms = rooms.filter { ($0.level ?? "") == level }
+    return s
+  }
+  /// The closets that belong to a room.
+  func closets(of room: RoomScan) -> [RoomScan] { rooms.filter { $0.partOf == room.id && $0.id != room.id } }
+  /// The room a closet belongs to, while it's still on the job.
+  func parent(of room: RoomScan) -> RoomScan? { room.partOf.flatMap { id in rooms.first { $0.id == id && $0.id != room.id } } }
+  /// The rooms in the order they're listed: each with its closets right after it.
+  var listed: [RoomScan] {
+    rooms.filter { parent(of: $0) == nil }.flatMap { [$0] + closets(of: $0) }
+  }
+  static func levelTitle(_ level: String) -> String { level.isEmpty ? "No level set" : level }
   /// "Living Room, Hallway" when some rooms' numbers need a look, else nil.
   var roomsToCheck: String? {
     let names = rooms.filter { !($0.check ?? []).isEmpty }.map(\.name)
@@ -185,8 +262,10 @@ extension JobScan {
   /// The measurements as plain text, to copy into a note, a text or an email.
   func summary(_ units: String) -> String {
     var out = ["\(jobName) (#\(jobNumber))\(address.isEmpty ? "" : " · \(address)")", "Measured with Keystone (iPhone LiDAR)", ""]
-    for r in rooms {
-      out.append(r.name)
+    for level in levels {
+     if hasLevels { out.append((Self.levelTitle(level)).uppercased() + " · floor \(Fmt.sf(on(level).floorSF))") }
+     for r in on(level).listed {
+      out.append(r.name + (parent(of: r).map { " (part of \($0.name))" } ?? "") + (closets(of: r).isEmpty ? "" : " · with its closet\(closets(of: r).count == 1 ? "" : "s") " + r.withClosets(closets(of: r))))
       out.append("  Floor \(Fmt.sf(r.floorAreaSF)) · ceiling \(Fmt.len(r.ceilingHeightFt, units)) · walls \(Fmt.sf(r.netWallAreaSF)) net (\(Fmt.sf(r.wallAreaSF)) gross)")
       out.append("  Ceiling \(Fmt.sf(r.ceilingAreaSF)) · baseboard \(Fmt.lf(r.baseboardLF)) · perimeter \(Fmt.lf(r.perimeterLF))")
       if let n = r.parts, n > 1 { out.append("  " + r.partsLine(n)) }
@@ -196,8 +275,11 @@ extension JobScan {
       if !r.objects.isEmpty { out.append("  Fixtures: " + r.objects.map { o in o.steps.map { "\(o.kind) (about \($0) steps)" } ?? o.kind }.joined(separator: ", ")) }
       let curved = r.walls.filter { $0.curved == true }
       if !curved.isEmpty { out.append("  Curved wall\(curved.count == 1 ? "" : "s"): " + curved.map { Fmt.len($0.lengthFt, units) }.joined(separator: ", ")) }
+      if let c = r.cabinets { out.append("  Cabinets: " + c.line) }
       for x in r.extras ?? [] { out.append("  " + x.line(units)) }
+      if let f = r.fixed, !f.isEmpty { out.append("  Put right by hand: " + f.joined(separator: "; ")) }
       if let n = r.notes, !n.isEmpty { out.append("  Notes: \(n)") }
+     }
     }
     out.append("")
     out.append("Total: \(rooms.count) rooms · floor \(Fmt.sf(floorSF)) · walls \(Fmt.sf(wallsNetSF)) net · ceiling \(Fmt.sf(ceilingSF)) · baseboard \(Fmt.lf(baseboardLF))")
@@ -206,7 +288,26 @@ extension JobScan {
   }
 }
 
+extension RoomScan.Cabinets {
+  /// "base 13.5 LF · uppers 9 LF · full-height 2 LF · countertop 27 SF"
+  var line: String {
+    func n(_ v: Double) -> String { v == v.rounded() ? "\(Int(v))" : String(format: "%.1f", v) }
+    var bits: [String] = []
+    if baseLF > 0 { bits.append("base \(n(baseLF)) LF") }
+    if upperLF > 0 { bits.append("uppers \(n(upperLF)) LF") }
+    if tallLF > 0 { bits.append("full-height \(n(tallLF)) LF") }
+    if counterSF > 0 { bits.append("countertop \(n(counterSF)) SF") }
+    return bits.isEmpty ? "none" : bits.joined(separator: " · ")
+  }
+}
+
 extension RoomScan {
+  /// This room and its closets together: "floor 180 SF, walls 520 SF net, baseboard 61 LF".
+  func withClosets(_ closets: [RoomScan]) -> String {
+    let all = [self] + closets
+    let floor = all.reduce(0.0) { $0 + $1.floorAreaSF }, net = all.reduce(0.0) { $0 + $1.netWallAreaSF }, base = all.reduce(0.0) { $0 + $1.baseboardLF }
+    return "floor \(Fmt.sf(floor)), walls \(Fmt.sf(net)) net, baseboard \(Fmt.lf(base))"
+  }
   func partsLine(_ n: Int) -> String {
     let twice = overlapSF ?? 0
     return "Scanned in \(n) parts" + (twice >= 1 ? "; the \(Fmt.sf(twice)) seen twice is counted once" : "")
@@ -262,6 +363,8 @@ struct HouseSet: Codable {
   var stale: Bool? = nil
   /// The ids of the captured parts in it (RoomScan.pieces).
   var pieces: [String] = []
+  /// The level of the house it covers: each level is a scan of its own.
+  var level: String? = nil
 }
 
 enum Measure {
@@ -380,7 +483,8 @@ enum Measure {
         // Stairs: RoomPlan gives the flight's box; its height is the total rise, so the steps are about rise / 7½".
         let riseIn = Double(o.dimensions.y) * ft * 12
         let steps = o.category == .stairs && riseIn > 6 ? max(1, Int((riseIn / 7.5).rounded())) : nil
-        return .init(kind: name(o.category), widthFt: r1(Double(o.dimensions.x) * ft), depthFt: r1(Double(o.dimensions.z) * ft), heightFt: r1(Double(o.dimensions.y) * ft), center: [r2(c.x * ft), r2(c.y * ft)], along: [r2(d.x), r2(d.y)], steps: steps)
+        return .init(kind: name(o.category), widthFt: r1(Double(o.dimensions.x) * ft), depthFt: r1(Double(o.dimensions.z) * ft), heightFt: r1(Double(o.dimensions.y) * ft), center: [r2(c.x * ft), r2(c.y * ft)], along: [r2(d.x), r2(d.y)], steps: steps,
+                     bottomFt: level.map { r2((Double(o.transform.columns.3.y) - Double(o.dimensions.y) / 2 - $0) * ft) })
       },
       outline: outlineM.map { [r2($0.x * ft), r2($0.y * ft)] }
     )
