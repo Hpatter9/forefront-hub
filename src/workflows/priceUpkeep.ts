@@ -10,11 +10,13 @@ import { askCard } from "./askCard.js";
  * Keeping the estimator's prices current, using the Estimator's own commands (no pricing rules here):
  *  - Once a month `python -m estimator refresh-prices` rebuilds the skill's price book from the estimate library on this
  *    PC (recent prices, when each item was last used, Forefront's own yearly price increase).
+ *  - Once a week `python -m estimator newer-prices <jobs folder>` reads the Xactimate estimates in the job folders that
+ *    are on a newer month than the loaded list and corrects the items that moved (price_updates.csv in the skill).
  *  - A new Xactimate rate sheet saved to Downloads ("PRICELIST_DENVER....pdf", with its "..._COMPONENTS_...pdf") is
  *    offered on a card and, on Yes, loaded with `python -m estimator import-pricelist`.
  */
 const stateFile = (hub: Hub) => path.join(hub.cfg.localDir, "price-upkeep.json");
-interface State { refreshedAt?: string; /** When it was last rebuilt early because the price book had lost its current prices. */ healedAt?: string; imported: Record<string, string>; /** Sheets that wouldn't load, and when: offered again a day later. */ failed?: Record<string, string> }
+interface State { refreshedAt?: string; /** When the job folders were last read for newer Xactimate prices. */ newerAt?: string; /** When it was last rebuilt early because the price book had lost its current prices. */ healedAt?: string; imported: Record<string, string>; /** Sheets that wouldn't load, and when: offered again a day later. */ failed?: Record<string, string> }
 function load(hub: Hub): State {
   return { imported: {}, ...readJson(stateFile(hub), {}) };
 }
@@ -61,6 +63,26 @@ export async function refreshPriceHistory(hub: Hub, o: { force?: boolean; now?: 
   s.refreshedAt = new Date(now).toISOString();
   save(hub, s);
   return r.out;
+}
+
+/**
+ * Weekly: single prices off newer Xactimate estimates in the job folders, on a PC with a price list loaded. Reads only.
+ * Not awaited by the sync: the first read of a Google Drive folder can take minutes (it picks up where it stopped).
+ */
+let reading = false;
+export async function correctFromNewerEstimates(hub: Hub, o: { force?: boolean; now?: number } = {}): Promise<string | null> {
+  if (reading || !existsSync(path.join(hub.cfg.skillDir, "references", "xactimate_prices.csv")) || !existsSync(path.join(hub.cfg.estimatorDir, "estimator")) || !existsSync(hub.cfg.jobsRoot)) return null;
+  const now = o.now ?? Date.now(), last = load(hub).newerAt;
+  if (!o.force && last && now - Date.parse(last) < 7 * 864e5) return null;
+  reading = true;
+  try {
+    const r = await estimator(hub, ["newer-prices", hub.cfg.jobsRoot]);
+    const s = load(hub);
+    s.newerAt = new Date(r.ok ? now : now - 6 * 864e5).toISOString(); // didn't finish: tomorrow
+    save(hub, s);
+    if (!r.ok) return /invalid choice/i.test(r.out) ? null : `Couldn't read newer Xactimate prices: ${r.out.split("\n").slice(-1)[0]}`;
+    return r.out;
+  } finally { reading = false; }
 }
 
 /** "PRICELIST_DENVER_DEC26.pdf" -> 2026*12+11; null when the name has no month. */

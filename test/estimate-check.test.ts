@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { MockGemini } from "../src/connectors/gemini/index.js";
 import { Studio } from "../src/agent/studio.js";
-import { checkEstimate, checkFacts, checkText } from "../src/workflows/estimateCheck.js";
+import { checkEstimate, checkFacts, raisedBy, checkText } from "../src/workflows/estimateCheck.js";
 import { ESTIMATOR_DIR, testHub } from "./helpers.js";
 
 const SKILL = path.join(ESTIMATOR_DIR, "skill", "forefront-estimate");
@@ -106,7 +106,16 @@ describe("the check knows the skill's own rules", () => {
     expect(check(line({ unit_price: price }))).toMatchObject({ pricesOk: 1, findings: [] });
     expect(check(line({ unit_price: less })).findings).toEqual([expect.objectContaining({ level: "look", what: expect.stringMatching(/note doesn't show the labor taken off/) })]);
     expect(check(line({ unit_price: less - 20, note: `Labor minimum $${price} less $53.02` })).findings).toEqual([expect.objectContaining({ level: "wrong", what: expect.stringMatching(/less \$53\.02, which is/) })]);
-    expect(check(line({ unit_price: price + 5 })).findings[0].level).toBe("wrong");
+    expect(check(line({ unit_price: price * 1.05 })).findings[0].level).toBe("wrong");
+  });
+
+  it("takes a list price the skill has brought up to today, and nothing above that", () => {
+    const { list, price } = minimum();
+    expect(raisedBy("CODE8X_OCT26", new Date(2026, 9, 20))).toBe(1);
+    expect(raisedBy("CODE8X_02MAY26", new Date(2026, 7, 20))).toBeCloseTo(1.006, 4);
+    expect(raisedBy("CODE8X_OCT26", new Date(2030, 0, 1))).toBeCloseTo(1.0243, 4);
+    const today = Math.round(price * raisedBy(list) * 100) / 100;
+    expect(check(line({ unit_price: today }))).toMatchObject({ pricesOk: 1, findings: [] });
   });
 
   it("points out the price book's old labor minimum when the list has one", () => {

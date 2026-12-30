@@ -61,8 +61,8 @@ const key = (desc: string, unit: string) => `${desc.trim().toLowerCase().replace
 let prices: { dir: string; stamp: number; list: Map<string, Map<string, number[]>>; book: Map<string, number[]> } | null = null;
 const push = (m: Map<string, number[]>, k: string, v: number) => void (m.get(k) ?? m.set(k, []).get(k)!).push(v);
 function priceFiles(skillDir: string) {
-  const a = path.join(skillDir, "references", "xactimate_prices.csv"), b = path.join(skillDir, "references", "price_book.csv");
-  const stamp = (existsSync(a) ? statSync(a).mtimeMs : 0) + (existsSync(b) ? statSync(b).mtimeMs : 0);
+  const a = path.join(skillDir, "references", "xactimate_prices.csv"), b = path.join(skillDir, "references", "price_book.csv"), u = path.join(skillDir, "references", "price_updates.csv");
+  const stamp = (existsSync(a) ? statSync(a).mtimeMs : 0) + (existsSync(b) ? statSync(b).mtimeMs : 0) + (existsSync(u) ? statSync(u).mtimeMs : 0);
   if (prices?.dir === skillDir && prices.stamp === stamp) return prices;
   const list = new Map<string, Map<string, number[]>>(), book = new Map<string, number[]>();
   if (existsSync(a)) {
@@ -86,12 +86,27 @@ function priceFiles(skillDir: string) {
       }
     }
   }
+  // Prices off newer estimates (price_updates.csv) count as that city's list too.
+  if (existsSync(u)) {
+    const [head, ...rows] = parseCsv(readFileSync(u, "utf8"));
+    const c = (n: string) => head.indexOf(n);
+    for (const r of rows) for (const [name, items] of list)
+      if (r[c("price_list")]?.split("_")[0] === name.split("_")[0] && Number(r[c("price")]) > 0) push(items, key(r[c("description")], r[c("unit")] ?? ""), Number(r[c("price")]));
+  }
   prices = { dir: skillDir, stamp, list, book };
   return prices;
 }
 
 const money = (n: number) => `$${n.toFixed(2)}`;
 const near = (a: number, b: number[]) => b.some((x) => Math.abs(a - x) < 0.011);
+/** How far the skill has raised a list's prices by now: 0.2% for each month since the list came out, 12 at most. */
+export function raisedBy(list: string, now = new Date()): number {
+  const m = list.match(/_(?:\d\d)?([A-Z]{3})(\d{2})$/), at = m ? ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"].indexOf(m[1]) : -1;
+  if (!m || at < 0) return 1;
+  return 1.002 ** Math.min(12, Math.max(0, (now.getFullYear() - 2000 - Number(m[2])) * 12 + now.getMonth() - at));
+}
+// A price is the list's when it is at the printed one, at today's, or between (priced some day since the list came out).
+const nearList = (a: number, b: number[], list: string) => b.some((x) => a > x - 0.011 && a < x * raisedBy(list) + 0.011);
 const says = (b: number[]) => [...new Set(b)].map(money).join(" or ");
 
 interface Item { checked?: string; description?: string; note?: string; quantity?: number; unit?: string; unit_price?: number; price_source?: string; trade?: string }
@@ -106,11 +121,11 @@ const LABOR_MIN = /\blabor minimum\s*$/i;
  * the math in the note ("Labor minimum $322.48 less $53.02 ..."). This only checks that the sum adds up.
  */
 function laborMinimum(tag: string, price: number, onList: number[], note: string, list: string): Omit<Finding, "where"> | null {
-  if (price > Math.max(...onList) + 0.011) return { level: "wrong", what: `${tag} is priced ${money(price)}; the ${list} list's minimum is ${says(onList)}.` };
+  if (price > Math.max(...onList) * raisedBy(list) + 0.011) return { level: "wrong", what: `${tag} is priced ${money(price)}; the ${list} list's minimum is ${says(onList)}.` };
   const m = note.match(/\$\s?([\d,]+(?:\.\d+)?)\s+(?:less|minus)\s+\$\s?([\d,]+(?:\.\d+)?)/i);
-  if (!m) return near(price, onList) ? null : { level: "look", what: `${tag} is ${money(price)}, under the list's ${says(onList)}, and its note doesn't show the labor taken off. Check the math.` };
+  if (!m) return nearList(price, onList, list) ? null : { level: "look", what: `${tag} is ${money(price)}, under the list's ${says(onList)}, and its note doesn't show the labor taken off. Check the math.` };
   const [min, off] = [m[1], m[2]].map((x) => Number(x.replace(/,/g, "")));
-  if (!near(min, onList)) return { level: "wrong", what: `${tag}: its note starts from ${money(min)}, but the ${list} list's minimum is ${says(onList)}.` };
+  if (!nearList(min, onList, list)) return { level: "wrong", what: `${tag}: its note starts from ${money(min)}, but the ${list} list's minimum is ${says(onList)}.` };
   if (Math.abs(min - off - price) >= 0.011) return { level: "wrong", what: `${tag}: its note says ${money(min)} less ${money(off)}, which is ${money(min - off)}, but the line is priced ${money(price)}.` };
   return null;
 }
@@ -191,7 +206,7 @@ export function checkFacts(hub: Hub, est: Estimate, reports: ItelFact[] = [], by
         else if (prices.length) all.push({ extra: true, level: "look", where, what: `${tag} is priced ${money(price)} "per ITEL", but the job's ITEL report${prices.length === 1 ? " says" : "s say"} ${says(prices)}${fits.length > prices.length ? ", and that plus the list's installation doesn't come to it either" : ""}. Check the unit (per SY vs per SF) and whether it includes installation.` });
         else pricesOk++;
       }
-      else if (LAB.test(`${d} ${it.note ?? ""}`)) { if (onList !== undefined && near(price, onList)) pricesOk++; } // the list has only the labor for these; the report has the material
+      else if (LAB.test(`${d} ${it.note ?? ""}`)) { if (onList !== undefined && nearList(price, onList, est.price_list ?? "")) pricesOk++; } // the list has only the labor for these; the report has the material
       else if (it.price_source === "estimated") findings.push({ level: "look", where, what: `${tag} is priced by estimate (${money(price)}), not from the price list or price book. Confirm the number.` });
       else if (onList !== undefined && LABOR_MIN.test(d) && price > 0) {
         const f = laborMinimum(tag, price, onList, String(it.note ?? ""), est.price_list ?? "");
@@ -200,7 +215,7 @@ export function checkFacts(hub: Hub, est: Estimate, reports: ItelFact[] = [], by
         const x = listMinimumFor(d, list)!;
         findings.push({ level: "look", where, what: `${tag} (${money(price)}) uses the price book's old labor minimum. The ${est.price_list} list has "${x.name}" at ${says(x.price)}, less the labor already there.` });
       } else if (onList !== undefined) {
-        if (near(price, onList)) pricesOk++;
+        if (nearList(price, onList, est.price_list ?? "")) pricesOk++;
         else if (it.price_source === "price_book" && inBook !== undefined && near(price, inBook)) findings.push({ level: "look", where, what: `${tag} uses the price book's ${money(price)}, but it's on the ${est.price_list} list at ${says(onList)}.` });
         else findings.push({ level: "wrong", where, what: `${tag} is priced ${money(price)}; the ${est.price_list} list says ${says(onList)} per ${u}.` });
       } else if (inBook !== undefined) {

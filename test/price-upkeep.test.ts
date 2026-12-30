@@ -1,7 +1,7 @@
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { newRateSheets, offerRateSheets, refreshPriceHistory } from "../src/workflows/priceUpkeep.js";
+import { correctFromNewerEstimates, newRateSheets, offerRateSheets, refreshPriceHistory } from "../src/workflows/priceUpkeep.js";
 import { testHub } from "./helpers.js";
 
 describe("keeping prices current", () => {
@@ -39,6 +39,27 @@ describe("keeping prices current", () => {
     writeFileSync(book, "description,median_price\n");
     expect(await refreshPriceHistory(hub, { now: now + 2 * day })).toMatch(/rebuilt/);
     expect(await refreshPriceHistory(hub, { now: now + 3 * day })).toBeNull();
+  });
+
+  it("reads the job folders for newer Xactimate prices once a week, and the next day when it didn't finish", async () => {
+    const { hub } = testHub();
+    hub.cfg.estimatorDir = path.join(hub.cfg.localDir, "estimator");
+    hub.cfg.skillDir = path.join(hub.cfg.estimatorDir, "skill");
+    mkdirSync(hub.cfg.jobsRoot, { recursive: true });
+    mkdirSync(path.join(hub.cfg.estimatorDir, "estimator"), { recursive: true });
+    mkdirSync(path.join(hub.cfg.skillDir, "references"), { recursive: true });
+    const main = path.join(hub.cfg.estimatorDir, "estimator", "__main__.py");
+    writeFileSync(main, "import sys\nprint(' '.join(sys.argv[1:]))\n");
+    const now = Date.parse("2026-12-21T12:00:00Z"), day = 864e5;
+    expect(await correctFromNewerEstimates(hub, { now })).toBeNull(); // no price list loaded here
+    writeFileSync(path.join(hub.cfg.skillDir, "references", "xactimate_prices.csv"), "description,unit,price,price_list\n");
+    expect(await correctFromNewerEstimates(hub, { now })).toBe(`newer-prices ${hub.cfg.jobsRoot}`);
+    expect(await correctFromNewerEstimates(hub, { now: now + 6 * day })).toBeNull();
+    writeFileSync(main, "raise SystemExit('stopped')\n");
+    expect(await correctFromNewerEstimates(hub, { now: now + 8 * day })).toMatch(/Couldn't read/);
+    expect(await correctFromNewerEstimates(hub, { now: now + 8.5 * day })).toBeNull();
+    writeFileSync(main, "print('ok')\n");
+    expect(await correctFromNewerEstimates(hub, { now: now + 9.1 * day })).toBe("ok");
   });
 
   it("doesn't try to rebuild the price history on a PC without the estimate library", async () => {

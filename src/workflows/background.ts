@@ -88,6 +88,7 @@ export async function syncAll(hub: Hub, opts: { mine?: boolean; concurrency?: nu
     void up.offerRateSheets(hub).catch(() => {});
     const r = await up.refreshPriceHistory(hub);
     if (r) hub.say(r.split("\n").slice(-2).join(" "));
+    void up.correctFromNewerEstimates(hub).then((x) => { if (x) hub.say(x.split("\n").slice(-1)[0]); }).catch(() => {});
   } catch (e) { out.errors.push({ jobNumber: 0, error: `Prices: ${(e as Error).message}` }); }
   try { await (await import("./replyCheck.js")).checkReplies(hub); } catch (e) { out.errors.push({ jobNumber: 0, error: `Reply check: ${(e as Error).message}` }); }
   // Job cards for the phone and Claude (Drive is the shared place), and anything the phone saved into the folders.
