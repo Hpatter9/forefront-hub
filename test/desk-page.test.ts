@@ -347,6 +347,30 @@ describe.skipIf(!exe)("the desktop page", () => {
       await page.waitForTimeout(300);
       expect(await page.locator("#reader [contenteditable=true]").last().innerText()).toContain("Half an answer");
     });
+    it("a draft made somewhere else shows up on coming back, even with an email being written", async () => {
+      const row = (id: string, subject: string) => ({ id, subject, from: "Hunter <hunter@forefrontteam.com>", to: "pat@example.com", date: "2026-11-05T20:00:00Z", snippet: "", messageCount: 1, labelIds: ["DRAFT"] });
+      let list = [row("d1", "First draft")];
+      await open(mail({ "GET /api/mail/threads": () => ({ threads: list }) }));
+      await inbox();
+      await page.click('#labels [data-label="DRAFT"]');
+      await expect.poll(() => page.locator("#threads").innerText()).toContain("First draft");
+      await js("openCompose({})");
+      await page.waitForSelector("#composedlg[open]");
+      await page.click("#cp-min");
+      list = [row("d2", "Made in a chat"), ...list];
+      await js("mailAt = 0, window.dispatchEvent(new Event('focus')), void 0");
+      await expect.poll(() => page.locator("#threads").innerText()).toContain("Made in a chat");
+      list = [row("d3", "Made on the phone"), ...list];
+      await js("showTab('today'), mailAt = 0, showTab('mail'), void 0");
+      await expect.poll(() => page.locator("#threads").innerText()).toContain("Made on the phone");
+    });
+    it("AI drafts says where the others are, and goes there", async () => {
+      await open(mail());
+      await inbox();
+      await page.click('#labels [data-label="HUB_DRAFTS"]');
+      await page.click("[data-alldrafts]");
+      expect(await js("mailLabel")).toBe("DRAFT");
+    });
     it("a forwarded email shows its message; an ordinary reply still folds the old text", async () => {
       await open(mail());
       await inbox("f");

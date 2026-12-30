@@ -880,7 +880,8 @@ const server = http.createServer(async (req, res) => {
       const list = await hub.gmail.listThreads({ label: q("label") || undefined, q: q("q") || undefined, pageToken: q("page") || undefined });
       if (!wantLogs) {
         // In Sent, a conversation that's only there because of the copy (nothing else in it was sent by Hunter) goes too.
-        const keep = (x: (typeof list.threads)[number]) => !isHomebaseLog(x) && !(q("label") === "SENT" && x.labelIds && !x.labelIds.includes("SENT"));
+        // An unsent draft to the office address isn't a copy of anything yet: Drafts shows them all.
+        const keep = (x: (typeof list.threads)[number]) => (q("label") === "DRAFT" || !isHomebaseLog(x)) && !(q("label") === "SENT" && x.labelIds && !x.labelIds.includes("SENT"));
         list.threads = list.threads.filter(keep);
         for (let more = 0; more < 3 && list.nextPageToken && list.threads.length < 20; more++) {
           const next = await hub.gmail.listThreads({ label: q("label") || undefined, q: q("q") || undefined, pageToken: list.nextPageToken });

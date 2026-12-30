@@ -1314,7 +1314,7 @@ function showTab(t) {
   if (t === "music" && !$("#sp-bar")) renderMusic();
   setCrumbs(t === "jobs" && view ? `Jobs / <b>#${view.homebase.jobNumber}</b>` : `<b>${{ today: "Dashboard", brief: "Today's brief", people: "Contacts", jobs: "Jobs", est: "Estimator", mail: "Gmail", cal: "Calendar", walks: "Walk recordings", music: "Music" }[t]}</b>`);
   if (t === "today") loadToday();
-  if (t === "mail" && !mailLoaded) loadMail();
+  if (t === "mail") mailLoaded ? freshenMail() : loadMail();
   if (t === "mail") applyMailMode();
 }
 $$("#tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
@@ -2094,7 +2094,7 @@ $("#labels").addEventListener("click", (e) => {
   const b = e.target.closest("[data-label]"); if (!b) return;
   mailLabel = b.dataset.label; store.set("mlabel", mailLabel);
   $$("#labels [data-label]").forEach((x) => { const on = x === b; x.classList.toggle("on", on); const ic = x.querySelector(".ms"); ic?.classList.toggle("fill", on); });
-  $("#mq").value = ""; $("#mq-clear").hidden = true; mailPages = [null]; mailPage = 0; showList(); loadThreads();
+  $("#mq").value = ""; $("#mq-clear").hidden = true; mailPages = [null]; mailPage = 0; mailRows = []; showList(); loadThreads(); // (not the last folder's emails under this one's name)
 });
 let mqTimer;
 /** Run the search box against all of Gmail and show the results (also from an open email, also from By job). */
@@ -2145,8 +2145,9 @@ $("#gm-bar").addEventListener("click", async (e) => {
   loadThreads(); loadMailCounts();
 });
 async function loadMailCounts() { const labels = await api("/api/mail/labels").catch(() => []); const inbox = labels.find((l) => l.id === "INBOX"); $("#mailcount").textContent = inbox?.unread || ""; $("#mailcount").hidden = !inbox?.unread; const b = $('#labels [data-label="INBOX"] b'); if (b) b.textContent = inbox?.unread || ""; const gen = await api("/api/mail/generated").catch(() => null); if (gen) { genCount = gen.count; const lab = $('#labels [data-label="HUB_DRAFTS"]'); if (lab) { lab.querySelector("b")?.remove(); if (genCount) lab.insertAdjacentHTML("beforeend", `<b class="gc">${genCount}</b>`); } } }
-let threadsSeq = 0;
+let threadsSeq = 0, mailAt = 0; // when the list was last asked for
 async function loadThreads() {
+  mailAt = Date.now();
   const q = $("#mq").value.trim();
   const inboxTabs = !q && mailLabel === "INBOX";
   $("#gm-cats").innerHTML = inboxTabs ? GCATS.map(([k, nm, ic]) => `<button class="gm-cat ${k === mailCat ? "on" : ""}" data-cat="${k}" type="button">${msI(ic, k === mailCat)}${nm}</button>`).join("") : "";
@@ -2174,11 +2175,13 @@ async function loadThreads() {
       <div class="dt">${t.hasAttachments ? `<span class="ms" style="font-size:16px;vertical-align:-3px;margin-right:6px">attach_file</span>` : ""}${gDate(t.date)}</div>
       <div class="acts"><button class="gm-ib" data-act1="archive" title="Archive">${msI("archive")}</button><button class="gm-ib" data-act1="trash" title="Delete">${msI("delete")}</button><button class="gm-ib" data-act1="${t.unread ? "read" : "unread"}" title="${t.unread ? "Mark as read" : "Mark as unread"}">${msI(t.unread ? "drafts" : "mark_email_unread")}</button></div>
     </div>`).join("") || `<div class="gm-empty">${q ? "No messages matched your search." : mailLabel === "INBOX" ? "Your inbox is empty." : genView ? "No AI drafts waiting. Drafts the AI makes for you (replies, Plan my day, send-offs) collect here until you send them." : "No conversations here."}</div>`;
+  if (genView) $("#threads").insertAdjacentHTML("beforeend", `<div class="gm-empty" style="padding:14px">Only drafts Keystone made are here. Ones made in a Claude chat or in Gmail are in <button class="btn small" type="button" data-alldrafts>Drafts</button></div>`);
   if (!genView) applySummaries();
   renderMailBar();
 }
 $("#gm-cats").addEventListener("click", (e) => { const b = e.target.closest("[data-cat]"); if (!b) return; mailCat = b.dataset.cat; store.set("mcat", mailCat); mailPages = [null]; mailPage = 0; loadThreads(); });
 $("#threads").addEventListener("click", async (e) => {
+  if (e.target.closest("[data-alldrafts]")) { $('#labels [data-label="DRAFT"]')?.click(); return; }
   const row = e.target.closest(".gr"); if (!row) return;
   const id = row.dataset.t, t = mailRows.find((x) => x.id === id);
   if (e.target.closest(".gm-cb")) { e.target.checked ? mailSel.add(id) : mailSel.delete(id); row.classList.toggle("sel", e.target.checked); renderMailBar(); return; }
@@ -2205,7 +2208,10 @@ function textMail(body) {
 let sumOn = true;
 async function applySummaries() {
   if (!sumOn || !mailRows.length || store.get("mailSummaries", true) === false) return;
-  const rows = mailRows.filter((t) => !t.generated);
+  // While an email is being written, its conversation changes with every save: that one waits, or the AI would redo it each minute.
+  const writing = $("#composedlg").open;
+  const rows = mailRows.filter((t) => !t.generated && !(writing && (t.hasDraft || t.labelIds?.includes("DRAFT"))));
+  if (!rows.length) return;
   let r; try { r = await api("/api/mail/summaries", { method: "POST", body: { threads: rows.map((t) => ({ id: t.id, historyId: t.historyId })) } }); } catch { return; }
   sumOn = r.on;
   for (const [id, text] of Object.entries(r.summaries || {})) {
@@ -4802,7 +4808,16 @@ es.onmessage = (m) => {
 };
 
 // Refresh the Today list and the inbox every few minutes while open.
-setInterval(() => { loadSyncState(); if (store.get("tab", "today") === "today") loadToday(); if (mailLoaded && !$("#composedlg").open) loadThreads(); }, 120000);
+setInterval(() => { loadSyncState(); if (store.get("tab", "today") === "today") loadToday(); }, 120000);
+// The mail list: every minute while it's on screen (also with an email being written, open or minimized), and at once on
+// coming back to it, so a draft or email made anywhere else (Gmail, the phone, a Claude chat) is there.
+function freshenMail(olderThan = 5000) {
+  if (!mailLoaded || document.hidden || store.get("tab", "today") !== "mail" || Date.now() - mailAt < olderThan || $("#threads .gr.dragging")) return;
+  loadThreads(); loadMailCounts();
+}
+setInterval(() => freshenMail(50e3), 60e3);
+document.addEventListener("visibilitychange", () => freshenMail());
+addEventListener("focus", () => freshenMail());
 
 renderRecent();
 showUnsaved();
