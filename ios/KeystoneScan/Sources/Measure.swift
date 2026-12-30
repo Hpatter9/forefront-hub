@@ -12,6 +12,8 @@ struct RoomScan: Codable, Identifiable {
     var radiusFt: Double? = nil
     /// The wall's own area when it isn't a plain rectangle (a sloped or vaulted top), from its corner outline.
     var areaSF: Double? = nil
+    /// He typed this length: fixing the wall across from it doesn't change it.
+    var typed: Bool? = nil
   }
   struct Opening: Codable { var kind: String; var widthFt: Double; var heightFt: Double; var center: [Double]; var along: [Double] }
   struct Thing: Codable {
@@ -163,6 +165,8 @@ extension RoomScan {
     floorAreaSF = s.floorAreaSF; ceilingAreaSF = s.ceilingAreaSF; ceilingTyped = s.ceilingTyped; ceilingHeightFt = s.ceilingHeightFt
     perimeterLF = s.perimeterLF; wallAreaSF = s.wallAreaSF; netWallAreaSF = s.netWallAreaSF
     scanned = nil
+    // A height typed in an older Keystone was already in those sizes.
+    if let m = measuredCeilingFt, abs(m - ceilingHeightFt) > 0.004 { self = Fixes.ceiling(self, m) }
     measuredCeilingFt = nil
   }
 

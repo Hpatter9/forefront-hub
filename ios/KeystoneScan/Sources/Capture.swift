@@ -59,6 +59,8 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   var resume: HouseResume?
   /// The level of the house being scanned. Every level is a scan of its own: New level finishes this one.
   var level: String?
+  /// The room this is a closet of, kept with the scan in case the app closes before he's done.
+  var closetOf: UUID?
   private var nextLevel: String?
   /// Where finished parts and photos are written as he goes (the job's "unfinished" folder).
   var keepIn: URL?
@@ -175,7 +177,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
     card.backgroundColor = K.ui(0x0f2748, 0.92)
     card.layer.borderWidth = 1; card.layer.borderColor = K.ui(0x1d3a66).cgColor
     card.translatesAutoresizingMaskIntoConstraints = false
-    titleLabel.font = .systemFont(ofSize: 15, weight: .semibold); titleLabel.textColor = K.ui(0xa9c3e6)
+    titleLabel.font = .systemFont(ofSize: 15, weight: .semibold); titleLabel.textColor = K.ui(0xa9c3e6); titleLabel.numberOfLines = 2
     countsLabel.font = .systemFont(ofSize: 19, weight: .semibold); countsLabel.textColor = K.ui(0xeaf3ff); countsLabel.adjustsFontSizeToFitWidth = true
     countsLabel.attributedText = countsText()
     sizeLabel.font = .monospacedDigitSystemFont(ofSize: 17, weight: .regular); sizeLabel.textColor = K.ui(0xeaf3ff); sizeLabel.numberOfLines = 2
@@ -539,7 +541,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
       other.addTextField { $0.placeholder = "Third floor, garage…"; $0.autocapitalizationType = .sentences }
       other.addAction(UIAlertAction(title: "Cancel", style: .cancel))
       other.addAction(UIAlertAction(title: "Next", style: .default) { [weak other] _ in
-        let name = (other?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = LevelPicker.tidy(other?.textFields?.first?.text ?? "", self.level.map { [$0] } ?? [])
         if !name.isEmpty { self.finish(then: name) }
       })
       self.present(other, animated: true)
@@ -733,7 +735,7 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
 
   /// Writes a finished part to the phone. False when it couldn't (a full phone).
   private func keep(_ p: CapturedPiece, _ number: Int) -> Bool {
-    let part = SavedPart(id: p.id, room: p.room, suggestedName: p.suggestedName, photos: p.photos, continues: p.continues, interrupted: p.interrupted, setId: mode == .house ? setId : nil, startedAt: started, level: level)
+    let part = SavedPart(id: p.id, room: p.room, suggestedName: p.suggestedName, photos: p.photos, continues: p.continues, interrupted: p.interrupted, setId: mode == .house ? setId : nil, startedAt: started, level: level, partOf: closetOf)
     do { try keeper.save(part, number: number); return true } catch { return false }
   }
 
@@ -753,7 +755,17 @@ final class CaptureController: UIViewController, RoomCaptureViewDelegate, RoomCa
   private func finishHouse() {
     guard phase != .building && phase != .done else { return }
     guard !pieces.isEmpty else {
-      if photos.isEmpty { return throwAway() }
+      if photos.isEmpty {
+        guard let nextLevel else { return throwAway() }
+        // Nothing here, but he said which level is next: on to that one.
+        phase = .done
+        arSession.pause()
+        clock?.invalidate()
+        let k: ScanKeeper? = keeper
+        photoQueue.async { k?.clear() }
+        onFinish?(CaptureResult(pieces: [], house: nil, photoFolder: keeper.photoFolder, nextLevel: nextLevel))
+        return
+      }
       // Nothing was measured, but there are photos he took: his choice.
       phase = .endingRoom
       let a = UIAlertController(title: "Nothing was measured", message: "You took \(photos.count) photo\(photos.count == 1 ? "" : "s"). Scan the room again to keep \(photos.count == 1 ? "it" : "them").", preferredStyle: .alert)
@@ -813,6 +825,7 @@ struct CaptureScreen: UIViewControllerRepresentable {
   var resume: HouseResume? = nil
   var keepIn: URL? = nil
   var level: String? = nil
+  var closetOf: UUID? = nil
   var onFinish: (CaptureResult?) -> Void
   func makeUIViewController(context: Context) -> CaptureController {
     let c = CaptureController(nibName: nil, bundle: nil)
@@ -820,6 +833,7 @@ struct CaptureScreen: UIViewControllerRepresentable {
     c.resume = resume
     c.keepIn = keepIn
     c.level = level
+    c.closetOf = closetOf
     c.onFinish = onFinish
     return c
   }

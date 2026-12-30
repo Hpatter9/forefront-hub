@@ -24,6 +24,7 @@ function turn(file: string): string {
     .replace(/append\(contentsOf: (\w+(?:\.\w+)?)\)/g, "push(...$1)")
     .replace(/\.append\(/g, ".push(")
     .replace(/\.contains\(/g, ".includes(")
+    .replace(/\.hasSuffix\(/g, ".endsWith(")
     .replace(/\.lowercased\(\)/g, ".toLowerCase()")
     .replace(/\.count\b/g, ".length")
     .replace(/\.sort \{ \$0(\S*) < \$1\S* \}/g, ".sort((a, b) => a$1 - b$1)")

@@ -389,6 +389,8 @@ enum Spaces {
           let h = things[k]
           if match >= 0 || usedThings.contains(k) || o.kind != h.kind { continue }
           if o.center == nil || h.center == nil { continue }
+          // An upper cabinet over a base one: the same spot seen from above, two things.
+          if o.bottomFt != nil && h.bottomFt != nil && abs((o.bottomFt ?? 0) - (h.bottomFt ?? 0)) > 1.5 { continue }
           let big: Double = max(o.widthFt, o.depthFt)
           let other: Double = max(h.widthFt, h.depthFt)
           let near: Double = max(1.5, min(big, other) / 2)

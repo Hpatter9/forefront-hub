@@ -17,6 +17,7 @@ struct SavedPart: Codable {
   var setId: String?
   var startedAt: Date
   var level: String? = nil
+  var partOf: UUID? = nil
 }
 
 /// The folder a running scan writes to: Documents/scans/<job>/unfinished/<start time>/, with a file per finished part
@@ -94,7 +95,7 @@ extension ScanStore {
     let files = FileManager.default
     let photoFolder = l.folder.appendingPathComponent("photos", isDirectory: true)
     var pieces: [CapturedPiece] = []
-    var setId: String?, level: String?
+    var setId: String?, level: String?, partOf: UUID?
     var unread = 0
     let names = ((try? files.contentsOfDirectory(atPath: l.folder.path)) ?? []).filter { $0.hasPrefix("part-") }.sorted()
     let already = Set(scan.rooms.flatMap { $0.pieces ?? [] })
@@ -103,6 +104,7 @@ extension ScanStore {
       if already.contains(p.id.uuidString) { continue }
       setId = setId ?? p.setId
       level = level ?? p.level
+      partOf = partOf ?? p.partOf
       pieces.append(CapturedPiece(id: p.id, room: p.room, notes: "", suggestedName: p.suggestedName, photos: p.photos, continues: p.continues, interrupted: p.interrupted))
     }
     // Photos of the part he was in the middle of go with the part before it.
@@ -127,7 +129,12 @@ extension ScanStore {
       if unread > 0 { return (s, "\(unread) part\(unread == 1 ? "" : "s") of that scan couldn't be read, so \(unread == 1 ? "it needs" : "they need") scanning again.") }
       return (s, ok ? (loose.isEmpty ? "✓ That scan is on the job." : "✓ Photos recovered.") : Self.fullPhone)
     }
-    let added = add(CaptureResult(pieces: pieces, house: nil, setId: setId, keptIn: unread == 0 ? l.folder : nil, photoFolder: photoFolder, level: level), to: s)
+    let had = Set(s.rooms.map(\.id))
+    var added = add(CaptureResult(pieces: pieces, house: nil, setId: setId, keptIn: unread == 0 ? l.folder : nil, photoFolder: photoFolder, level: level), to: s)
+    if let partOf, had.contains(partOf) {
+      for i in added.scan.rooms.indices where !had.contains(added.scan.rooms[i].id) { added.scan.rooms[i].partOf = partOf }
+      save(added.scan)
+    }
     guard unread > 0 else { return added }
     return (added.scan, added.note + " \(unread) part\(unread == 1 ? "" : "s") couldn't be read: compare the rooms with the house and scan what's missing.")
   }
@@ -245,7 +252,7 @@ extension ScanStore {
         visit.pieces = pieces.map(\.id)
         for p in pieces {
           let again = Measure.room(p.room, name: ""), outline = again.outline
-          if let i = s.rooms.firstIndex(where: { $0.pieces == nil && !outline.isEmpty && $0.outline == outline }) {
+          if let i = s.rooms.firstIndex(where: { $0.pieces == nil && !outline.isEmpty && ($0.scanned?.outline ?? $0.outline) == outline }) {
             s.rooms[i].pieces = [p.id]
             s.rooms[i].frame = visit.id
             // Without its level an upstairs room would look like it overlaps the one under it.
@@ -328,7 +335,10 @@ extension ScanStore {
       let title = i > 0 ? "\(what), earlier visit \(i)" : urls.reversed().filter { v in s.houses?.first { $0.model == v.lastPathComponent }?.level == level }.count > 1 ? "\(what), latest visit" : what
       let slug = level.map { $0.replacingOccurrences(of: "[^A-Za-z0-9]+", with: "-", options: .regularExpression).lowercased() }.map { "level-\($0)" } ?? "whole-house"
       let missing = old.contains(u.lastPathComponent) ? " (without the newest rooms)" : ""
-      out.append((url: u, file: i == 0 ? slug : "\(slug)-earlier-\(i)", title: title + missing, level: level))
+      let stem = i == 0 ? slug : "\(slug)-earlier-\(i)"
+      var name = stem, k = 2
+      while out.contains(where: { $0.file == name }) { name = "\(stem)-\(k)"; k += 1 }
+      out.append((url: u, file: name, title: title + missing, level: level))
     }
     return out
   }

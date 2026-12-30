@@ -114,3 +114,46 @@ it("doors and windows can be put right, taken out and added", () => {
   expect(more.windows[1]).toMatchObject({ kind: "window", widthFt: 3, center: [12, 5], along: [0, 1] });
   expect(more.netWallAreaSF).toBe(352 - 21 - 16 - 15);
 });
+
+it("a long, slightly crooked room and one joined from drifted parts still stretch as a whole", () => {
+  const lean = Math.tan((2 * Math.PI) / 180) * 30;
+  const r = room("Great Room", [[0, 0], [20, 0], [20 - lean, 30], [0, 30]]);
+  const f = Fixes.wallLength(r, 0, 21);
+  near(f.floorAreaSF - r.floorAreaSF, 30, 0.3);
+  near(f.walls[2].lengthFt - r.walls[2].lengthFt, 1, 0.06);
+  const parts = room("Great Room", rect(0, 0, 12, 16), { outline: [], partOutlines: [rect(0, 0, 12, 9), rect(0, 7, 11.1, 16)] });
+  near(Fixes.wallLength(parts, 0, 13).floorAreaSF - parts.floorAreaSF, 16, 0.3);
+});
+
+it("a length he typed stays when he fixes the wall across, and cabinets go with their wall", () => {
+  const r = room("Kitchen", rect(0, 0, 12, 10), { objects: [thing("storage", 11, 5, 10, 2, 3, 0, [0, 1]), thing("storage", 6, 1, 12, 2, 3, 0)] });
+  const f = Fixes.wallLength(Fixes.wallLength(r, 0, 12.5), 2, 12.4);
+  expect([f.walls[0].lengthFt, f.walls[2].lengthFt]).toEqual([12.5, 12.4]);
+  const g = Fixes.wallLength(r, 0, 13);
+  expect(g.objects.map((o: any) => o.center[0])).toEqual([12, 6]);
+});
+
+it("an island doesn't blur the count, and furniture across an open room isn't a cabinet", () => {
+  const run = [thing("storage", 6, 1, 12, 2, 3, 0), thing("stove", 3, 1, 2.5, 2, 3, 0), thing("refrigerator", 10.5, 1, 3, 2, 6, 0), thing("storage", 6, 8, 7, 3.5, 3, 0)];
+  near(Levels.cabinets(room("Kitchen", rect(0, 0, 14, 12), { objects: run }))[0], 13.5);
+  const open = [thing("storage", 3, 1, 5, 2, 3, 0), thing("sink", 3, 1, 2, 1.5, 0.7, 2.5), thing("storage", 7.6, 1, 4, 2, 3, 0), thing("storage", 11.7, 1, 4, 2, 3, 0), thing("storage", 24, 1, 6, 1.5, 2, 0)];
+  for (const name of ["Living Room", "Kitchen + Living Room"]) near(Levels.cabinets(room(name, rect(0, 0, 30, 14), { objects: open }))[0], 13);
+  const dresser = [thing("storage", 3, 1, 5, 1.5, 3, 0)];
+  for (const name of ["Bathroom closet", "Barbara's Bedroom"]) expect(Levels.cabinets(room(name, rect(0, 0, 10, 10), { objects: dresser }))).toEqual([]);
+  expect(Levels.cabinets(room("Wet Bar", rect(0, 0, 10, 10), { objects: dresser }))[0]).toBe(5);
+});
+
+it("uppers over the base cabinets are both kept when a big kitchen is joined from two parts", () => {
+  const base = thing("storage", 8, 1, 8, 2, 3, 0), upper = thing("storage", 8, 0.5, 8, 1, 2.5, 4.5);
+  for (const [a, b] of [[[base, upper], [upper, base]], [[base], [upper]], [[upper], [base]]]) {
+    const m = Spaces.merge([room("Kitchen", rect(0, 0, 16, 12), { objects: a }), room("Kitchen", rect(4, 0, 24, 12), { objects: b })]);
+    const c = Levels.cabinets({ ...m, name: "Kitchen" });
+    near(c[0], 8); near(c[1], 8);
+  }
+});
+
+it("names a narrow hall bent round a big house inside the hall", () => {
+  const hall: P[] = [[0, 0], [60, 0], [60, 3], [3, 3], [3, 60], [0, 60]];
+  const at = Levels.inner([hall]);
+  expect(Spaces.inside(at[0], at[1], hall)).toBe(true);
+});

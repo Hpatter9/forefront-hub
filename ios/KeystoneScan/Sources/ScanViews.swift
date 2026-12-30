@@ -327,7 +327,7 @@ struct JobScanView: View {
     }
     .alert("What is the level called?", isPresented: $typeLevel) {
       TextField("Third floor, garage…", text: $levelText)
-      Button("Start") { let l = levelText.trimmingCharacters(in: .whitespacesAndNewlines); if !l.isEmpty { start(l) } }
+      Button("Start") { let l = LevelPicker.tidy(levelText, scan?.levels ?? []); if !l.isEmpty { start(l) } }
       Button("Cancel", role: .cancel) {}
     }
     .confirmationDialog("\(again ?? "") is already scanned", isPresented: Binding(get: { again != nil }, set: { if !$0 { again = nil } }), titleVisibility: .visible, presenting: again) { l in
@@ -339,7 +339,7 @@ struct JobScanView: View {
       Button("Start scanning") { start(l) }
       Button("Not now", role: .cancel) {}
     } message: { _ in
-      Text("The last level is saved. Go there first, stand in the first room, then start.")
+      Text("Go there first, stand in the first room, then start.")
     }
     .confirmationDialog("Which level in 3D?", isPresented: $pickHouse, titleVisibility: .visible) {
       ForEach(Array((scan.map { store.houseModels($0) } ?? []).enumerated()), id: \.offset) { _, h in Button(h.title) { model = ShownModel(url: h.url, title: h.title) } }
@@ -366,8 +366,13 @@ struct JobScanView: View {
       JobPicker { j in picking = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { picked = j } }
     }
     .fullScreenCover(isPresented: $capturing) {
-      CaptureScreen(mode: captureMode, resume: captureMode == .house ? captureResume : nil, keepIn: store.unfinishedFolder(job.jobNumber), level: captureLevel) { result in
+      CaptureScreen(mode: captureMode, resume: captureMode == .house ? captureResume : nil, keepIn: store.unfinishedFolder(job.jobNumber), level: captureLevel, closetOf: closetOf) { result in
         capturing = false
+        if let result, result.pieces.isEmpty, let next = result.nextLevel {
+          status = "Nothing was measured on that level."
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { upNext = next }
+          return
+        }
         guard let result, !result.pieces.isEmpty else { closetOf = nil; return }
         if captureMode == .room, let id = closetOf { return keepCloset(result, of: id) }
         if captureMode == .room, let piece = result.pieces.first {
@@ -449,6 +454,7 @@ struct JobScanView: View {
   /// Rooms scanned before there were levels, all at once. Their house goes with them, so it can still be added to.
   private func setLevels(_ level: String) {
     guard var s = scan else { return }
+    store.migrateHouse(&s) // a house from the oldest format becomes a visit first, so it gets the level too
     for i in s.rooms.indices where s.rooms[i].level == nil { s.rooms[i].level = level }
     for i in (s.houses ?? []).indices where s.houses?[i].level == nil { s.houses?[i].level = level }
     s.refreshChecks(); store.save(s); scan = s
@@ -474,6 +480,11 @@ struct JobScanView: View {
         s.rooms[i] = new
         // A closet goes where its room goes.
         for k in s.rooms.indices where s.rooms[k].partOf == id && s.rooms[k].id != id { s.rooms[k].level = new.level }
+        // A visit goes by its rooms' level once they all agree, so carrying on with it and its 3D model do too.
+        for h in (s.houses ?? []).indices {
+          let id = s.houses?[h].id, on = s.rooms.filter { $0.frame != nil && $0.frame == id }.map(\.level)
+          if let first = on.first, on.allSatisfy({ $0 == first }) { s.houses?[h].level = first }
+        }
         s.refreshChecks(); store.save(s); scan = s
       }
     )

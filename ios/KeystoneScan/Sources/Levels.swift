@@ -103,6 +103,27 @@ enum Levels {
         }
       }
     }
+    if room > 0 { return best }
+    // A narrow hall bent round the house can fall between those spots: try just inside each side.
+    for poly in polys {
+      for i in 0..<poly.count {
+        let a = poly[i]
+        let b2 = poly[(i + 1) % poly.count]
+        let long: Double = max(0.000001, Spaces.distance(a, b2))
+        let nx: Double = -(b2[1] - a[1]) / long
+        let ny: Double = (b2[0] - a[0]) / long
+        for side in [1.0, -1.0] {
+          let x: Double = (a[0] + b2[0]) / 2 + nx * side
+          let y: Double = (a[1] + b2[1]) / 2 + ny * side
+          if !Spaces.inside(x, y, poly) { continue }
+          let free: Double = toSide([x, y], poly)
+          if free > room {
+            room = free
+            best = [x, y]
+          }
+        }
+      }
+    }
     return best
   }
 
@@ -110,18 +131,53 @@ enum Levels {
   // high it hangs tells a base from an upper.
 
   static let wetKinds = ["sink", "stove", "oven", "dishwasher", "refrigerator", "toilet", "washer dryer"]
-  static let wetNames = ["kitchen", "bath", "laundry", "pantry", "bar", "powder", "mudroom"]
+  static let wetNames = ["kitchen", "bath", "laundry", "pantry", "powder", "mudroom"]
 
-  /// A room where "storage" means cabinets, not furniture.
-  static func hasCabinets(_ r: RoomScan) -> Bool {
+  /// A room where every "storage" is a cabinet, going by its name.
+  static func isWet(_ r: RoomScan) -> Bool {
     let name = r.name.lowercased()
+    if name.contains("closet") || name.contains("+") { return false }
     for w in wetNames {
       if name.contains(w) { return true }
     }
+    return name == "bar" || name.contains("wet bar") || name.hasSuffix(" bar")
+  }
+
+  /// The gap between two boxes seen from above, in feet (0 when they touch).
+  static func gap(_ a: [[Double]], _ b: [[Double]]) -> Double {
+    if Spaces.overlap([a], [b]) > 0.01 { return 0 }
+    var best = 1000000.0
+    for p in a { best = min(best, toSide(p, b)) }
+    for p in b { best = min(best, toSide(p, a)) }
+    return best
+  }
+
+  /// Which of a room's things are cabinets. In a kitchen, bath or laundry every "storage" is one. Anywhere else (a
+  /// kitchen open to the living room) only those by a sink or appliance, and the ones joined on to them: not the TV
+  /// stand across the room.
+  static func cabinetThings(_ r: RoomScan) -> [Bool] {
+    let all = isWet(r)
+    var out: [Bool] = []
     for o in r.objects {
-      if wetKinds.contains(o.kind) { return true }
+      var yes = false
+      if o.kind == "storage" && o.center != nil {
+        if all { yes = true }
+        for f in r.objects {
+          if !yes && wetKinds.contains(f.kind) && f.center != nil && gap(box(o), box(f)) < 5 { yes = true }
+        }
+      }
+      out.append(yes)
     }
-    return false
+    for _ in 0..<r.objects.count {
+      for i in 0..<r.objects.count {
+        let o = r.objects[i]
+        if out[i] || o.kind != "storage" || o.center == nil { continue }
+        for j in 0..<r.objects.count {
+          if out[j] && gap(box(o), box(r.objects[j])) < 1 { out[i] = true }
+        }
+      }
+    }
+    return out
   }
 
   /// A thing's length along the wall and its depth. (Now and then the scanner has them the other way round; a cabinet
@@ -146,33 +202,35 @@ enum Levels {
 
   /// Feet along a run of cabinets, less what is counted twice (the corner of an L) and what stands in it (`cut`).
   static func runFeet(_ things: [RoomScan.Thing], _ cut: [[[Double]]]) -> Double {
+    // Each one counts for the floor it adds to those before it, so a deep island doesn't blur the rest.
     var feet = 0.0
-    var apart = 0.0
-    var boxes: [[[Double]]] = []
+    var seen = cut
+    var before: Double = cut.count == 0 ? 0 : Spaces.unionArea(cut)
     for o in things {
-      feet += size(o)[0]
-      apart += o.widthFt * o.depthFt
-      boxes.append(box(o))
+      seen.append(box(o))
+      let now: Double = Spaces.unionArea(seen)
+      feet += size(o)[0] * (now - before) / max(0.01, o.widthFt * o.depthFt)
+      before = now
     }
-    if apart <= 0 { return 0 }
-    let net: Double = Spaces.unionArea(boxes) - (cut.count == 0 ? 0 : Spaces.overlap(boxes, cut))
-    return feet * max(0, net) / apart
+    return feet
   }
 
   /// [base LF, upper LF, full-height LF, countertop SF], or nothing when the room has no cabinets the scanner saw (or was
   /// scanned before it kept how high things hang). The counter runs over the base cabinets and a dishwasher, and stops
   /// at a range, a refrigerator and a full-height unit.
   static func cabinets(_ r: RoomScan) -> [Double] {
-    if !hasCabinets(r) { return [] }
+    let mine = cabinetThings(r)
     var base: [RoomScan.Thing] = []
     var upper: [RoomScan.Thing] = []
     var tall: [RoomScan.Thing] = []
     var stands: [[[Double]]] = []
     var washers: [[[Double]]] = []
-    for o in r.objects {
+    for i in 0..<r.objects.count {
+      let o = r.objects[i]
       if o.bottomFt == nil || o.center == nil || o.along == nil { continue }
       let bottom = o.bottomFt ?? 0
       if o.kind == "storage" {
+        if !mine[i] { continue }
         if bottom >= 3 {
           upper.append(o)
         } else if bottom + o.heightFt > 5.5 {

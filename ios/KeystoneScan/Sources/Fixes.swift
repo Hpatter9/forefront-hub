@@ -30,6 +30,7 @@ enum Fixes {
     if w.curved == true {
       var bent = w
       bent.lengthFt = Spaces.round2(feet)
+      bent.typed = true
       if w.areaSF != nil { bent.areaSF = Spaces.round1((w.areaSF ?? 0) * feet / max(0.1, w.lengthFt)) }
       out.walls[i] = bent
       out.perimeterLF = Spaces.round1(r.perimeterLF + feet - w.lengthFt)
@@ -37,8 +38,9 @@ enum Fixes {
     }
     let d = Spaces.run(w)
     let more: Double = feet - w.lengthFt
-    // Everything level with the wall's far end, or past it, moves.
-    let edge: Double = d[2] - min(0.75, d[2] / 2)
+    // Everything level with the wall's far end, or past it, moves. The parts of a big room can be a foot out of line.
+    let near: Double = r.partOutlines == nil ? 0.75 : 1.1
+    let edge: Double = d[2] - min(near, d[2] / 2)
     var around = r.perimeterLF
     for k in 0..<r.walls.count {
       let old = r.walls[k]
@@ -49,7 +51,8 @@ enum Fixes {
         let grew: Double = Spaces.run(v)[2] - Spaces.run(old)[2]
         if k == i {
           v.lengthFt = Spaces.round2(feet)
-        } else if abs(grew) > 0.005 {
+          v.typed = true
+        } else if abs(grew) > 0.005 && old.typed != true {
           v.lengthFt = Spaces.round2(max(0.1, old.lengthFt + grew))
         }
         if old.areaSF != nil { v.areaSF = Spaces.round1((old.areaSF ?? 0) * v.lengthFt / max(0.1, old.lengthFt)) }
@@ -84,7 +87,14 @@ enum Fixes {
     var things: [RoomScan.Thing] = []
     for o in r.objects {
       var t = o
-      if o.center != nil { t.center = moved(o.center ?? [0, 0], w.start, d, edge, more) }
+      if o.center != nil {
+        // A cabinet or tub against that wall goes with it; one that fills the whole wall stays where it starts.
+        let c = o.center ?? [0, 0]
+        let a = o.along ?? [1, 0]
+        let reach: Double = abs(Spaces.dot(a, d)) * o.widthFt / 2 + abs(a[0] * d[1] - a[1] * d[0]) * o.depthFt / 2
+        let at: Double = Spaces.along(c, w.start, d)
+        if at + reach >= edge && at - reach >= 0.75 { t.center = [Spaces.round2(c[0] + d[0] * more), Spaces.round2(c[1] + d[1] * more)] }
+      }
       things.append(t)
     }
     out.objects = things
@@ -93,7 +103,9 @@ enum Fixes {
 
   static func moved(_ p: [Double], _ from: [Double], _ d: [Double], _ edge: Double, _ more: Double) -> [Double] {
     if p.count < 2 { return p }
-    if Spaces.along(p, from, d) < edge { return p }
+    // Far from the wall a corner of a slightly crooked room falls a little short.
+    let slack: Double = max(0, 0.08 * abs(Spaces.across(p, from, d)) - 0.75)
+    if Spaces.along(p, from, d) < edge - slack { return p }
     return [Spaces.round2(p[0] + d[0] * more), Spaces.round2(p[1] + d[1] * more)]
   }
 

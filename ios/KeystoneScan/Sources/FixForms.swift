@@ -188,6 +188,12 @@ struct LevelPicker: View {
 
   static func choices(_ has: [String]) -> [String] { Levels.usual + has.filter { !$0.isEmpty && !Levels.usual.contains($0) } }
 
+  /// What he typed, or the level it already is when only the capitals differ.
+  static func tidy(_ typed: String, _ has: [String]) -> String {
+    let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+    return choices(has).first { $0.caseInsensitiveCompare(t) == .orderedSame } ?? t
+  }
+
   var body: some View {
     Menu {
       ForEach(Self.choices(has), id: \.self) { l in Button(l) { level = l } }
@@ -204,7 +210,7 @@ struct LevelPicker: View {
     }
     .alert("What is the level called?", isPresented: $typing) {
       TextField("Third floor, garage…", text: $name)
-      Button("Save") { let n = name.trimmingCharacters(in: .whitespacesAndNewlines); if !n.isEmpty { level = n } }
+      Button("Save") { let n = Self.tidy(name, has); if !n.isEmpty { level = n } }
       Button("Cancel", role: .cancel) {}
     }
   }
