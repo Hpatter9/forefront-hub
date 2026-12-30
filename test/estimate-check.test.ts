@@ -118,6 +118,17 @@ describe("the check knows the skill's own rules", () => {
     expect(check(line({ unit_price: today }))).toMatchObject({ pricesOk: 1, findings: [] });
   });
 
+  it("takes an ITEL price with the list's installation at today's price", () => {
+    const { list } = minimum(), up = raisedBy(list);
+    const install = readFileSync(path.join(SKILL, "references", "xactimate_prices.csv"), "utf8").split("\n").find((l) => /^R&R Carpet - per specs from independent carpet analysis,/i.test(l) && l.includes(list))!.split(",");
+    const itel = [{ material: "Carpet", unitPrice: 30, unit: install[1], file: "files/ITEL/x.pdf", includesInstall: "no" as const }];
+    const priced = (p: number) => check({ description: install[0], quantity: 10, unit: install[1], unit_price: Math.round(p * 100) / 100, price_source: "itel" }, itel);
+    const labor = Number(install[2]);
+    expect(priced(30 + labor * up).pricesOk).toBe(1);
+    expect(priced(30 + labor).pricesOk).toBe(1);
+    expect(priced(30 + labor * up + 5).pricesOk).toBe(0);
+  });
+
   it("points out the price book's old labor minimum when the list has one", () => {
     const f = check(line({ description: "Electrical labor minimum", unit_price: 163.13, price_source: "price_book" })).findings;
     expect(f).toEqual([expect.objectContaining({ level: "look", what: expect.stringMatching(/old labor minimum.*electrical - labor minimum/) })]);

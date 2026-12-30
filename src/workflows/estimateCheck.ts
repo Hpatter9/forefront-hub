@@ -86,12 +86,12 @@ function priceFiles(skillDir: string) {
       }
     }
   }
-  // Prices off newer estimates (price_updates.csv) count as that city's list too.
+  // Prices off newer estimates (price_updates.csv) count as that city's list too, once they're newer than the list.
   if (existsSync(u)) {
     const [head, ...rows] = parseCsv(readFileSync(u, "utf8"));
     const c = (n: string) => head.indexOf(n);
     for (const r of rows) for (const [name, items] of list)
-      if (r[c("price_list")]?.split("_")[0] === name.split("_")[0] && Number(r[c("price")]) > 0) push(items, key(r[c("description")], r[c("unit")] ?? ""), Number(r[c("price")]));
+      if (r[c("price_list")]?.split("_")[0] === name.split("_")[0] && listMonth(r[c("price_list")]) > listMonth(name) && Number(r[c("price")]) > 0) push(items, key(r[c("description")], r[c("unit")] ?? ""), Number(r[c("price")]));
   }
   prices = { dir: skillDir, stamp, list, book };
   return prices;
@@ -101,12 +101,16 @@ const money = (n: number) => `$${n.toFixed(2)}`;
 const near = (a: number, b: number[]) => b.some((x) => Math.abs(a - x) < 0.011);
 /** How far the skill has raised a list's prices by now: 0.2% for each month since the list came out, 12 at most. */
 export function raisedBy(list: string, now = new Date()): number {
+  const at = listMonth(list);
+  return at < 0 ? 1 : 1.002 ** Math.min(12, Math.max(0, now.getFullYear() * 12 + now.getMonth() - at));
+}
+/** The month a price list is for, counted in months ("CODE8X_OCT26"); -1 when its name has none. */
+function listMonth(list: string): number {
   const m = list.match(/_(?:\d\d)?([A-Z]{3})(\d{2})$/), at = m ? ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"].indexOf(m[1]) : -1;
-  if (!m || at < 0) return 1;
-  return 1.002 ** Math.min(12, Math.max(0, (now.getFullYear() - 2000 - Number(m[2])) * 12 + now.getMonth() - at));
+  return m && at >= 0 ? (2000 + Number(m[2])) * 12 + at : -1;
 }
 // A price is the list's when it is at the printed one, at today's, or between (priced some day since the list came out).
-const nearList = (a: number, b: number[], list: string) => b.some((x) => a > x - 0.011 && a < x * raisedBy(list) + 0.011);
+const nearList = (a: number, b: number[], list: string) => b.length > 0 && a > Math.min(...b) - 0.011 && a < Math.max(...b) * raisedBy(list) + 0.011;
 const says = (b: number[]) => [...new Set(b)].map(money).join(" or ");
 
 interface Item { checked?: string; description?: string; note?: string; quantity?: number; unit?: string; unit_price?: number; price_source?: string; trade?: string }
@@ -143,14 +147,15 @@ const LAB = /\bspecs from ind/i;
 const words = (s: string) => s.toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 3);
 /**
  * The unit prices an ITEL line can have, per the line's own unit: the report's price, or (unless the report's price
- * already includes installation) that plus the list's install-only item for the same material. Looked up, not decided.
+ * already includes installation) that plus the list's install-only item for the same material, from the list's printed
+ * price ([0]) to today's ([1]). Looked up, not decided.
  */
-function itelPrices(line: string, unit: string, r: ItelFact, list: Map<string, number[]>): number[] {
+function itelPrices(line: string, unit: string, r: ItelFact, list: Map<string, number[]>, raise: number): [number, number][] {
   if (r.unitPrice == null) return [];
   const per = (u: string) => (/^(sy|sq\.? ?y|square y)/i.test(u.trim()) ? "SY" : /^(sf|sq\.? ?f|square f)/i.test(u.trim()) ? "SF" : u.trim().toUpperCase());
   const from = per(r.unit), to = per(unit);
   const report = from === "SY" && to === "SF" ? r.unitPrice / 9 : from === "SF" && to === "SY" ? r.unitPrice * 9 : r.unitPrice;
-  if (r.includesInstall === "yes") return [report];
+  if (r.includesInstall === "yes") return [[report, report]];
   const both = /^r&r\b/i.test(line.trim()), about = new Set([...words(r.material), ...words(line)]);
   const install = [...list].flatMap(([k, v]) => {
     const [name, u] = k.split("|");
@@ -158,7 +163,8 @@ function itelPrices(line: string, unit: string, r: ItelFact, list: Map<string, n
     if (!LAB.test(name) || /^remove\b/.test(name) || (!both && /^r&r\b/.test(name)) || !words(what).some((w) => about.has(w))) return [];
     return per(u) === to ? v : per(u) === "SF" && to === "SY" ? v.map((x) => x * 9) : [];
   });
-  return [report, ...install.map((x) => report + x)];
+  // (The skill rounds the raised price per SF before it is made a price per SY, so up to 5 cents either way there.)
+  return [[report, report], ...install.map((x): [number, number] => [report + x, report + x * raise + (raise > 1 && to === "SY" ? 0.045 : 0)])];
 }
 
 /**
@@ -169,6 +175,7 @@ function itelPrices(line: string, unit: string, r: ItelFact, list: Map<string, n
 export function checkFacts(hub: Hub, est: Estimate, reports: ItelFact[] = [], bySkill = false): Pick<EstimateCheck, "lines" | "pricesOk" | "findings"> {
   const p = priceFiles(hub.cfg.skillDir);
   const list = p.list.get(est.price_list ?? "") ?? new Map<string, number[]>();
+  const raise = raisedBy(est.price_list ?? ""), within = (a: number, b: [number, number][]) => b.some(([lo, hi]) => a > lo - 0.011 && a < hi + 0.011);
   const all: (Finding & { extra?: boolean })[] = [];
   // A line the estimator has looked at and explained ("checked") is worth a look, not wrong: the skill's own rule.
   let checked = false;
@@ -199,9 +206,9 @@ export function checkFacts(hub: Hub, est: Estimate, reports: ItelFact[] = [], by
       if (it.price_source === "xactimate") { pricesOk++; }
       else if (it.price_source === "itel") {
         const prices = itel.map((r) => r.unitPrice).filter((x): x is number => x != null);
-        const fits = itel.flatMap((r) => itelPrices(d, u, r, list));
+        const fits = itel.flatMap((r) => itelPrices(d, u, r, list, raise));
         if (!reports.length) all.push({ extra: true, level: checked ? "look" : "wrong", where, what: `${tag} says it's priced from an ITEL report, but there's no ITEL report on the job.` });
-        else if (near(price, fits)) pricesOk++;
+        else if (within(price, fits)) pricesOk++;
         else if (unread.length) all.push({ extra: true, level: "look", where, what: `${tag} is priced from an ITEL report (${money(price)}), and Keystone hasn't read ${unread.join(", ")} yet. Check the price against the PDF.` });
         else if (prices.length) all.push({ extra: true, level: "look", where, what: `${tag} is priced ${money(price)} "per ITEL", but the job's ITEL report${prices.length === 1 ? " says" : "s say"} ${says(prices)}${fits.length > prices.length ? ", and that plus the list's installation doesn't come to it either" : ""}. Check the unit (per SY vs per SF) and whether it includes installation.` });
         else pricesOk++;
@@ -237,7 +244,7 @@ export function checkFacts(hub: Hub, est: Estimate, reports: ItelFact[] = [], by
     checked = false;
     // A material an ITEL report covers, priced some other way.
     for (const it of s.items ?? []) {
-      if (it.price_source === "itel" || it.price_source === "xactimate" || it.checked || itel.some((r) => near(Number(it.unit_price), itelPrices(String(it.description ?? ""), String(it.unit ?? ""), r, list))) || /^remove|^r&r? |detach/i.test(String(it.description ?? ""))) continue;
+      if (it.price_source === "itel" || it.price_source === "xactimate" || it.checked || itel.some((r) => within(Number(it.unit_price), itelPrices(String(it.description ?? ""), String(it.unit ?? ""), r, list, raise))) || /^remove|^r&r? |detach/i.test(String(it.description ?? ""))) continue;
       const d = String(it.description ?? "").toLowerCase();
       const r = itel.find((x) => { const words = x.material.toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 4); return words.length > 0 && words.every((w) => d.includes(w)); });
       if (r) all.push({ extra: true, level: "look", where, what: `${where}: ${it.description} isn't priced from the ITEL report for ${r.material} (${r.file.split("/").pop()}). If the report covers this room, the skill's ITEL rule applies.` });

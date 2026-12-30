@@ -80,7 +80,7 @@ export async function correctFromNewerEstimates(hub: Hub, o: { force?: boolean; 
     const s = load(hub);
     s.newerAt = new Date(r.ok ? now : now - 6 * 864e5).toISOString(); // didn't finish: tomorrow
     save(hub, s);
-    if (!r.ok) return /invalid choice/i.test(r.out) ? null : `Couldn't read newer Xactimate prices: ${r.out.split("\n").slice(-1)[0]}`;
+    if (!r.ok) return /invalid choice/i.test(r.out) ? null : `Couldn't read newer Xactimate prices: ${r.out.trim().split("\n").at(-1) || "it ran out of time and carries on from there tomorrow"}`;
     return r.out;
   } finally { reading = false; }
 }
