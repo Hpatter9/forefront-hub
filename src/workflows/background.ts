@@ -101,5 +101,7 @@ export async function syncAll(hub: Hub, opts: { mine?: boolean; concurrency?: nu
   }
   // Texts from the iPhone backup, when that's turned on: filed to their jobs after the jobs are fresh.
   if (hub.texts.kind !== "off") await syncTexts(hub).catch((e) => out.errors.push({ jobNumber: 0, error: `Texts: ${(e as Error).message}` }));
+  // Door and lockbox codes in new texts, offered for Homebase on one card (waits in To review; not awaited).
+  if (hub.texts.kind !== "off") void import("./textCodes.js").then((m) => m.offerTextCodes(hub)).catch((e) => hub.say(`Codes in texts: ${(e as Error).message}`));
   return out;
 }
