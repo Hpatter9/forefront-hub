@@ -13,7 +13,7 @@ Replace or add in CLAUDE.md:
 - Typed job names on cards go through `src/workflows/jobPick.ts` (label, number or name). If any part isn't understood or fits two jobs, write nothing and ask again.
 - Homebase team: jobs skipped or refused are remembered per job (`skipped` in team-fix.json) until their team changes.
 - Project hand-off: tracked by job (office+<job#> copy, else Keystone's draft record). The customer's address counts only when it can't be another of their jobs (replaces "never repeated, by the homeowner's address"). Unclear ones and drafts Hunter deleted are made only from 'Draft it now' (POST /api/handoffs/check {job}). If Gmail can't be searched, nothing is drafted.
-- DocuSketch links need the job's house number in the project name. Access codes cleared in Homebase clear here too.
+- DocuSketch links need the job's house number in the project name. Access codes cleared in Homebase clear here too. The access notes are written as `accessNotes` and read back as `otherAccessNotes` (`accessOf`, `readField`, app.js `ACCESS_AS`); they show under Site access, on the job card and on the phone.
 - Homebase API: every proposal or stage write has its own Idempotency-Key, reused only for a retry of the same write within 10 minutes of getting no answer.
 
 ## Email

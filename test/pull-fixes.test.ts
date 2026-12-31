@@ -10,6 +10,8 @@ describe("pulling a job from Homebase", () => {
     const j = homebase.jobs.find((x) => x.jobNumber === 9001)!;
     j.access = accessOf({ lockboxCode: "4471", gateCode: "#1", pets: "dog" });
     expect((await pullJob(hub, 9001)).access).toEqual({ lockboxCode: "4471", gateCode: "#1", pets: "dog" });
+    j.access = accessOf({ platform: { access: { gateCode: null, otherAccessNotes: "Side door" } } });
+    expect((await pullJob(hub, 9001)).access).toEqual({ accessNotes: "Side door" });
     j.access = accessOf({ lockboxCode: "", gateCode: null, pets: "dog" });
     expect((await pullJob(hub, 9001)).access).toEqual({ pets: "dog" });
   });

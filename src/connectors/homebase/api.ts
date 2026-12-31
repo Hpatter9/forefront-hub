@@ -350,9 +350,10 @@ export function jobAccount(p: any): any | null {
 /** The Property & access fields, wherever this Homebase keeps them on the job read. */
 export function accessOf(p: any): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const k of ["lockboxCode", "gateCode", "alarm", "parking", "pets"]) {
+  for (const k of ["lockboxCode", "gateCode", "accessNotes", "alarm", "parking", "pets"]) {
     for (const where of [p, p.brief, p.platform, p.platform?.access, p.access]) {
-      const v = where?.[k];
+      // (Written as accessNotes, read back as otherAccessNotes.)
+      const v = where?.[k] ?? (k === "accessNotes" ? where?.otherAccessNotes : undefined);
       if (v !== undefined && v !== null && String(v).trim()) { out[k] = String(v).trim(); break; }
     }
   }

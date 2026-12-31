@@ -36,6 +36,7 @@ describe("editing Homebase fields", () => {
 
   it("reads a field wherever the job read keeps it", () => {
     expect(readField({ brief: { claimNumber: "A1" }, money: { proposalAmount: 5 }, platform: { access: { gateCode: "9" } } }, "gateCode")).toBe("9");
+    expect(readField({ platform: { access: { otherAccessNotes: "Side door" } } }, "accessNotes")).toBe("Side door");
     expect(readField({ money: { proposalAmount: 5 } }, "proposalAmount")).toBe(5);
   });
 });

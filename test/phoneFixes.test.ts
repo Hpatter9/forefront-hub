@@ -147,6 +147,15 @@ describe("codes with weak or no signal, and old cards", () => {
   });
 });
 
+describe("access notes", () => {
+  it("come from Homebase's otherAccessNotes, on the job page and with a lockbox question", async () => {
+    const p = phone({ access: { lockboxCode: null, gateCode: null, otherAccessNotes: "Key under the mat" } });
+    expect((await p.k.getJob(6001)).access).toEqual({ accessNotes: "Key under the mat" });
+    expect((await p.k.quick("lockbox for Forbes")).text).toContain("Access notes: Key under the mat");
+    expect((await p.k.quick("what are the access codes for Forbes")).text).toBe("Forbes (412 Maple St)\nAccess notes: Key under the mat");
+  });
+});
+
 describe("job pages from the phone", () => {
   it("has the card's codes, people and notes with no signal, then Homebase's own once read", async () => {
     const p = phone({ store: cards([card(6001, { access: { lockboxCode: "1111", gateCode: "#9" }, syncedAt: "2026-12-21T14:40:00Z", people: [{ name: "Dana Forbes", role: "Homeowner", phone: "303-555-0100 ext. 4471", email: "" }], teamNotes: ["2026-12-18 Pat Example: Dried out: tile next"] })]) });

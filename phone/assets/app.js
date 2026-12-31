@@ -110,18 +110,20 @@
       keepPage(job);
       return job;
     }
-    const ACCESS = ["lockboxCode", "gateCode", "alarm", "parking", "pets"];
+    const ACCESS = ["lockboxCode", "gateCode", "accessNotes", "alarm", "parking", "pets"];
+    /** Homebase takes the access notes as "accessNotes" and gives them back as "otherAccessNotes". */
+    const ACCESS_AS = { accessNotes: ["accessNotes", "otherAccessNotes"] };
     /** Lockbox, gate, alarm, parking, pets from a job read. A read that carries a lockbox or gate field, or an access
      *  block, is the whole answer; otherwise a code it doesn't mention keeps the saved one, with the saved date. */
     function mergeAccess(p, saved, at) {
       const places = [p, p.brief, p.platform, p.platform?.access, p.access].filter((x) => x && typeof x === "object");
-      const whole = places.some((x) => "lockboxCode" in x || "gateCode" in x) || [p.platform?.access, p.access].some((x) => x && typeof x === "object" && ACCESS.some((k) => k in x));
+      const whole = places.some((x) => "lockboxCode" in x || "gateCode" in x) || [p.platform?.access, p.access].some((x) => x && typeof x === "object" && ACCESS.some((k) => (ACCESS_AS[k] || [k]).some((as) => as in x)));
       const access = {};
       let kept = false;
       for (const k of ACCESS) {
-        const v = places.map((x) => x[k]).find((x) => x != null && String(x).trim());
+        const v = places.flatMap((x) => (ACCESS_AS[k] || [k]).map((as) => x[as])).find((x) => x != null && String(x).trim());
         if (v != null) access[k] = String(v).trim();
-        else if (!whole && saved?.access?.[k] && !places.some((x) => k in x)) { access[k] = saved.access[k]; kept = true; }
+        else if (!whole && saved?.access?.[k] && !places.some((x) => (ACCESS_AS[k] || [k]).some((as) => as in x))) { access[k] = saved.access[k]; kept = true; }
       }
       return { access, accessAsOf: kept ? saved.accessAsOf || "" : at };
     }
@@ -660,12 +662,12 @@
 
     /** What a question about a job is asking for. */
     const JOB_FACTS = [
-      { rx: /\b(lock ?box|key ?box|combo|combination)\b/i, keys: ["lockboxCode"], label: "Lockbox" },
-      { rx: /\bgate\b/i, keys: ["gateCode"], label: "Gate code" },
+      { rx: /\b(lock ?box|key ?box|combo|combination)\b/i, keys: ["lockboxCode"], notes: true, label: "Lockbox" },
+      { rx: /\bgate\b/i, keys: ["gateCode"], notes: true, label: "Gate code" },
       { rx: /\balarm\b/i, keys: ["alarm"], label: "Alarm" },
       { rx: /\bparking\b|\bwhere (?:do|can|should) (?:i|we) park\b/i, keys: ["parking"], label: "Parking" },
       { rx: /\b(pets?|dogs?|cats?)\b/i, keys: ["pets"], label: "Pets" },
-      { rx: /\b(access|get in|entry|codes)\b/i, keys: ["lockboxCode", "gateCode", "alarm", "parking", "pets"], label: "Access" },
+      { rx: /\b(access|get in|entry|codes)\b/i, keys: ACCESS, label: "Access" },
       { rx: /\b(address|where is|where's|wheres|location|directions)\b/i, keys: ["address"], label: "Address" },
       { rx: /\b(stage|status)\b/i, keys: ["stage"], label: "Stage" },
       { rx: /\bclaim\b/i, keys: ["claimNumber", "carrier"], label: "Claim" },
@@ -683,7 +685,7 @@
       const r = await hb("GET", `/projects/${id}`);
       return r.project || r;
     }
-    const pickField = (raw, key) => { for (const p of [raw, raw.brief, raw.money, raw.loss, raw.platform, raw.platform?.access, raw.access, raw.people]) if (p && p[key] != null && p[key] !== "") return p[key]; return null; };
+    const pickField = (raw, key) => { for (const as of ACCESS_AS[key] || [key]) for (const p of [raw, raw.brief, raw.money, raw.loss, raw.platform, raw.platform?.access, raw.access, raw.people]) if (p && p[as] != null && p[as] !== "") return p[as]; return null; };
     const OLD_CARD = 3 * 3600e3;
     async function quickJobFact(t, picked) {
       if (ACTION.test(t.replace(/\b(e-?mail|phone|number|text)\b(?=.*\b(for|of)\b)/gi, ""))) return null;
@@ -740,11 +742,14 @@
         }
         if (k === "projectManager") { const pm = raw.people?.projectManager || raw.projectManager; if (!pm) missing = true; lines.push(pm || "No project manager on the job yet."); continue; }
         const v = pickField(raw, k);
-        const label = { lockboxCode: "Lockbox", gateCode: "Gate code", alarm: "Alarm", parking: "Parking", pets: "Pets", claimNumber: "Claim #", carrier: "Carrier", proposalAmount: "Proposal", contractAmount: "Contract" }[k] || k;
+        const label = { lockboxCode: "Lockbox", gateCode: "Gate code", accessNotes: "Access notes", alarm: "Alarm", parking: "Parking", pets: "Pets", claimNumber: "Claim #", carrier: "Carrier", proposalAmount: "Proposal", contractAmount: "Contract" }[k] || k;
         const shown = v == null ? null : /Amount$/.test(k) ? usd(v) : typeof v === "object" ? v.name || "" : String(v);
         if (shown) lines.push(fact.keys.length > 1 ? `${label}: ${shown}` : shown);
         else { missing = true; if (fact.keys.length === 1) lines.push(`No ${label.toLowerCase()} in Homebase for this job.`); }
       }
+      // (How to get in is often only in the access notes: they come along with a lockbox or gate answer.)
+      const more = fact.notes && pickField(raw, "accessNotes");
+      if (more) lines.push(`Access notes: ${more}`);
       // (Asked for all the codes, one that's blank isn't a missing answer.)
       return { lines, missing: fact.keys.length > 1 ? !lines.length : missing };
     }

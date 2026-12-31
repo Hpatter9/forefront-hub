@@ -1794,7 +1794,7 @@ function renderOverview(el) {
       <div class="side">
         <div class="card"><h3>Team</h3><dl>${row("Estimator", esc(h.people?.estimator))}${row("Project manager", esc(h.people?.projectManager))}${row("Owner", esc(h.people?.owner))}</dl></div>
         <div class="card"><h3>Site access ${pen}</h3>
-          ${f.lockboxCode || f.gateCode || f.parking || f.alarm || f.pets ? `<dl>${f.lockboxCode ? row("Lockbox", esc(f.lockboxCode)) : ""}${f.gateCode ? row("Gate code", esc(f.gateCode)) : ""}${f.alarm ? row("Alarm", esc(f.alarm)) : ""}${f.pets ? row("Pets", esc(f.pets)) : ""}${f.parking ? row("Parking", esc(f.parking)) : ""}</dl>` : `<p class="muted" style="margin:0 0 8px">No lockbox, gate code or parking noted.</p>`}
+          ${f.lockboxCode || f.gateCode || f.accessNotes || f.parking || f.alarm || f.pets ? `<dl>${f.lockboxCode ? row("Lockbox", esc(f.lockboxCode)) : ""}${f.gateCode ? row("Gate code", esc(f.gateCode)) : ""}${f.accessNotes ? row("Access notes", `<span style="white-space:pre-wrap">${esc(f.accessNotes)}</span>`) : ""}${f.alarm ? row("Alarm", esc(f.alarm)) : ""}${f.pets ? row("Pets", esc(f.pets)) : ""}${f.parking ? row("Parking", esc(f.parking)) : ""}</dl>` : `<p class="muted" style="margin:0 0 8px">No lockbox, gate code or parking noted.</p>`}
           <dl>${row("Photos", l?.companycamProjectId ? `<a href="#" data-sub="photos">View photos</a> · <a href="https://app.companycam.com/projects/${esc(l.companycamProjectId)}" target="_blank" rel="noopener">Open in CompanyCam</a>` : "")}</dl></div>
         ${f.pmNotes ? `<div class="card"><h3>PM notes ${pen}</h3><div style="white-space:pre-wrap">${esc(f.pmNotes)}</div></div>` : ""}
       </div>

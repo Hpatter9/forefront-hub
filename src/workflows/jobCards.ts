@@ -97,7 +97,7 @@ const usd = (n: number | null | undefined) => (n == null ? "" : `$${n.toLocaleSt
 
 export function cardText(c: JobCard): string {
   const line = (k: string, v: string | null | undefined): string | null => (v ? `- ${k}: ${v}` : null);
-  const access = Object.entries({ Lockbox: c.access.lockboxCode, "Gate code": c.access.gateCode, Alarm: c.access.alarm, Parking: c.access.parking, Pets: c.access.pets })
+  const access = Object.entries({ Lockbox: c.access.lockboxCode, "Gate code": c.access.gateCode, "Access notes": c.access.accessNotes?.replace(/\s*\n\s*/g, " "), Alarm: c.access.alarm, Parking: c.access.parking, Pets: c.access.pets })
     .map(([k, v]) => line(k, v))
     .filter((x): x is string => !!x);
   const lines: (string | null)[] = [

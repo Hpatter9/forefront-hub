@@ -56,7 +56,8 @@ export const FIELDS: FieldDef[] = [
 export function readField(raw: Record<string, any>, key: string): unknown {
   const places = [raw, raw.brief, raw.money, raw.loss, raw.platform, raw.platform?.access, raw.platform?.funding, raw.people];
   for (const p of places) if (p && p[key] !== undefined && p[key] !== null) return p[key];
-  return null;
+  // Homebase takes the access notes as accessNotes and gives them back as otherAccessNotes.
+  return key === "accessNotes" ? readField(raw, "otherAccessNotes") : null;
 }
 
 export function display(v: unknown): string {

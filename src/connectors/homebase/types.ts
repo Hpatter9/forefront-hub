@@ -73,7 +73,7 @@ export interface ContractState {
   fields: string[];
 }
 
-export interface JobAccess { lockboxCode?: string; gateCode?: string; alarm?: string; parking?: string; pets?: string }
+export interface JobAccess { lockboxCode?: string; gateCode?: string; accessNotes?: string; alarm?: string; parking?: string; pets?: string }
 
 /** One post on a job's Notes tab: Forefront's internal conversation about the job. */
 export interface HbNote {

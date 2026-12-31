@@ -32,7 +32,7 @@ export function customerFor(hb: Pick<JobDetail, "contacts" | "account">): { cust
   };
 }
 
-const ACCESS_KEYS: (keyof JobAccess)[] = ["lockboxCode", "gateCode", "alarm", "parking", "pets"];
+const ACCESS_KEYS: (keyof JobAccess)[] = ["lockboxCode", "gateCode", "accessNotes", "alarm", "parking", "pets"];
 
 /** A company's name for lists: without "LLC", "Inc." and the like. */
 export function shortCompany(name: string): string {
@@ -74,7 +74,7 @@ export async function pullJob(hub: Hub, jobNumber: number, opts: { quiet?: boole
     dateOfLoss: keep(hb.dateOfLoss, prior?.dateOfLoss) ?? "",
     companycamProjectId: prior?.companycamProjectId || hb.picturesLink?.match(/companycam\.com\/projects\/(\d+)/)?.[1] || undefined,
     insurance: prior?.insurance !== "unknown" && prior?.insurance ? prior.insurance : hb.claimNumber || adjuster ? "claim" : "unknown",
-    // All five each time: a code cleared in Homebase (null) is cleared here too, so an old one never lingers.
+    // All of them each time: a code cleared in Homebase (null) is cleared here too, so an old one never lingers.
     ...(hb.access ? { access: Object.fromEntries(ACCESS_KEYS.map((k) => [k, hb.access![k] || null])) } : {}),
     ...(hb.contract ? { contract: { signedAt: hb.contract.signedAt ?? "", depositPaid: !!hb.contract.depositPaid, depositPaidAt: hb.contract.depositPaidAt ?? "", fields: hb.contract.fields } } : {}),
     team: { estimator: hb.people?.estimator ?? prior?.team.estimator ?? "", projectManager: hb.people?.projectManager ?? prior?.team.projectManager ?? "", owner: hb.people?.owner ?? prior?.team.owner ?? "" },
